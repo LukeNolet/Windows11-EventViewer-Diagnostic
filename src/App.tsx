@@ -13,12 +13,14 @@ import rootReadmeRaw from '../README.md?raw';
 import scriptsReadmeRaw from '../scripts/README.md?raw';
 import changelogRaw from '../CHANGELOG.md?raw';
 import licenseRaw from '../LICENSE?raw';
-import scriptRaw from '../scripts/Invoke-EventViewerDiagnostics.cmd?raw';
+import mainScriptRaw from '../scripts/Invoke-EventViewerDiagnostics.cmd?raw';
+import compatScriptRaw from '../scripts/Invoke-EventViewerDiagnostics-Compat.cmd?raw';
 import { analyzeScript, normalizeToCrlf } from './utils/scriptParser';
 import { MarkdownViewer } from './components/MarkdownViewer';
 import { ScriptInspector } from './components/ScriptInspector';
 
 type ViewId = 'overview' | 'architecture' | 'inspector' | 'changelog' | 'license';
+export type ScriptVariant = 'main' | 'compat';
 
 interface NavItem {
   id: ViewId;
@@ -30,25 +32,37 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Overview', filePath: 'README.md', icon: BookOpen },
   { id: 'architecture', label: 'Modular Architecture', filePath: 'scripts/README.md', icon: Layers },
-  { id: 'inspector', label: 'Script Inspector', filePath: 'scripts/Invoke-EventViewerDiagnostics.cmd', icon: Code2 },
+  { id: 'inspector', label: 'Script Inspector', filePath: 'scripts/*.cmd', icon: Code2 },
   { id: 'changelog', label: 'Changelog', filePath: 'CHANGELOG.md', icon: FileClock },
   { id: 'license', label: 'License', filePath: 'LICENSE', icon: FileText },
 ];
 
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>('overview');
+  const [selectedVariant, setSelectedVariant] = useState<ScriptVariant>('main');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const scriptAnalysis = useMemo(() => analyzeScript(scriptRaw), []);
+  const mainAnalysis = useMemo(() => analyzeScript(mainScriptRaw), []);
+  const compatAnalysis = useMemo(() => analyzeScript(compatScriptRaw), []);
+
+  const activeScriptRaw = selectedVariant === 'main' ? mainScriptRaw : compatScriptRaw;
+  const activeAnalysis = selectedVariant === 'main' ? mainAnalysis : compatAnalysis;
+  const activeFileName =
+    selectedVariant === 'main'
+      ? 'Invoke-EventViewerDiagnostics.cmd'
+      : 'Invoke-EventViewerDiagnostics-Compat.cmd';
+
   const activeItem = NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
+  const activeBreadcrumbPath =
+    activeView === 'inspector' ? `scripts/${activeFileName}` : activeItem.filePath;
 
   const handleDownloadCmd = () => {
-    const crlfContent = normalizeToCrlf(scriptRaw);
+    const crlfContent = normalizeToCrlf(activeScriptRaw);
     const blob = new Blob([crlfContent], { type: 'text/plain;charset=ascii' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'Invoke-EventViewerDiagnostics.cmd';
+    link.download = activeFileName;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -95,9 +109,10 @@ export function App() {
 
         <div className="px-5 py-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
           <div className="font-mono tabular-nums text-slate-700">
-            v{scriptAnalysis.version} · {scriptAnalysis.totalLines.toLocaleString()} lines
+            v{mainAnalysis.version} · 2 standalone scripts
           </div>
-          <div>Windows 10 / 11 / Server 2016–2025</div>
+          <div>Main: Win 11 25H2+ (26200+)</div>
+          <div>Compat: 24H2 &amp; Older / Server</div>
         </div>
       </aside>
 
@@ -148,7 +163,6 @@ export function App() {
 
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb on left, 1 primary action on right */}
         <header className="sticky top-0 z-30 h-14 px-4 sm:px-8 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -171,7 +185,7 @@ export function App() {
                 ·
               </span>
               <span className="text-xs font-mono text-slate-500 hidden md:inline truncate">
-                {activeItem.filePath}
+                {activeBreadcrumbPath}
               </span>
             </div>
           </div>
@@ -182,7 +196,7 @@ export function App() {
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0067C0] hover:bg-[#005A9E] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Download .cmd</span>
+            <span>{selectedVariant === 'main' ? 'Download 25H2+ .cmd' : 'Download Compat .cmd'}</span>
           </button>
         </header>
 
@@ -190,11 +204,11 @@ export function App() {
           {activeView === 'overview' && (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
-                <span>Release v{scriptAnalysis.version}</span>
+                <span>Release v{mainAnalysis.version}</span>
                 <span aria-hidden="true">·</span>
-                <span>Windows 10 / 11 / Server 2016–2025</span>
+                <span>Main: Win 11 25H2+ ({mainAnalysis.totalLines} lines)</span>
                 <span aria-hidden="true">·</span>
-                <span>PowerShell 5.0 / 5.1 StrictMode 2.0</span>
+                <span>Compat: 24H2 &amp; Older / Server ({compatAnalysis.totalLines} lines)</span>
                 <span aria-hidden="true">·</span>
                 <span>Pure ASCII CRLF</span>
               </div>
@@ -206,7 +220,14 @@ export function App() {
             <MarkdownViewer content={scriptsReadmeRaw} onNavigateDoc={handleSelectView} />
           )}
 
-          {activeView === 'inspector' && <ScriptInspector analysis={scriptAnalysis} />}
+          {activeView === 'inspector' && (
+            <ScriptInspector
+              analysis={activeAnalysis}
+              fileName={activeFileName}
+              selectedVariant={selectedVariant}
+              onSelectVariant={setSelectedVariant}
+            />
+          )}
 
           {activeView === 'changelog' && (
             <MarkdownViewer content={changelogRaw} onNavigateDoc={handleSelectView} />

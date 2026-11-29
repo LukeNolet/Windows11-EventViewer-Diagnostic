@@ -5,22 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.1.0] - 2026-11-29
+
+### Added
+- Split the toolkit into two dedicated standalone pure-ASCII CRLF polyglot scripts:
+  - `scripts/Invoke-EventViewerDiagnostics.cmd` (**Main — Windows 11 `25H2` & newer, Build `26200+`**) with **Quick Machine Recovery (QMR)** & WinRE inspection (`reagentc.exe /info` & `/getrecoverysettings`), **Secure Boot 2023 CA Servicing** registry telemetry (`UEFICA2023Status`, `WindowsUEFICA2023Capable`, `UEFICA2023Error`, `UEFICA2023ErrorEvent`), and inbox **`System32\tar.exe -a -c -f`** ZIP64 packaging to bypass PowerShell 5.1's 2 GB `.NET 4.x` `Compress-Archive` ceiling.
+  - `scripts/Invoke-EventViewerDiagnostics-Compat.cmd` (**Compatibility — Windows 11 `24H2` & older, Windows 10 `1507`–`22H2`, and Windows Server `2016`–`2025` Desktop & Server Core, Build `<= 26100`**) retaining full PowerShell 5.0/5.1 support, Server Core auto-detection, and the 12-subsystem compatibility fallback chain (`Win32_DiskDrive`, `Win32_PnPEntity`, `Win32_QuickFixEngineering`, Registry OS fallback, per-provider `Get-WinEvent` retry, and `.NET System.IO.Compression.ZipFile::CreateFromDirectory`).
+- Runtime OS build-tier detection (`Build >= 26200` vs `<= 26100`) in both scripts that warns cleanly if launched on the opposite OS tier without aborting diagnostics.
+- `Invoke-NativeCommand` helper in Module 2 of both scripts for safe native CLI execution.
+
+### Fixed
+- **Critical Windows PowerShell 5.0/5.1 `NativeCommandError` crash on `2>&1`:** Under `$ErrorActionPreference = 'Stop'`, native executables writing to `stderr` (such as `wevtutil gl` probing an absent optional channel or `wevtutil epl` on a disabled channel) previously threw a terminating `NativeCommandError` before exit-code handling ran. Routing all native CLI calls (`wevtutil.exe`, `reagentc.exe`, `tar.exe`) through `Invoke-NativeCommand` temporarily scopes `$ErrorActionPreference = 'Continue'` inside `try/finally` and captures exact `$LASTEXITCODE` and output cleanly.
+- Preserved `/NoWT` across UAC `Start-Process -Verb RunAs` relaunch in Stage 1 of both scripts.
+
 ## [2.0.0] - 2026-11-29
 
 ### Added
 - Pure-ASCII CRLF in-memory polyglot architecture (`#===PS1_START===` + `[ScriptBlock]::Create(...)`, zero temp `.ps1` files) with `PATH` and `CWD` locked to `System32` / `Sysnative`, eliminating `cmd.exe`'s 8,191-character command-line limitation.
 - Session-only Win32 safety guards restored in `try/finally` with zero registry or power-plan modifications:
-  - `SetThreadExecutionState` (`0x80000001` -> `0x80000000`) idle sleep guard.
-  - `SetConsoleMode` QuickEdit guard clearing `ENABLE_QUICK_EDIT_MODE` (`0x0040`) with `ENABLE_EXTENDED_FLAGS` (`0x0080`).
-  - `$env:WT_SESSION` Windows Terminal detection with a 20-second `[Y/N]` switch prompt (default `No`), PowerShell 5.0/5.1-safe `OSC 9;4` taskbar progress (`[char]27` / `[char]7`), and clean `conhost.exe` fallback.
+  - `SetThreadExecutionState` (`0x80000001` -> `0x80000000`) idle sleep guard and `SetConsoleMode` QuickEdit guard clearing `ENABLE_QUICK_EDIT_MODE` (`0x0040`) with `ENABLE_EXTENDED_FLAGS` (`0x0080`), using explicit unsigned `[uint32]` bitmasks.
+  - `$env:WT_SESSION` Windows Terminal detection with a 20-second `[Y/N]` switch prompt (default `No`) launching a dedicated elevated window (`wt.exe -w new`), PowerShell 5.0/5.1-safe `OSC 9;4` taskbar progress (`[char]27` / `[char]7`), and clean `conhost.exe` fallback.
 - Portable `.evtx` log exports (`wevtutil epl` + `wevtutil al` with `LocaleMetaData\*.MTA`) across 7 diagnostic channels (`System`, `Application`, `Setup`, `Microsoft-Windows-WindowsUpdateClient/Operational`, `Microsoft-Windows-Ntfs/Operational`, `Microsoft-Windows-Diagnostics-Performance/Operational`, `Microsoft-Windows-DriverFrameworks-UserMode/Operational`) plus `evtx_export_manifest.csv`.
-- Companion diagnostic collection: `Get-PhysicalDisk | Get-StorageReliabilityCounter`, `Get-CimInstance Win32_ReliabilityRecords` (guarded for Windows Server / Server Core), `Get-PnpDevice -Status Error,Degraded` (with `Win32_PnPEntity` CIM fallback), `Get-HotFix`, `%SystemRoot%\Minidump\*.dmp` & `%SystemRoot%\MEMORY.DMP` metadata inventory, and shared-read (`FileShare.ReadWrite`) tails of `CBS.log` (`[SR]`) and `dism.log`.
-- `Compress-Archive -LiteralPath` portable `.zip` packaging with a Windows PowerShell 5.0/5.1 2 GB per-file guard and automatic `%TEMP%` fallback when launched from read-only media.
+- Companion diagnostic collection with cross-version compatibility fallback layers: `Get-PhysicalDisk | Get-StorageReliabilityCounter` (with `Win32_DiskDrive` CIM fallback), `Get-CimInstance Win32_ReliabilityRecords` (guarded for Windows Server / Server Core), `Get-PnpDevice -Status Error,Degraded` (with culture-invariant `CmdletizationQuery_NotFound` handling and `Win32_PnPEntity` CIM fallback), `Get-HotFix` (with `Win32_QuickFixEngineering` CIM fallback), `%SystemRoot%\Minidump\*.dmp` & `%SystemRoot%\MEMORY.DMP` metadata inventory, and shared-read (`FileShare.ReadWrite | Delete`) tails of `CBS.log` (`[SR]`) and `dism.log`.
+- `Compress-Archive -LiteralPath` portable `.zip` packaging with `.NET [System.IO.Compression.ZipFile]::CreateFromDirectory` fallback (for Windows 10 1507/1511 PS 5.0 quirks), a 2 GB per-file guard, and `%SCRIPT_DIR%` -> `%TEMP%` -> `%PUBLIC%\Documents` writable output fallback.
+- Registry-backed OS release detection (`DisplayVersion`/`ReleaseId` + `UBR`) with automatic Registry + `[Environment]::OSVersion` fallback when `Winmgmt`/CIM is degraded, plus per-provider `Get-WinEvent` retry fallback on `LogsAndProvidersDontOverlap`.
 - Optional `/NonInteractive` and `/NoWT` command-line switches for unattended and Server Core automation.
-- Modular architecture reference in `scripts/README.md` and `*.zip` ignore rule in `.gitignore`.
+- Supported Windows versions matrix (Windows 10 `1507`–`22H2`, Windows 11 `21H2`–`26H2`, Windows Server `2016`–`2025` Desktop & Core) and Compatibility Fallback Layers reference in `README.md`, modular architecture & CSV column schemas in `scripts/README.md`, and `*.zip` ignore rule in `.gitignore`.
 
 ### Changed
-- Expanded target OS compatibility and documentation to **Windows 10 (all versions, PS 5.0/5.1)**, **Windows 11 (all versions)**, and **Windows Server 2016–2025 (Desktop Experience and Server Core)**.
+- Expanded target OS compatibility and documentation to **Windows 10 (`1507`–`22H2`, PS 5.0/5.1)**, **Windows 11 (`21H2`–`26H2`)**, and **Windows Server 2016–2025 (Desktop Experience and Server Core)**.
 - Replaced `net session` elevation check with service-independent `fltmc.exe` and `whoami.exe /groups` (`S-1-5-16-12288`) checks plus PowerShell `WindowsBuiltInRole::Administrator` verification.
 - Updated default triage lookback window to `336h` (14 days, retaining `24h`, `72h`, `168h`, and `720h` options) and added three export modes (Full Portable ZIP Bundle, Priority Triage CSV Only, Console Triage Only).
 - Scoped `System` Event ID `1001` queries to `Microsoft-Windows-WER-SystemErrorReporting` / `BugCheck`, added priority Disk/NVMe IDs (`7`, `11`, `51`, `129`, `153`) and WHEA-Logger IDs (`17`, `18`, `19`, `20`, `47`), expanded storage providers for server VMs (`storvsc`, `vmbus`, `storsvc`, `Microsoft-Windows-Ntfs`), and separated `Application` WER `1001` reports from crashes/hangs (`1000`/`1002`).
@@ -29,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - Eliminated `EnableDelayedExpansion` path corruption for directories containing `!` and removed parenthesized `%ERRORLEVEL%` expansion hazards in CMD bootstrap blocks.
 - Fixed CSV export truncation (previously capped by console display limits), missing `WHEA-Logger` rows in CSV exports, and 0-byte headerless CSV files when zero events matched.
 - Added null-safe `TimeCreated` handling and `$EventRecord.Properties.Value` fallback when local provider message DLLs are absent under `Set-StrictMode -Version 2.0`.
-- Filtered `Get-WinEvent -FilterHashtable` provider lists against locally registered providers (`Get-WinEvent -ListProvider *`) to prevent silent `LogsAndProvidersDontOverlap` query failures on hosts without NVMe or vTPM.
+- Filtered `Get-WinEvent -FilterHashtable` provider lists against log-scoped `(Get-WinEvent -ListLog <LogName>).ProviderNames` allowlists to eliminate `LogsAndProvidersDontOverlap` failures on hosts where providers link only to Operational channels or are absent (e.g., VMs without NVMe or vTPM).
 
 ## [1.2.0] - 2026-11-29
 

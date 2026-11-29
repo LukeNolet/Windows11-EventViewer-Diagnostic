@@ -2,11 +2,21 @@ import React, { useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, Search, X } from 'lucide-react';
 import { ScriptAnalysis, searchScriptLines } from '../utils/scriptParser';
 
+import type { ScriptVariant } from '../App';
+
 interface ScriptInspectorProps {
   analysis: ScriptAnalysis;
+  fileName: string;
+  selectedVariant: ScriptVariant;
+  onSelectVariant: (variant: ScriptVariant) => void;
 }
 
-export const ScriptInspector: React.FC<ScriptInspectorProps> = ({ analysis }) => {
+export const ScriptInspector: React.FC<ScriptInspectorProps> = ({
+  analysis,
+  fileName,
+  selectedVariant,
+  onSelectVariant,
+}) => {
   const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeMatchIdx, setActiveMatchIdx] = useState<number>(0);
@@ -71,13 +81,49 @@ export const ScriptInspector: React.FC<ScriptInspectorProps> = ({ analysis }) =>
     }
   };
 
+  const handleSwitchVariant = (variant: ScriptVariant) => {
+    onSelectVariant(variant);
+    setSelectedSectionId('all');
+    setActiveMatchIdx(0);
+  };
+
   return (
     <div className="space-y-6">
+      {/* Standalone Script Switcher */}
+      <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-1 gap-1" role="tablist" aria-label="Standalone script edition">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedVariant === 'main'}
+          onClick={() => handleSwitchVariant('main')}
+          className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+            selectedVariant === 'main'
+              ? 'bg-white text-[#0067C0] shadow-xs border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
+          }`}
+        >
+          Main · Windows 11 25H2+ (26200+)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedVariant === 'compat'}
+          onClick={() => handleSwitchVariant('compat')}
+          className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+            selectedVariant === 'compat'
+              ? 'bg-white text-[#0067C0] shadow-xs border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
+          }`}
+        >
+          Compat · 24H2 &amp; Older / Server 2016–2025
+        </button>
+      </div>
+
       {/* Header & Real Static File Audit Summary */}
       <div className="space-y-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Invoke-EventViewerDiagnostics.cmd
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 font-mono">
+            {fileName}
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
             <span>v{analysis.version}</span>
