@@ -5,6 +5,7 @@
 *.csv
 *.etl
 *.cab
+*.zip
 
 # Temporary and backup artifacts
 *.tmp
@@ -20,3 +21,22 @@ Desktop.ini
 /logs/
 /output/
 /dist/
+/node_modules/
+
+# Local AI instructions, handoffs, and tool artifacts (never sync to GitHub)
+/.aistudio/
+/.playwright-cli/
+/public/assets/aistudio/
+*handoff*
+*handover*
+*ai_instructions*
+*ai-instructions*
+
+# Screenshots and local visual captures (never sync to GitHub)
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.webm
