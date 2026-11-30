@@ -19,7 +19,7 @@ const FORBIDDEN_APIS = [
 
 function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   const analysis = analyzeScript(raw);
-  assert.equal(analysis.version, '2.4.0', `${label}: expected v2.4.0`);
+  assert.equal(analysis.version, '2.5.0', `${label}: expected v2.5.0`);
   assert.equal(analysis.isPureAscii, true, `${label}: must be pure 7-bit ASCII`);
   assert.equal(analysis.hasStrictCrlf, true, `${label}: must use strict CRLF`);
   assert.ok(analysis.markerLine > 100, `${label}: marker line must follow CMD bootstrap`);
@@ -27,14 +27,29 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.equal(analysis.functionNames.length, 31, `${label}: expected 31 PowerShell functions`);
   assert.equal(analysis.sections.length, 10, `${label}: expected 10 sections (CMD + 8 modules + Main)`);
 
+  const psPayload = raw.slice(raw.indexOf('#===PS1_START==='));
+
   assert.ok(raw.includes('function Invoke-NativeCommand'), `${label}: must use Invoke-NativeCommand for PS 5.x stderr safety`);
-  assert.ok(raw.includes('function Get-DetailedSystemProfile'), `${label}: must collect detailed hardware/disk/GPU/service profile`);
-  assert.ok(raw.includes('function Write-UnifiedAiDiagnosticReport'), `${label}: must emit unified 14-section AI diagnostic report`);
-  assert.ok(raw.includes('SECTION 13:'), `${label}: AI report must include SECTION 0 through SECTION 13`);
+  assert.ok(!psPayload.includes('2>$null'), `${label}: PowerShell payload must route native tools via Invoke-NativeCommand, never raw 2>$null`);
+  assert.ok(raw.includes('function Get-DetailedSystemProfile'), `${label}: must collect detailed hardware/disk/GPU/BitLocker/service profile`);
+  assert.ok(raw.includes('SystemSKUNumber') && raw.includes('manage-bde.exe'), `${label}: must capture SystemSKU and BitLocker status`);
+  assert.ok(raw.includes('function Write-UnifiedAiDiagnosticReport'), `${label}: must emit unified 17-section AI forensic dossier`);
+  assert.ok(raw.includes('[AI_INSTRUCTIONS]'), `${label}: AI dossier must include 7-rule [AI_INSTRUCTIONS] contract`);
+  assert.ok(raw.includes('SECTION 16:'), `${label}: AI dossier must include SECTION 0 through SECTION 16`);
+  assert.ok(raw.includes('TIME-FILTERABLE: YES') && raw.includes('TIME-FILTERABLE: HYBRID') && raw.includes('TIME-FILTERABLE: NO'), `${label}: AI dossier must tag sections for time-window filtering`);
   assert.ok(raw.includes('AI_Noteworthy_Events_Report'), `${label}: must generate AI_Noteworthy_Events_Report sidecar`);
+  assert.ok(raw.includes('UTF8Encoding($false)'), `${label}: AI dossier must write UTF-8 No-BOM`);
+  assert.ok(raw.includes('GetDirectoryName($zipPath)') && !psPayload.includes('Split-Path -Parent'), `${label}: must use wildcard-safe Path.GetDirectoryName instead of Split-Path -Parent`);
+  assert.ok(raw.includes('wua_update_history.csv') && raw.includes('driver_store.csv') && raw.includes('hardware_signed_drivers.csv') && raw.includes('installed_programs.csv'), `${label}: must export all 4 deep inventory companion CSVs`);
   assert.ok(raw.includes('winre_status.txt'), `${label}: must export WinRE /info status only`);
   assert.ok(raw.includes('& $choiceExe') && raw.includes('| Out-Host'), `${label}: Read-TimedChoice must pipe choice.exe to Out-Host`);
   assert.ok(!raw.includes('.ps1'), `${label}: must never create temporary .ps1 files`);
+  assert.ok(raw.includes("'/c call ' + [char]34 + $env:SCRIPT_PATH"), `${label}: UAC elevation must run signed System32 cmd.exe /c call to avoid MOTW warnings`);
+  assert.ok(raw.includes('-- "%SystemRoot%\\System32\\cmd.exe" /c call "%SCRIPT_PATH%" %WT_EXTRA%'), `${label}: WT handoff must use -- delimiter and System32 cmd.exe /c call (never Sysnative)`);
+  assert.ok(raw.includes('if not "%SCRIPT_PATH:;=%"=="%SCRIPT_PATH%" goto WT_CHECK_DONE'), `${label}: WT handoff must guard against semicolon path delimiter splitting`);
+  assert.ok(raw.includes('ENABLE_VIRTUAL_TERMINAL_PROCESSING') && raw.includes('STD_OUTPUT_HANDLE'), `${label}: Enter-SessionGuards must enable and restore VT output processing for universal No-Scroll default`);
+  assert.ok(raw.includes('[BUNDLE 1/4]') && raw.includes('[BUNDLE 2/4]') && raw.includes('[BUNDLE 3/4]') && raw.includes('[BUNDLE 4/4]'), `${label}: Bundle progress steps must be consistently numbered 1/4 through 4/4`);
+  assert.ok(raw.includes('GetByteCount($aiReportText)'), `${label}: AI dossier ReportBytes must measure UTF-8 bytes via GetByteCount`);
   assert.ok(raw.includes('Get-WinEvent -ListLog $LogName'), `${label}: must use log-scoped -ListLog ProviderNames`);
   assert.ok(!raw.includes('Get-WinEvent -ListProvider *'), `${label}: must not use unscoped -ListProvider *`);
   assert.ok(raw.includes('-w new new-tab'), `${label}: must launch elevated Windows Terminal via -w new`);
@@ -46,7 +61,8 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.ok(raw.includes('Win32_QuickFixEngineering'), `${label}: must include Win32_QuickFixEngineering fallback`);
   assert.ok(raw.includes('CmdletizationQuery_NotFound'), `${label}: must check culture-invariant PnP not-found error`);
   assert.ok(raw.includes('UEFICA2023Status') && raw.includes('NotStarted') && raw.includes('PendingReboot'), `${label}: must check official Microsoft Learn Secure Boot 2023 status values`);
-  assert.ok(raw.includes('/NoScroll') && raw.includes('[?1049h'), `${label}: must wire /NoScroll to alternate screen buffer`);
+  assert.ok(raw.includes('/AllowScroll') && raw.includes('/NoScroll') && raw.includes('[?1049h'), `${label}: must support universal No-Scroll default with /AllowScroll opt-out`);
+  assert.ok(raw.includes('[SHIELD]') && raw.includes('TOOLKIT_PAUSED_FLAG'), `${label}: must display [SHIELD] status banner and use key-flushed ENTER exit pause`);
   assert.ok(raw.includes('/AllTime') && raw.includes('/Level3'), `${label}: must support /AllTime and /Level1-3 CLI switches`);
 
   for (const forbidden of FORBIDDEN_APIS) {

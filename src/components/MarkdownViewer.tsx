@@ -9,6 +9,7 @@ interface MarkdownViewerProps {
 type Block =
   | { type: 'heading'; level: number; text: string }
   | { type: 'paragraph'; text: string }
+  | { type: 'blockquote'; text: string }
   | { type: 'list'; ordered: boolean; items: string[] }
   | { type: 'code'; lang: string; code: string }
   | { type: 'table'; headers: string[]; rows: string[][] }
@@ -114,6 +115,17 @@ function parseMarkdown(source: string): Block[] {
       continue;
     }
 
+    // Blockquotes
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push({ type: 'blockquote', text: quoteLines.join(' ') });
+      continue;
+    }
+
     // Paragraph
     const paraLines: string[] = [];
     while (i < lines.length) {
@@ -125,6 +137,7 @@ function parseMarkdown(source: string): Block[] {
         /^#{1,4}\s+/.test(cur) ||
         /^([*-]|\d+\.)\s+/.test(cur) ||
         cur.startsWith('|') ||
+        cur.startsWith('>') ||
         /^!\[[^\]]*\]\(https:\/\/img\.shields\.io\//.test(cur)
       ) {
         break;
@@ -144,29 +157,66 @@ function renderInline(
   text: string,
   onNavigateDoc?: MarkdownViewerProps['onNavigateDoc']
 ): React.ReactNode[] {
-  const tokenRegex = /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  const tokenRegex = /(\[[^\]]+\]\([^)]+\)|<br\s*\/?>|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/gi;
   const parts = text.split(tokenRegex);
 
   return parts.map((part, idx) => {
     if (!part) return null;
+
+    if (/^<br\s*\/?>$/i.test(part)) {
+      return <br key={idx} />;
+    }
 
     // Link [label](url)
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
       const isInternalScriptsReadme = href === 'scripts/README.md';
-      const isInternalScript = href === 'Invoke-EventViewerDiagnostics.cmd';
+      const isInternalScript =
+        href === 'Invoke-EventViewerDiagnostics.cmd' ||
+        href === 'Invoke-EventViewerDiagnostics-Compat.cmd' ||
+        href === 'scripts/Invoke-EventViewerDiagnostics.cmd' ||
+        href === 'scripts/Invoke-EventViewerDiagnostics-Compat.cmd';
 
-      if ((isInternalScriptsReadme || isInternalScript) && onNavigateDoc) {
+      const isInternalChangelog = href === 'CHANGELOG.md';
+      const isInternalLicense = href === 'LICENSE';
+
+      if (
+        (isInternalScriptsReadme || isInternalScript || isInternalChangelog || isInternalLicense) &&
+        onNavigateDoc
+      ) {
+        const targetDoc = isInternalScript
+          ? 'inspector'
+          : isInternalChangelog
+            ? 'changelog'
+            : isInternalLicense
+              ? 'license'
+              : 'architecture';
         return (
           <button
             key={idx}
             type="button"
-            onClick={() => onNavigateDoc(isInternalScript ? 'inspector' : 'architecture')}
-            className="text-[#0067C0] hover:text-[#005A9E] underline underline-offset-2 font-medium cursor-pointer"
+            onClick={() => onNavigateDoc(targetDoc)}
+            className="text-left text-[#0067C0] hover:text-[#005A9E] underline underline-offset-2 font-medium cursor-pointer"
           >
             {renderInline(label, onNavigateDoc)}
           </button>
+        );
+      }
+
+      const isLocalPdf = /^docs\/[A-Za-z0-9._-]+\.pdf$/i.test(href);
+      if (isLocalPdf) {
+        return (
+          <a
+            key={idx}
+            href={`/${href}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[#0067C0] hover:text-[#005A9E] underline underline-offset-2 font-medium"
+          >
+            <span>{renderInline(label, onNavigateDoc)}</span>
+            <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+          </a>
         );
       }
 
@@ -185,7 +235,7 @@ function renderInline(
           </a>
         );
       }
-      return <span key={idx}>{label}</span>;
+      return <span key={idx}>{renderInline(label, onNavigateDoc)}</span>;
     }
 
     // Inline code
@@ -193,7 +243,7 @@ function renderInline(
       return (
         <code
           key={idx}
-          className="px-1.5 py-0.5 text-[13px] bg-slate-100 text-slate-800 rounded font-mono"
+          className="px-1.5 py-0.5 text-[13px] bg-slate-100 text-slate-800 rounded font-mono [overflow-wrap:anywhere]"
         >
           {part.slice(1, -1)}
         </code>
@@ -315,6 +365,17 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, onNavig
             <p key={index} className="my-3 text-slate-700">
               {renderInline(block.text, onNavigateDoc)}
             </p>
+          );
+        }
+
+        if (block.type === 'blockquote') {
+          return (
+            <blockquote
+              key={index}
+              className="my-4 pl-4 py-2 border-l-4 border-[#0067C0]/40 bg-slate-50/70 rounded-r text-sm text-slate-700"
+            >
+              {renderInline(block.text, onNavigateDoc)}
+            </blockquote>
           );
         }
 
