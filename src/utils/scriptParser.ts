@@ -98,7 +98,8 @@ export function analyzeScript(raw: string): ScriptAnalysis {
     '4': 'Module 4: Triage Engine',
     '5': 'Module 5: .evtx Exports',
     '6': 'Module 6: Companion',
-    '7': 'Module 7: ZIP Packaging',
+    '7': 'Module 7: AI Report',
+    '8': 'Module 8: ZIP Packaging',
   };
 
   for (let i = Math.max(0, markerLine); i < lines.length; i += 1) {
@@ -164,7 +165,11 @@ export function searchScriptLines(lines: string[], query: string, offsetStartLin
 }
 
 function toTitleCase(input: string): string {
-  const preserve = new Set(['WIN32', 'OSC', 'GET-WINEVENT', 'WEVTUTIL', 'EPL', 'AL', 'LOCALEMETADATA', 'RAC', 'PNP', 'ZIP', 'GB', 'PS', 'EVTX', '.EVTX', 'CSV', 'UAC', 'CMD']);
+  const preserve = new Set([
+    'WIN32', 'OSC', 'GET-WINEVENT', 'WEVTUTIL', 'EPL', 'AL', 'LOCALEMETADATA',
+    'RAC', 'PNP', 'ZIP', 'GB', 'PS', 'EVTX', '.EVTX', 'CSV', 'UAC', 'CMD',
+    'AI', 'WINRE', 'SB', 'DUMPS', 'TAR.EXE', '.NET', 'ZIPFILE', '25H2+', '<=24H2', 'WIN10',
+  ]);
   return input
     .split(/\s+/)
     .map((word) => {

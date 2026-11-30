@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.4.0] - 2026-11-29
+
+### Added
+- **Unified 14-Section Maximum-Detail AI Forensic Report (`Write-UnifiedAiDiagnosticReport`, Module 7):** Generates `AI_Noteworthy_Events_Report.txt` (plus standalone sidecar `AI_Noteworthy_Events_Report_<HOST>_<YYYYMMDD_HHmmss>.txt`) in **BOTH Mode `[1]` (Full Portable Bundle) AND Mode `[2]` (Medium Export)** with:
+  - `SECTION 0`: 9-dimension Executive Health Scorecard, automated Root-Cause Suspects, and actionable remediation hints.
+  - `SECTION 1`: Full Hardware, Storage, GPU, Memory, Pending Reboot, and Stopped Automatic Services profile (`Get-DetailedSystemProfile`).
+  - `SECTION 2–3`: Severity distribution, benign noise accounting, and Top 10 Error Providers across `System` and `Application` logs.
+  - `SECTION 4`: Deduplicated Event Signatures sorted by Importance Score DESC then Count DESC, showing first/last timestamps, burst duration, Record IDs, and up to 3 distinct variant sample messages.
+  - `SECTION 5`: True Chronological Noteworthy Event Timeline strictly sorted `TimeCreated DESC`.
+  - `SECTION 6–13`: Embedded Storage/SMART counters, PnP device errors, Crash Dump inventory, WinRE & Secure Boot 2023 CA telemetry, Reliability Monitor history, Recent 30 Hotfixes, `CBS.log` `[SR]` & `DISM.log` error/repair highlights, `.evtx` Export Manifest, and Collection Notes.
+- **PowerShell 7.x (`pwsh.exe`) Auto-Detection with Windows PowerShell 5.0/5.1 Fallback** (overrideable via `/ForcePS5`) across both standalone scripts while maintaining zero PowerShell 7-only syntax and `Set-StrictMode -Version 2.0`.
+- **Full 9-Switch CLI Support (`/` or `-`):** `/ForcePS5`, `/NonInteractive`, `/NoWT`, `/NoLog`, `/NoScroll` (wired to VT alternate buffer `CSI ?1049h`/`CSI ?1049l`), `/AllTime`, `/Level1`, `/Level2`, and `/Level3` — all preserved cleanly across UAC elevation and Windows Terminal relaunches.
+- **General Fault Coverage in Check 6/6:** Ingests non-duplicate, non-benign general `System` and `Application` Critical/Error events into triage so severe faults outside hardcoded provider lists are never dropped.
+- **Setup Log & Expanded WER Coverage:** Added `Setup` channel (Levels `1–3`) to Check 5/6 and raised Check 4/6 WER bucket cap to 500.
+
+### Security
+- **Removed `reagentc.exe /getrecoverysettings`:** Queries **`reagentc.exe /info` only** (`winre_status.txt`) so WinRE Wi-Fi passwords are never read or exported.
+- **Eliminated Temporary `.ps1` UAC Elevation File:** Replaced temp-file elevation with an inline splatted `Start-Process -Verb RunAs` invocation guarded by `[Environment]::UserInteractive`.
+
+### Fixed
+- **`Read-TimedChoice` Pipeline Pollution:** Piped `choice.exe` stdout to `| Out-Host` so prompt text never leaks into PowerShell's return array (`[object[]]`).
+- **Mode `[2]` Missing AI Report:** Wired Mode `[2]` to run in-memory companion diagnostics (`Export-CompanionDiagnostics -ExportFiles $false`) and emit the complete 14-section AI report sidecar alongside `EventViewer_Triage_<timestamp>.csv`.
+- **Prompt 2 Detail Level Inversion:** Fixed `/Level3` / `EVD_DETAIL_LEVEL=3` mapping cleanly to choice `'1'` (`DetailLevel = 3`), `'2' -> '2'`, and `'1' -> '3'`.
+- **Unsorted AI Timeline & Count-Only Signature Ranking:** Sorted timeline chronologically (`TimeCreated DESC`) and signatures by `MaxScore DESC`, `Count DESC` so critical BSOD/WHEA events never get buried beneath noisy warnings.
+- **Restored Compat Script Fallback Layers:** Restored `.NET [System.IO.Compression.ZipFile]::CreateFromDirectory` fallback (for Windows 10 `1507`–`1709` / Server 2016 / PS 5.0), Windows Server Core detection (`ServerLevels\Server-Gui-Shell` / `InstallationType`), Server-aware `Win32_ReliabilityRecords` handling, and guarded `notepad.exe` auto-launch against non-interactive and Server Core sessions.
+- **Official Microsoft Learn Secure Boot 2023 CA Values:** Aligned `UEFICA2023Status` handling with official values (`NotStarted`, `InProgress`, `PendingReboot`, `Updated`, `Failed`) plus `UEFICA2023Error` and `UEFICA2023ErrorEvent`.
+- **Empty Triage CSV Header Schema & Dead Code Cleanup:** Aligned empty `Save-TriageCsv` header to all 11 columns, wired `Test-IsBenignEventNoise` and console-only `Show-TerminalOnlyErrorTranslations`, replaced dead `Write-AiDetailedRatedReport`, and set `$VerbosePreference = 'SilentlyContinue'` for clean transcript logs.
+
 ## [2.1.0] - 2026-11-29
 
 ### Added
