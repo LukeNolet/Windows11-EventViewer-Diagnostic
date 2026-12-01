@@ -25,6 +25,13 @@ jobs:
         run: node tools/verify-toolkit.mjs
       - name: Embedded components match components/
         run: node tools/sync-components.mjs --check
+      - name: Check out Powershell-sub-components- (source of the shared files)
+        uses: actions/checkout@v4
+        with:
+          repository: LukeNolet/Powershell-sub-components-
+          path: .shared-upstream
+      - name: Shared files match Powershell-sub-components-
+        run: node tools/check-shared-drift.mjs .shared-upstream
 
   windows:
     name: Windows checks
