@@ -436,7 +436,7 @@ function Wait-ToolkitExitKey {
 # >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus - do not edit here)
 # ============================================================================
 # Component : Toolkit-SecureBootStatus
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing (read-only registry access)
 # Purpose   : One shared, read-only interpretation of the Windows UEFI CA 2023
@@ -450,6 +450,7 @@ function Wait-ToolkitExitKey {
 #                                                           automatically)
 #               WindowsUEFICA2023Capable 0 / 1 / 2       -> informational
 #               UEFICA2023Error   non-zero               -> Attention
+#               UEFICA2023Status  Failed                 -> Attention (1.0.1)
 #               UEFISecureBootEnabled 0                  -> Attention
 #             Only a disabled Secure Boot or a recorded servicing error is
 #             "needs attention". A PC that simply has not received the 2023
@@ -501,10 +502,14 @@ function Get-ToolkitSecureBootState {
         $result.Verdict = 'SecureBootDisabled'
         $result.NeedsAttention = $true
         $result.Summary = 'Secure Boot is disabled in firmware.'
-    } elseif ($hasErr) {
+    } elseif ($hasErr -or $result.Status -eq 'Failed') {
         $result.Verdict = 'ServicingError'
         $result.NeedsAttention = $true
-        $result.Summary = 'Secure Boot 2023 certificate servicing recorded error ' + $result.ErrorCode + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        if ($hasErr) {
+            $result.Summary = 'Secure Boot 2023 certificate servicing recorded error ' + $result.ErrorCode + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        } else {
+            $result.Summary = 'Secure Boot 2023 certificate servicing reported status Failed' + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        }
     } elseif ($result.Status -eq 'Updated') {
         $result.Verdict = 'Updated'
         $result.Summary = 'Windows UEFI CA 2023 certificates are applied.'
