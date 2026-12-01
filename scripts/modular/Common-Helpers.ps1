@@ -288,7 +288,8 @@ function Get-DetailedSystemProfile {
         }
     }
 
-    # Read-only official Windows Pending Reboot markers
+    # Read-only official Windows Pending Reboot markers (only CBS and Windows Update count as a real pending reboot)
+    $pendingFileRenames = 0
     try {
         if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
             $pendingReasons.Add('CBS\RebootPending')
@@ -300,13 +301,18 @@ function Get-DetailedSystemProfile {
         if (Test-Path -LiteralPath $smPath) {
             $sm = Get-ItemProperty -LiteralPath $smPath -ErrorAction SilentlyContinue
             $pfro = Get-SafeProperty -InputObject $sm -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
+            # PendingFileRenameOperations is informational only: installers, AV and driver updates leave
+            # entries here on healthy PCs, so it never raises the PendingReboot warning on its own.
             if ($null -ne $pfro -and (Get-ItemCount @($pfro)) -gt 0) {
-                $pendingReasons.Add('SessionManager\PendingFileRenameOperations (' + (Get-ItemCount @($pfro)) + ' entries)')
+                $pendingFileRenames = (Get-ItemCount @($pfro))
             }
         }
     } catch {}
 
-    # Stopped Automatic-start services (excluding DelayedAutoStart and common trigger/one-shot services)
+    # Stopped Automatic-start services (excluding DelayedAutoStart, trigger-start and common one-shot services).
+    # Trigger-start services are detected from the locale-independent Services\<name>\TriggerInfo registry key
+    # (the same data 'sc qtriggerinfo' reads); Windows starts and stops these on demand, so 'stopped' is normal.
+    # A stopped service only counts as a fault when it exited with a non-zero Win32 exit code (Failed=True).
     $benignStopped = @('MapsBroker', 'sppsvc', 'WbioSrvc', 'RemoteRegistry', 'edgeupdate', 'gupdate', 'TrustedInstaller', 'UsoSvc', 'WaaSMedicSvc', 'DoSvc', 'CDPSvc', 'OneSyncSvc', 'clr_optimization_v4.0.30319_32', 'clr_optimization_v4.0.30319_64')
     try {
         [object[]]$svcs = @(Get-CimInstance -ClassName Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" -ErrorAction Stop)
@@ -315,11 +321,18 @@ function Get-DetailedSystemProfile {
             if ($sName -in $benignStopped) { continue }
             $delayed = [bool](Get-SafeProperty -InputObject $s -PropertyName 'DelayedAutoStart' -DefaultValue $false)
             if ($delayed) { continue }
+            $isTriggerStart = $false
+            if (-not [string]::IsNullOrEmpty($sName)) {
+                try { $isTriggerStart = Test-Path -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $sName + '\TriggerInfo') } catch { $isTriggerStart = $false }
+            }
+            if ($isTriggerStart) { continue }
+            $sExit = [string](Get-SafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
             $stoppedAutoSvcs.Add([PSCustomObject]@{
                 Name        = $sName
                 DisplayName = [string](Get-SafeProperty -InputObject $s -PropertyName 'DisplayName' -DefaultValue '')
                 State       = [string](Get-SafeProperty -InputObject $s -PropertyName 'State' -DefaultValue '')
-                ExitCode    = [string](Get-SafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
+                ExitCode    = $sExit
+                Failed      = (-not [string]::IsNullOrEmpty($sExit) -and $sExit -ne '0')
             })
         }
     } catch {}
@@ -339,6 +352,7 @@ function Get-DetailedSystemProfile {
         GpuAdapters         = @($gpuAdapters.ToArray())
         PendingReboot       = ((Get-ItemCount $pendingReasons) -gt 0)
         PendingReasons      = @($pendingReasons.ToArray())
+        PendingFileRenames  = $pendingFileRenames
         StoppedAutoServices = @($stoppedAutoSvcs.ToArray())
     }
 }
@@ -357,16 +371,63 @@ function Read-TimedChoice {
     if (-not (Test-IsInteractiveSession)) {
         return $DefaultChoice
     }
+    $validKeys = $Choices.ToUpperInvariant()
+
+    # Primary path: read keys straight from the console. The prompt is written with Write-Host first, so it
+    # is visible immediately (the old 'choice.exe | Out-Host' pipe buffered the newline-less prompt until a
+    # key was pressed or the timeout expired). ENTER accepts the default; invalid keys are ignored.
+    $consoleOk = $false
+    try {
+        if (-not [Console]::IsInputRedirected) {
+            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+            $consoleOk = $true
+        }
+    } catch {
+        $consoleOk = $false
+    }
+    if ($consoleOk) {
+        Write-Host $Prompt -NoNewline
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        try {
+            while ([DateTime]::UtcNow -lt $deadline) {
+                if (-not [Console]::KeyAvailable) {
+                    Start-Sleep -Milliseconds 50
+                    continue
+                }
+                $keyInfo = [Console]::ReadKey($true)
+                if ($keyInfo.Key -eq [ConsoleKey]::Enter) {
+                    Write-Host $DefaultChoice
+                    return $DefaultChoice
+                }
+                $typed = ([string]$keyInfo.KeyChar).ToUpperInvariant()
+                if ($typed.Length -eq 1 -and $validKeys.Contains($typed)) {
+                    Write-Host $typed
+                    return $Choices.Substring($validKeys.IndexOf($typed), 1)
+                }
+            }
+            Write-Host ($DefaultChoice + ' (timed out, using default)')
+            return $DefaultChoice
+        } catch {
+            Write-Host ''
+            Write-Host ('[INFO] Console key read failed; using default ' + $DefaultChoice + '.') -ForegroundColor DarkGray
+            return $DefaultChoice
+        }
+    }
+
+    # Fallback: choice.exe sharing this console (no pipe, so its prompt is shown immediately)
     $choiceExe = Join-Path $env:SystemRoot 'System32\choice.exe'
     if (-not (Test-Path -LiteralPath $choiceExe)) {
         return $DefaultChoice
     }
-    # Pipe choice.exe output to Out-Host so its prompt text never pollutes the return pipeline
-    & $choiceExe /C $Choices /T $TimeoutSeconds /D $DefaultChoice /N /M $Prompt | Out-Host
-    $code = $LASTEXITCODE
-    if ($code -ge 1 -and $code -le $Choices.Length) {
-        return $Choices.Substring($code - 1, 1)
-    }
+    try {
+        $safePrompt = $Prompt.Replace([string][char]34, [string][char]39)
+        $choiceArgs = '/C ' + $Choices + ' /T ' + $TimeoutSeconds + ' /D ' + $DefaultChoice + ' /N /M ' + [char]34 + $safePrompt + [char]34
+        $proc = Start-Process -FilePath $choiceExe -ArgumentList $choiceArgs -NoNewWindow -Wait -PassThru -ErrorAction Stop
+        $code = [int]$proc.ExitCode
+        if ($code -ge 1 -and $code -le $Choices.Length) {
+            return $Choices.Substring($code - 1, 1)
+        }
+    } catch {}
     return $DefaultChoice
 }
 

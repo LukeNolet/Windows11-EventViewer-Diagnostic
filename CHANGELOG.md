@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **Exit codes:** a missing payload marker now exits `1` (was `99`) and a missing PowerShell exits `1` (was `9009`). `/NoScroll` is still accepted and ignored.
 - `SHA256SUMS.txt` regenerated for both launchers.
 
+### Fixed
+- **No more false "ATTENTION NEEDED" on healthy PCs.** Secure Boot 2023 only warns when Secure Boot is disabled or servicing recorded an error (shared `Get-ToolkitSecureBootState`); `NotStarted`, `InProgress` and `PendingReboot` are info. Pending reboot only warns for CBS `RebootPending` or WU `RebootRequired`; `PendingFileRenameOperations` is shown as an info count. Trigger-start services are skipped and only stopped services with a non-zero exit code warn.
+- **Storage findings use one severity each.** SMART failures (Unhealthy / Pred Fail / uncorrected errors) are critical, SMART warnings, wear >= 80% and Disk/NVMe priority events are warnings, low space is a warning, and `HealthStatus=Unknown` (USB, virtual) is info instead of a SMART alert.
+- **Menu prompts appear immediately.** `Read-TimedChoice` no longer pipes `choice.exe` through `Out-Host` (which hid the prompt until a key was pressed); it reads keys from the console, ENTER takes the default, and falls back to `choice.exe` via `Start-Process -NoNewWindow`.
+- **Results stay on screen and can be copied.** No-scroll mode stays on while running; at finish, error or Ctrl+C the session output is replayed into normal scrollback before the close prompt (shared `Toolkit-ScrollbackReplay` component).
+- **Skipped checks print `[SKIP]`, not `[PASS]`,** when their event provider is not registered.
+- **Event IDs are rated and translated per provider** (for example only `disk` ID 7 is "bad block"), unreachable Level 4 noise rules were removed, level names come from the numeric `Level` (non-English Windows), and a failed AI report sidecar copy now prints a `[WARN]`.
+
+### Added
+- `scripts/modular/Toolkit-ScrollbackReplay.ps1` and `scripts/modular/Toolkit-SecureBootStatus.ps1`, verbatim copies of the shared components in `LukeNolet/Powershell-sub-components-`. The same code is embedded in both `.cmd` payloads between `# >>> COMPONENT` / `# <<< COMPONENT` markers.
+
 ## [2.5.0] - 2026-11-30
 
 ### Added
