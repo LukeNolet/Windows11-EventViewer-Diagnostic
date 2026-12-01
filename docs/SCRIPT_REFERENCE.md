@@ -80,7 +80,8 @@ must not be edited in this repository.
 | 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
 | 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes`, `Get-EvdAreaRecency`, `Format-EvdAreaRecency` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures, SECTION 12 log lines and each event-based scorecard area |
 | 7C. SFC runs and retried updates | `Get-EvdSfcRuns`, `Get-EvdFailedUpdateStatus` | Splits CBS.log `[SR]` lines into System File Checker runs (CLEAN, REPAIRED, UNREPAIRED) for the SFC verdict; pairs each failed update install with a later successful install of the same KB |
-| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
+| 7D. Device join, Entra ID, domain and MDM | `Invoke-EvdReadOnlyCommand`, `ConvertFrom-EvdDsregStatus`, `Get-EvdJoinVerdict`, `Get-EvdMdmEnrollments`, `Get-EvdJoinDiagnostics`, `Save-EvdJoinFiles` | Read-only `dsregcmd /status` and `w32tm /query /status` every run; `nltest /dsgetdc`, `nltest /sc_query`, `gpresult /r /scope:computer` and Group Policy errors on domain-joined PCs; MDM enrollments and AAD / device registration / MDM log errors when joined or enrolled; commands have a time limit |
+| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-17; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
 | 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
 ### Main entry
@@ -89,8 +90,8 @@ must not be edited in this repository.
 2. Banner, PowerShell version check (5.1 or later), administrator check, free-memory check.
 3. Edition advisory, then the lookback, detail and export prompts.
 4. For Mode 1, the free-space check (`Confirm-EvdExportSpace`).
-5. `Start-ToolkitActivity` with 10 steps (Mode 1), 8 (Mode 2) or 6 (Mode 3).
-6. Triage, then the exports for the chosen mode; Mode 1 and 2 end with the health scorecard in the console.
+5. `Start-ToolkitActivity` with 11 steps (Mode 1), 9 (Mode 2) or 7 (Mode 3).
+6. Triage, the device join checks (`Get-EvdJoinDiagnostics`, every mode), then the exports for the chosen mode; Mode 1 and 2 end with the health scorecard in the console.
 7. `finally`: a run stopped by Ctrl+C prints `[CANCELLED]` and exits with 1; then the transcript stops, the guards are restored and the session is replayed.
 7. `finally`: stop the activity indicator, stop the transcript, restore the session
    guards and replay the output, then wait for ENTER or ESC.
@@ -103,7 +104,7 @@ must not be edited in this repository.
 | --- | --- | --- |
 | `[QUICK FACTS]` | Windows version and build, last feature and quality update, update problems, uptime and power settings, changes linked to new problems, top 3 suspects | |
 | `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, current or historical (recency labels, resolved by a later update / driver / program change, and the repair gate for SFC, DISM, CHKDSK and resets), evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
-| SECTION 0 | Scorecard (11 areas) and top suspects | Whole window |
+| SECTION 0 | Scorecard (12 areas), current suspects and past findings | Whole window |
 | SECTION 1 | System context: model, SKU, BIOS, CPU and clock sample, power plan, Fast Startup, RAM, disks, GPU, BitLocker, pending restart, services | NO |
 | SECTION 2 | Event counts, severity, filtered noise | Whole window |
 | SECTION 3 | Top error providers | Whole window |
@@ -120,6 +121,7 @@ must not be edited in this repository.
 | SECTION 14 | In-use driver versions | NO |
 | SECTION 15 | Installed programs | HYBRID |
 | SECTION 16 | `.evtx` manifest and collection notes | |
+| SECTION 17 | Device join, Entra ID, domain and MDM (`Get-EvdJoinDiagnostics`): join type, verdict, domain controller and secure channel, MDM enrollments, join log errors with recency, verbatim command output | HYBRID |
 
 ## CSV columns
 

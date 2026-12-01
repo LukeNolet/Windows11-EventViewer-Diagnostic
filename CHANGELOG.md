@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.11.0] - 2026-12-01
+
+Device join, Entra ID, domain and MDM checks on every run.
+
+### Added
+- **`dsregcmd /status` on every run** (all three export modes), plus `w32tm /query /status`.
+  Domain-joined PCs also get `nltest /dsgetdc:<domain>`, `nltest /sc_query:<domain>`,
+  `gpresult /r /scope:computer` and the Group Policy Operational errors in the window.
+  Entra joined, hybrid, registered or MDM-enrolled PCs also get their MDM enrollments
+  (`HKLM\SOFTWARE\Microsoft\Enrollments`) and the errors in the AAD Operational, User
+  Device Registration Admin and DeviceManagement Enterprise Diagnostics Provider Admin
+  logs. All commands are read-only; `nltest` and `gpresult` stop after 45 / 120 seconds
+  so an unreachable domain controller cannot hang the run. New step "Device join, Entra
+  ID, domain and MDM status" (11 / 9 / 7 steps for Mode 1 / 2 / 3).
+- **SECTION 17** in the AI report: join type, verdict, the account the tool ran as, Device
+  State, Entra ID fields (tenant, device ID, `DeviceAuthStatus`, `AzureAdPrt`, MDM URL),
+  domain controller and secure channel, MDM enrollments, join log errors with a
+  `Recency:` line, and the verbatim output of every command.
+- **Scorecard area 12, Device Join / Domain**: `[OK]` for a PC that is not joined
+  ("normal, nothing to fix") or a healthy join, `[INFO]` when no domain controller is
+  reachable (normal off the corporate network or without VPN), `[WARN]` only for a failed
+  secure channel with a reachable domain controller or a `DeviceAuthStatus` other than
+  `SUCCESS`. `[QUICK FACTS]` and the console show the same verdict.
+- **AI instructions rule 11** on reading the join state: a workgroup or personal PC is
+  normal and must never be told to join or enroll; `AzureAdPrt` from the elevated run is
+  not proof of a sign-in problem (User and SSO State need the user's own non-elevated
+  context); what `DeviceAuthStatus` values mean; the Kerberos clock tolerance; join log
+  errors follow the recency rule; send the user to their IT administrator and never
+  suggest `dsregcmd /leave`, re-joining, deleting enrollments, resetting the secure
+  channel, SFC or DISM for these problems.
+- Mode 1 companion files `device_join_status.txt`, `mdm_enrollments.csv` and
+  `device_join_events.csv`.
+- README section "Device join, Entra ID and domain", sources for dsregcmd, nltest,
+  gpresult, w32tm, the Kerberos clock tolerance and MDM enrollment diagnostics; script
+  reference and PDF guide updated.
+- Tests for dsregcmd parsing (hybrid, workgroup, DRS), join verdicts, the command runner
+  (output, time limit, missing tool) and SECTION 17.
+
 ## [2.10.0] - 2026-12-01
 
 Deep audit of the AI report: the AI is no longer pushed towards System File Checker (SFC)
