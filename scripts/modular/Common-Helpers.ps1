@@ -288,7 +288,8 @@ function Get-DetailedSystemProfile {
         }
     }
 
-    # Read-only official Windows Pending Reboot markers
+    # Read-only official Windows Pending Reboot markers (only CBS and Windows Update count as a real pending reboot)
+    $pendingFileRenames = 0
     try {
         if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
             $pendingReasons.Add('CBS\RebootPending')
@@ -300,13 +301,18 @@ function Get-DetailedSystemProfile {
         if (Test-Path -LiteralPath $smPath) {
             $sm = Get-ItemProperty -LiteralPath $smPath -ErrorAction SilentlyContinue
             $pfro = Get-SafeProperty -InputObject $sm -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
+            # PendingFileRenameOperations is informational only: installers, AV and driver updates leave
+            # entries here on healthy PCs, so it never raises the PendingReboot warning on its own.
             if ($null -ne $pfro -and (Get-ItemCount @($pfro)) -gt 0) {
-                $pendingReasons.Add('SessionManager\PendingFileRenameOperations (' + (Get-ItemCount @($pfro)) + ' entries)')
+                $pendingFileRenames = (Get-ItemCount @($pfro))
             }
         }
     } catch {}
 
-    # Stopped Automatic-start services (excluding DelayedAutoStart and common trigger/one-shot services)
+    # Stopped Automatic-start services (excluding DelayedAutoStart, trigger-start and common one-shot services).
+    # Trigger-start services are detected from the locale-independent Services\<name>\TriggerInfo registry key
+    # (the same data 'sc qtriggerinfo' reads); Windows starts and stops these on demand, so 'stopped' is normal.
+    # A stopped service only counts as a fault when it exited with a non-zero Win32 exit code (Failed=True).
     $benignStopped = @('MapsBroker', 'sppsvc', 'WbioSrvc', 'RemoteRegistry', 'edgeupdate', 'gupdate', 'TrustedInstaller', 'UsoSvc', 'WaaSMedicSvc', 'DoSvc', 'CDPSvc', 'OneSyncSvc', 'clr_optimization_v4.0.30319_32', 'clr_optimization_v4.0.30319_64')
     try {
         [object[]]$svcs = @(Get-CimInstance -ClassName Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" -ErrorAction Stop)
@@ -315,11 +321,18 @@ function Get-DetailedSystemProfile {
             if ($sName -in $benignStopped) { continue }
             $delayed = [bool](Get-SafeProperty -InputObject $s -PropertyName 'DelayedAutoStart' -DefaultValue $false)
             if ($delayed) { continue }
+            $isTriggerStart = $false
+            if (-not [string]::IsNullOrEmpty($sName)) {
+                try { $isTriggerStart = Test-Path -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $sName + '\TriggerInfo') } catch { $isTriggerStart = $false }
+            }
+            if ($isTriggerStart) { continue }
+            $sExit = [string](Get-SafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
             $stoppedAutoSvcs.Add([PSCustomObject]@{
                 Name        = $sName
                 DisplayName = [string](Get-SafeProperty -InputObject $s -PropertyName 'DisplayName' -DefaultValue '')
                 State       = [string](Get-SafeProperty -InputObject $s -PropertyName 'State' -DefaultValue '')
-                ExitCode    = [string](Get-SafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
+                ExitCode    = $sExit
+                Failed      = (-not [string]::IsNullOrEmpty($sExit) -and $sExit -ne '0')
             })
         }
     } catch {}
@@ -339,6 +352,7 @@ function Get-DetailedSystemProfile {
         GpuAdapters         = @($gpuAdapters.ToArray())
         PendingReboot       = ((Get-ItemCount $pendingReasons) -gt 0)
         PendingReasons      = @($pendingReasons.ToArray())
+        PendingFileRenames  = $pendingFileRenames
         StoppedAutoServices = @($stoppedAutoSvcs.ToArray())
     }
 }
