@@ -854,6 +854,24 @@ $script:CommonErrorTranslations = @{
     '0x800F0954' = '0x800F0954 (WSUS_REPAIR_SOURCE_BLOCKED): WSUS policy blocked direct repair payload retrieval.'
 }
 
+# Provider regex each numeric Event ID translation applies to (IDs repeat across providers)
+$script:ErrorTranslationProviders = @{
+    '41'   = '(?i)Kernel-Power'
+    '6008' = '(?i)^EventLog$'
+    '1001' = '(?i)WER-SystemErrorReporting|BugCheck|Windows Error Reporting'
+    '1000' = '(?i)^Application Error$'
+    '1002' = '(?i)^Application Hang$'
+    '7'    = '(?i)^(disk|stornvme|storahci|storvsc)$'
+    '11'   = '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*)$'
+    '51'   = '(?i)^(disk|ntfs|Microsoft-Windows-Ntfs)$'
+    '129'  = '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*)$'
+    '153'  = '(?i)^(disk|stornvme|storahci|storvsc)$'
+    '18'   = '(?i)WHEA-Logger'
+    '19'   = '(?i)WHEA-Logger'
+    '7000' = '(?i)^Service Control Manager$'
+    '7031' = '(?i)^Service Control Manager$'
+}
+
 function Get-EventImportanceRating {
     param(
         [string]$ProviderName = '',
@@ -865,8 +883,18 @@ function Get-EventImportanceRating {
     $prov = [string]$ProviderName
     $msg = [string]$Message
     $isBugCheck1001 = ($EventId -eq 1001 -and ($LogName -eq 'System' -or $prov -match '(?i)WER-SystemErrorReporting|BugCheck'))
+    # Event IDs are only unique per provider, so each CRITICAL ID is matched together with its provider
+    $isCriticalId = (
+        ($EventId -eq 41 -and $prov -match '(?i)Kernel-Power') -or
+        ($EventId -eq 6008 -and $prov -match '(?i)^EventLog$') -or
+        ($EventId -eq 18 -and $prov -match '(?i)WHEA-Logger') -or
+        ($EventId -in @(7, 51, 129, 153) -and $prov -match '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*|nvme\w*)$') -or
+        ($EventId -in @(55, 98) -and $prov -match '(?i)Ntfs') -or
+        ($EventId -eq 1102 -and $prov -match '(?i)Eventlog') -or
+        ($EventId -eq 1801 -and $prov -match '(?i)TPM-WMI')
+    )
 
-    if ($EventId -in @(41, 6008, 18, 7, 51, 55, 98, 129, 153, 1102, 1801) -or $isBugCheck1001 -or ($Level -eq 1) -or
+    if ($isCriticalId -or $isBugCheck1001 -or ($Level -eq 1) -or
         ($prov -match '(?i)WER-SystemErrorReporting|BugCheck|BitLocker') -or
         ($msg -match '(?i)bugcheck|machine check|unrecoverable|bad block|reset to device')) {
         return [PSCustomObject]@{ Score = 5; Tier = 'CRITICAL'; PriorityTag = '[CRITICAL-P0]'; Label = '5/5 [CRITICAL-P0]' }
@@ -894,13 +922,9 @@ function Test-IsBenignEventNoise {
     if ($prov -eq 'Microsoft-Windows-DistributedCOM' -and $EventId -eq 10016 -and $Level -ge 2) { return $true }
     if ($msg -match '(?i)application-specific permission settings do not grant Local Activation') { return $true }
     if ($prov -eq 'Microsoft-Windows-DeviceSetupManager' -and $EventId -in @(131, 200, 201, 202) -and $Level -ge 3) { return $true }
-    if ($prov -eq 'Service Control Manager' -and $EventId -eq 7036 -and $Level -ge 4) { return $true }
-    if ($prov -eq 'EventLog' -and $EventId -in @(6005, 6006, 6013) -and $Level -ge 4) { return $true }
-    if ($prov -eq 'Microsoft-Windows-Kernel-General' -and $EventId -in @(1, 12, 13, 16) -and $Level -ge 4) { return $true }
+    # Only Check 6 calls this filter, and Check 6 queries Levels 1-2 only, so Information-level (Level 4)
+    # rules could never match and were removed. The SPP rule below still matches its known benign IDs.
     if ($prov -eq 'Microsoft-Windows-Security-SPP' -and ($Level -ge 3 -or $EventId -in @(16384, 16394))) { return $true }
-    if ($prov -eq 'Microsoft-Windows-WindowsUpdateClient' -and $EventId -in @(19, 43, 44) -and $Level -ge 4) { return $true }
-    if ($prov -eq 'Microsoft-Windows-UserModePowerService' -and $EventId -eq 12 -and $Level -ge 4) { return $true }
-    if ($prov -eq 'Microsoft-Windows-Winlogon' -and $EventId -in @(7001, 7002) -and $Level -ge 4) { return $true }
     if ($prov -eq 'Microsoft-Windows-Time-Service' -and $EventId -in @(129, 134) -and $Level -ge 3) { return $true }
     return $false
 }
@@ -917,7 +941,13 @@ function Show-TerminalOnlyErrorTranslations {
         if ($null -eq $ev) { continue }
         $eid = ([string](Get-SafeProperty -InputObject $ev -PropertyName 'EventId' -DefaultValue '')).Trim()
         $msg = [string](Get-SafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
-        if (-not [string]::IsNullOrEmpty($eid) -and $script:CommonErrorTranslations.ContainsKey($eid)) {
+        $evProv = [string](Get-SafeProperty -InputObject $ev -PropertyName 'ProviderName' -DefaultValue '')
+        # Only translate an ID when the event comes from the provider the translation describes
+        $provOk = $true
+        if ($script:ErrorTranslationProviders.ContainsKey($eid)) {
+            $provOk = ($evProv -match $script:ErrorTranslationProviders[$eid])
+        }
+        if (-not [string]::IsNullOrEmpty($eid) -and $provOk -and $script:CommonErrorTranslations.ContainsKey($eid)) {
             $val = $script:CommonErrorTranslations[$eid]
             if ($seen.Add($val)) { $lines.Add($val) }
         }
