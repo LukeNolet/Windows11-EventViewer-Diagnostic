@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.7.2] - 2026-12-01
+
+Final re-audit.
+
+### Fixed
+- **Ctrl+C no longer leaves a half-built bundle behind.** Stopping Mode 1 while it was
+  exporting logs or building the ZIP left an incomplete `EventViewer_Diagnostics_*`
+  folder (and sometimes a half-written ZIP) next to the script. The folder and ZIP of the
+  run that was stopped are deleted now, and the `[CANCELLED]` line says so. Reports
+  already saved (the CSV or the AI report next to the script) are kept.
+- **Shared launcher (Powershell-sub-components 1.3.6): the exit code survives UAC.** Started
+  without Administrator rights, the first window used to end with `0` as soon as the
+  elevated window opened. It now waits for the elevated run and ends with its exit code
+  (Ctrl+C there gives `1`). After a hand-off to Windows Terminal the code cannot be read
+  and `0` is returned; add `/NoWT` when a script needs it.
+- **Temporary files after Ctrl+C.** Answering `Y` to "Terminate batch job (Y/N)?" left
+  `tk_paused_*` / `tk_replay_*` files in `%TEMP%`; each run now deletes the toolkit's own
+  temp files that are more than a day old. `Toolkit-Activity` 1.0.3 waits up to 3 seconds
+  for a program stopped by Ctrl+C before deleting its `tk_proc_*` output files.
+
 ## [2.7.1] - 2026-12-01
 
 Ultra-deep recheck of the whole payload and the shared parts.

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.2
+# Version   : 1.0.3
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -563,6 +563,11 @@ function Invoke-ToolkitProcessWithActivity {
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+        # Ctrl+C reaches the program too; give it a moment to exit, so its redirected
+        # output files are no longer open and can be deleted below.
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            try { [void]$proc.WaitForExit(3000) } catch {}
+        }
         if ($null -ne $proc -and -not $proc.HasExited) {
             Write-Host ('[WARN] ' + $Label + ' is still running in the background (process id ' + $proc.Id + '). Let it finish before running repairs again.') -ForegroundColor Yellow
         }

@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.7.1-blue)
+![Release](https://img.shields.io/badge/Release-v2.7.2-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -95,9 +95,15 @@ Invoke-EventViewerDiagnostics.cmd /AllTime /Level3 /NoLog
 
 `0` finished (findings are in the report), `1` error, not elevated, PowerShell older
 than 5.1, PowerShell in Constrained Language Mode, or cancelled (including Ctrl+C), `2`
-blocked because the Windows Event Log service is not running. If UAC elevation is
-needed, the first window exits with `0` after starting the elevated copy; the elevated
-window reports the real result.
+blocked because the Windows Event Log service is not running.
+
+When the script was started without Administrator rights and you accept the UAC prompt,
+the first window waits for the elevated window and ends with the same exit code (Ctrl+C in
+the elevated window gives `1`). If the elevated window hands the run to Windows Terminal,
+that code cannot be read and the first window ends with `0`; add `/NoWT` when a script or
+scheduled task needs the real code. Each run also deletes the toolkit's own temporary files
+in `%TEMP%` (`tk_paused_*`, `tk_replay_*`, `tk_proc_*`) that are more than a day old, which
+Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 
 ## What it checks
 
@@ -171,8 +177,10 @@ and in Windows Terminal the tab and taskbar show progress. At the end the normal
 comes back and the whole session is printed again so you can scroll up and copy it; the
 window then waits for ENTER or ESC. If PowerShell is closed or crashes during the run,
 the launcher still prints the captured output. Ctrl+C stops the run, prints
-`[CANCELLED]` and exits with code `1`; an unzipped `EventViewer_Diagnostics_<date_time>`
-folder may be left behind.
+`[CANCELLED]` and exits with code `1`. If the run was building the Mode 1 bundle, its
+incomplete `EventViewer_Diagnostics_<date_time>` folder and any half-written ZIP are
+deleted and the `[CANCELLED]` line says so; a CSV or AI report already saved next to the
+script is kept (and may be incomplete).
 
 ### How events are rated
 
