@@ -199,7 +199,7 @@ $global:ProgressPreference = 'SilentlyContinue'
 $VerbosePreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 
-# >>> COMPONENT Toolkit-ScrollbackReplay (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-ScrollbackReplay.ps1 - do not edit here)
+# >>> COMPONENT Toolkit-ScrollbackReplay (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-ScrollbackReplay - do not edit here)
 # ============================================================================
 # Component : Toolkit-ScrollbackReplay
 # Version   : 1.0.0
@@ -435,7 +435,7 @@ function Wait-ToolkitExitKey {
 }
 # <<< COMPONENT Toolkit-ScrollbackReplay
 
-# >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus.ps1 - do not edit here)
+# >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus - do not edit here)
 # ============================================================================
 # Component : Toolkit-SecureBootStatus
 # Version   : 1.0.0
