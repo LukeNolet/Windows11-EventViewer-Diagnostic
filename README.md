@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.7.2-blue)
+![Release](https://img.shields.io/badge/Release-v2.8.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -215,7 +215,7 @@ Time-Service 129/134 warnings.
 | 1 | System snapshot: edition, Windows build, PowerShell, uptime, model and SKU, BIOS, CPU and a CPU clock sample, power plan, Fast Startup, RAM, BitLocker (protection, encryption, key protectors), pending restart and its reasons, fixed drives with free space, GPUs and driver versions, stopped automatic services |
 | 2 | Event counts by priority and severity, noise suppressed, per-check statistics |
 | 3 | Top recurring error providers in System and Application |
-| 4 | Event signatures (provider + ID) with counts, rating and first and last time |
+| 4 | Event signatures (provider + ID) with counts, rating, first and last time and a `Recency:` line (see [Current or historical](#current-or-historical-recency-labels)) |
 | 5 | Every triaged event, newest first |
 | 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency) |
 | 7 | Devices in error or degraded state |
@@ -223,7 +223,7 @@ Time-Service 129/134 warnings.
 | 9 | Secure Boot 2023 certificate values and `reagentc /info` |
 | 10 | Reliability Monitor records |
 | 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs, 11-D driver installs, 11-E change correlation and daily error rates before and after each update |
-| 12 | CBS.log `[SR]` and dism.log lines with errors or repairs |
+| 12 | CBS.log `[SR]` and dism.log lines with errors or repairs, each list with a `Highlights Recency:` line; the CBS line also counts `Repaired` and `Cannot repair` lines |
 | 13 | Third-party driver packages in the driver store |
 | 14 | Devices and the driver version each one uses |
 | 15 | Installed programs with install dates |
@@ -234,6 +234,33 @@ lookback window. For example, crash dump files older than the window are listed 
 SECTION 8 and shown as `[INFO]`, and a Secure Boot 2023 update that has not started yet
 is `[INFO]` (Windows Update applies it). The same scorecard and suspects are printed in
 the console at the end of the run.
+
+### Current or historical: recency labels
+
+Event logs, CBS.log and dism.log keep weeks or months of history, so an error in the
+report is not proof that the problem exists today. Every SECTION 4 signature has a line
+like this, and SECTION 12 has one for the CBS and DISM highlight lines (from the date at
+the start of each log line):
+
+```
+Recency: Status=HISTORICAL | LastSeen=2026-10-02 14:10 (60d ago) | Pattern=one-off | ActiveDays=1 | SinceLastBoot=0
+```
+
+| Field | Meaning |
+| --- | --- |
+| `Status=ONGOING` | Seen in the last 2 days, on 2 or more days or 3 or more times: a current problem |
+| `Status=RECENT` | Seen in the last 2 days, one burst so far: may be current |
+| `Status=QUIET` | Last seen 2 to 7 days ago: has not recurred, verify before fixing |
+| `Status=HISTORICAL` | Last seen more than 7 days ago: treated as history |
+| `Status=UNKNOWN` | No readable timestamp |
+| `LastSeen` | Newest entry and how many days before the report was written |
+| `Pattern` | `one-off` (1 entry), `single day` (several on one day) or `recurring on N days` |
+| `ActiveDays` | Number of different days with an entry |
+| `SinceLastBoot` | Entries after the last boot (`unknown` if the boot time could not be read). With Fast Startup on, only Restart resets the boot time. |
+
+The thresholds (2 and 7 days) are guidance for the AI, not a verdict. The scorecard in
+SECTION 0 and the counts in SECTION 2 and 3 still cover the whole lookback window, so the
+instructions tell the AI to check the recency before relying on them.
 
 ## Output
 
@@ -273,6 +300,27 @@ instructions at the top of the report tell the assistant to start from that date
 the updates and drivers installed in the week before it, cite the event provider and ID
 for every claim, label each command as read-only or system-changing, and use Microsoft
 Learn, Microsoft Support and the PC maker's support pages as sources.
+
+Rule 2 of the instructions, **Current or historical?**, stops the assistant from
+recommending fixes for problems that have already stopped:
+
+- It reads the `Recency:` labels above before it uses any finding. `HISTORICAL`, `QUIET`
+  and one-off findings go to the ignore list as "past, not recurring" unless they match
+  the symptom in time or live data (SMART, devices in error, Secure Boot, drivers) shows
+  the fault is still there.
+- Errors that stopped after an update, a driver install, a restart or a repair are
+  reported as most likely fixed by it.
+- CBS.log keeps the `[SR]` lines of every earlier System File Checker (SFC) run.
+  `Repairing` is also logged when a file is only checked, and `Repaired file` means that
+  run fixed it. Only `Cannot repair member file` lines from the newest run may show
+  corruption that remains, and the file named must be checked.
+- **Repair gate:** SFC `/scannow`, DISM `/RestoreHealth`, CHKDSK `/f` or `/r`, driver
+  reinstalls, an in-place repair upgrade or a reset are recommended only when the
+  evidence is `ONGOING` or `RECENT` (or matches the symptom in time) and points at that
+  repair. Otherwise the answer says "No repair needed" and at most offers a read-only
+  check: `sfc /verifyonly` or `DISM /Online /Cleanup-Image /CheckHealth`.
+- The verdict lists current findings only and says "no action needed" when nothing is
+  ongoing; each finding shows its status and last-seen date.
 
 ## How the scripts are built
 
@@ -344,6 +392,10 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [GetProtectionStatus method of the Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/getprotectionstatus-win32-encryptablevolume) - Microsoft Learn: BitLocker protection status in SECTION 1 (shared Toolkit-BitLockerStatus).
 - [Export-Csv](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/export-csv) - Microsoft Learn: `utf8BOM` encoding for CSV files under PowerShell 7.
 - [about_Language_Modes](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes) - Microsoft Learn: the launcher stops with a plain message in Constrained Language Mode.
+- [sfc](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sfc) - Microsoft Learn: `/scannow` repairs, `/verifyonly` only checks (the read-only check the AI instructions offer).
+- [Repair a Windows Image](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/repair-a-windows-image?view=windows-11) - Microsoft Learn: DISM `/CheckHealth`, `/ScanHealth` and `/RestoreHealth`, used in the repair gate of the AI instructions.
+- [Analyze log file entries that SFC.exe generates](https://learn.microsoft.com/en-us/troubleshoot/windows-client/installing-updates-features-roles/analyze-sfc-program-log-file-entries) - Microsoft Learn: `[SR]` lines from every SFC run stay in CBS.log, `Repairing` is also logged when a file is only verified, and the `Repaired file` / `Cannot repair member file` outcomes (SECTION 12).
+- [CBS.log file contains entries that some files aren't repaired after you successfully run the SFC utility](https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/cbs-log-file-record-entries-not-repaired-run-sfc) - Microsoft Learn: `Cannot repair member file` can be logged for an unprotected file while SFC reports success.
 - [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
 
 ## License

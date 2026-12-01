@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Compat - 24H2 & Older)
 :: File    : Invoke-EventViewerDiagnostics-Compat.cmd
-:: Version : 2.7.2
+:: Version : 2.8.0
 :: Target  : Windows 10 (1507-22H2), Windows 11 (21H2-24H2 & LTSC 2024),
 ::           Windows Server 2016-2025 Desktop Experience & Server Core
 ::           (OS Build <= 26100)
@@ -15,7 +15,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Compat, 24H2 and older"
-set "TOOL_VERSION=2.7.2"
+set "TOOL_VERSION=2.8.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (Compat <=24H2)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -4600,6 +4600,95 @@ function Export-CompanionDiagnostics {
 }
 
 # ============================================================================
+# MODULE 7B: RECENCY LABELS FOR THE AI REPORT (CURRENT VS HISTORICAL EVIDENCE)
+# ============================================================================
+# Get-EvdRecency    : turns the timestamps of one event signature (or of the dated
+#                     lines of a log tail) into a status the analysing AI can act on.
+#                     Old or one-off entries are labelled as history, so the AI does
+#                     not recommend repairs (SFC, DISM, CHKDSK, resets) for problems
+#                     that have already stopped.
+# Status values     : ONGOING    seen in the last 2 days and on 2+ days or 3+ times
+#                     RECENT     seen in the last 2 days, a single burst so far
+#                     QUIET      last seen 2-7 days ago
+#                     HISTORICAL last seen more than 7 days ago
+#                     UNKNOWN    no parsable timestamp
+# Pattern values    : one-off (1 event) | single day (N events on 1 day) |
+#                     recurring on N days
+# SinceLastBoot     : events after the last boot (-1 when the boot time is unknown).
+#                     With Fast Startup on, only Restart resets the boot time.
+function Get-EvdRecency {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$Times = @(),
+        [Parameter(Mandatory = $false)]
+        [datetime]$Now = (Get-Date),
+        [Parameter(Mandatory = $false)]
+        $LastBoot = $null
+    )
+    [object[]]$dts = @()
+    foreach ($t in @($Times)) {
+        if ($null -eq $t) { continue }
+        if ($t -is [datetime]) { $dts += $t; continue }
+        $p = [datetime]::MinValue
+        if ([datetime]::TryParseExact(([string]$t).Trim(), 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$p)) { $dts += $p }
+    }
+    $count = Get-ToolkitItemCount $dts
+    if ($count -eq 0) {
+        return [PSCustomObject]@{ Status = 'UNKNOWN'; Pattern = 'unknown'; Count = 0; ActiveDays = 0; DaysSinceLast = -1; LastSeen = $null; FirstSeen = $null; SinceLastBoot = -1; Label = 'Recency: Status=UNKNOWN (no parsable timestamps)' }
+    }
+    [object[]]$sorted = @($dts | Sort-Object)
+    $first = [datetime]$sorted[0]
+    $last = [datetime]$sorted[$count - 1]
+    $activeDays = Get-ToolkitItemCount @($sorted | ForEach-Object { ([datetime]$_).ToString('yyyy-MM-dd') } | Select-Object -Unique)
+    $daysSince = [math]::Round([math]::Max([double]0, [double]($Now - $last).TotalDays), 1)
+    $bootDt = $null
+    if ($null -ne $LastBoot) {
+        if ($LastBoot -is [datetime]) { $bootDt = $LastBoot }
+        else {
+            $bp = [datetime]::MinValue
+            if ([datetime]::TryParse([string]$LastBoot, [ref]$bp)) { $bootDt = $bp }
+        }
+    }
+    $sinceBoot = $(if ($null -ne $bootDt) { Get-ToolkitItemCount @($sorted | Where-Object { [datetime]$_ -ge $bootDt }) } else { -1 })
+    $status = $(if ($daysSince -le 2) { if ($activeDays -ge 2 -or $count -ge 3) { 'ONGOING' } else { 'RECENT' } }
+                elseif ($daysSince -le 7) { 'QUIET' } else { 'HISTORICAL' })
+    $pattern = $(if ($count -eq 1) { 'one-off' } elseif ($activeDays -eq 1) { 'single day' } else { 'recurring on ' + $activeDays + ' days' })
+    $label = 'Recency: Status=' + $status + ' | LastSeen=' + $last.ToString('yyyy-MM-dd HH:mm') + ' (' + $daysSince + 'd ago) | Pattern=' + $pattern +
+             ' | ActiveDays=' + $activeDays + ' | SinceLastBoot=' + $(if ($sinceBoot -ge 0) { [string]$sinceBoot } else { 'unknown' })
+    return [PSCustomObject]@{
+        Status        = $status
+        Pattern       = $pattern
+        Count         = $count
+        ActiveDays    = $activeDays
+        DaysSinceLast = $daysSince
+        LastSeen      = $last
+        FirstSeen     = $first
+        SinceLastBoot = $sinceBoot
+        Label         = $label
+    }
+}
+
+# Get-EvdLogLineTimes: the leading "yyyy-MM-dd HH:mm:ss" of CBS.log / dism.log lines
+# (both logs start every line with that stamp). Lines without one are skipped.
+function Get-EvdLogLineTimes {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$Lines = @()
+    )
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($ln in @($Lines)) {
+        if ([string]::IsNullOrEmpty($ln)) { continue }
+        $m = [regex]::Match($ln, '^\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})')
+        if (-not $m.Success) { continue }
+        $p = [datetime]::MinValue
+        if ([datetime]::TryParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$p)) { $out.Add($p) }
+    }
+    return @($out.ToArray())
+}
+
+# ============================================================================
 # MODULE 8: AI DIAGNOSTIC REPORT (17 SECTIONS)
 # ============================================================================
 function Write-UnifiedAiDiagnosticReport {
@@ -4845,6 +4934,7 @@ function Write-UnifiedAiDiagnosticReport {
     $collectedAtIso = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')
     $lbSum = $(if ($script:CurrentAllTime) { 'All Time (entire retained log history)' } else { ($LookbackHours.ToString() + ' hours (since ' + $Since.ToString('yyyy-MM-dd HH:mm:ss') + ')') })
     $triagedEventCount = Get-ToolkitItemCount $evList
+    $reportNow = Get-Date
 
     $aiSb = New-Object System.Text.StringBuilder
     [void]$aiSb.AppendLine('================================================================================')
@@ -4901,9 +4991,43 @@ brief and evidence-based. Write for a technician who will act on your answer.
    - Read SECTION 11-E (Change Correlation): signatures that first appeared within
      72 hours after a change, and daily error rates before vs after each update.
      These are leads to verify, not proof.
-   - No symptom given: use the triage order in rule 5.
+   - No symptom given: use the triage order in rule 6.
 
-2. EVIDENCE RULES
+2. CURRENT OR HISTORICAL? (check this before you recommend any fix)
+   - Event logs, CBS.log and dism.log keep weeks or months of history. An entry in
+     this report does NOT mean the problem exists today.
+   - Read the recency of every finding before you use it: the "Recency:" line of
+     each SECTION 4 signature and the "Highlights Recency:" lines in SECTION 12
+     (Status, LastSeen, Pattern, ActiveDays, SinceLastBoot), against T_now and
+     Last Boot (SECTION 1).
+       ONGOING    seen in the last 2 days, on 2+ days or 3+ times: current.
+       RECENT     seen in the last 2 days, one burst so far: may be current.
+       QUIET      last seen 2-7 days ago: say it has not recurred; verify first.
+       HISTORICAL last seen over 7 days ago: treat as history.
+   - HISTORICAL, QUIET or one-off findings go in the Ignore list (7E) as "past,
+     not recurring", unless they match the user's symptom in time or live data
+     (SECTION 6, 7, 9, 13, 14) shows the fault is still there.
+   - Errors that stopped after an update, driver install, restart or repair were
+     most likely fixed by it. Say so instead of repeating the fix.
+   - A PC that was off or rarely used can look quiet. SinceLastBoot=0 after days of
+     normal use is the stronger sign that a problem has stopped.
+   - SECTION 0, 2 and 3 counts cover the whole export window, so a high count or a
+     scorecard flag can be entirely old. Check the recency before relying on it.
+   - CBS.log keeps the [SR] lines of EVERY earlier SFC run, so most are old.
+     "Repairing ..." is also written when a file is only verified; "Repaired
+     file" means that run fixed it. Only "Cannot repair member file" lines from
+     the NEWEST run, with no later clean run, may show corruption that is still
+     there. Check the file named: an unprotected file (e.g. a wallpaper) can
+     log this while SFC still reports success.
+   - REPAIR GATE: recommend SFC /scannow, DISM /RestoreHealth, CHKDSK /f or /r, a
+     driver reinstall, an in-place repair upgrade or a reset ONLY when (a) the
+     evidence is ONGOING or RECENT, or matches the user's symptom in time, AND
+     (b) it points at that repair (newest-run "Cannot repair" for SFC / DISM;
+     SMART or disk errors for CHKDSK). Otherwise write "No repair needed" and, if
+     useful, offer a read-only check instead: sfc /verifyonly or
+     DISM /Online /Cleanup-Image /CheckHealth.
+
+3. EVIDENCE RULES
    - Back every claim with evidence: section, timestamp, provider + Event ID,
      RecordId, KB number or file name.
    - Event IDs are unique only per provider. Always name the provider
@@ -4917,7 +5041,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
      Restart does (SECTION 1).
    - Known-benign noise is already removed (count in SECTION 2). Do not re-flag it.
 
-3. SOURCES (in this order)
+4. SOURCES (in this order)
    learn.microsoft.com and support.microsoft.com (KB articles, Windows release
    health); the PC / motherboard maker's support page for the exact Manufacturer,
    Model and SKU in SECTION 1; the hardware or application vendor; elevenforum.com
@@ -4925,7 +5049,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
    or undocumented registry hacks. Drivers: the PC maker's version first, otherwise
    the chip vendor's signed (WHQL) driver.
 
-4. TIME FOCUS
+5. TIME FOCUS
    - "Collected At" (SECTION 1) is T_now. All times are this PC's local time.
    - Section tags: TIME-FILTERABLE YES = timestamped records, filter them;
      HYBRID = dated inventory, highlight items in the period and keep the rest;
@@ -4933,10 +5057,10 @@ brief and evidence-based. Write for a technician who will act on your answer.
    - SECTION 0, 2 and 3 cover the whole export window. If you narrow the period,
      recount from SECTION 5 and state the exact start and end you used.
 
-5. TRIAGE ORDER (no symptom given)
+6. TRIAGE ORDER (no symptom given)
    A. [QUICK FACTS] and SECTION 0      B. SECTION 1 (model, BIOS, build, RAM, disk
    C. SECTION 11 (recent changes)         space, pending reboot, power plan)
-   D. SECTION 4 signatures, then SECTION 5 timeline
+   D. SECTION 4 signatures (newest and ONGOING first), then SECTION 5 timeline
    E. SECTIONS 6-10 and 12-16 to confirm or rule out.
    Checks that prevent common mistakes:
    - Kernel-Power 41 with BugcheckCode 0 = power loss or forced off; non-zero =
@@ -4950,17 +5074,19 @@ brief and evidence-based. Write for a technician who will act on your answer.
    - Driver dates in SECTION 14 are release dates, not install dates. Install
      dates are in SECTION 11-D.
 
-6. OUTPUT FORMAT
-   (A) Verdict: overall state, window analysed, top 1-3 findings in plain words.
-   (B) For each finding, most severe first: What happened (evidence) | Likely
-       cause(s) with confidence | Verify (read-only commands) | Fix (numbered
-       steps) | How to confirm it is fixed.
+7. OUTPUT FORMAT
+   (A) Verdict: overall state, window analysed, top 1-3 CURRENT findings in plain
+       words. If nothing is ongoing, say so plainly: "no action needed".
+   (B) For each current finding, most severe first: What happened (evidence) |
+       Status (rule 2) and last seen | Likely cause(s) with confidence | Verify
+       (read-only commands) | Fix (numbered steps) | How to confirm it is fixed.
    (C) Recent changes: updates / drivers that could explain the symptom, each with
        the KB or release health page to check and its rollback option.
    (D) Drivers and software worth updating (PC maker's page first).
-   (E) Ignore list: items in this report that are normal or already resolved.
+   (E) Ignore list: items that are normal, already resolved, or historical / not
+       recurring (with their last-seen date).
 
-7. SAFETY
+8. SAFETY
    - Label every command [READ-ONLY] or [CHANGES SYSTEM]. Give read-only checks
      first. Commands must work in Windows PowerShell 5.1 and PowerShell 7.
    - Before any [CHANGES SYSTEM] step state the risk, prerequisites (backup,
@@ -4975,7 +5101,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
      Windows Update as a fix.
    - Remind the user to read each command before running it.
 
-8. SECTION MAP
+9. SECTION MAP
    0 scorecard and suspects | 1 system context (NO) | 2 counts (window) |
    3 top providers (window) | 4 event signatures (YES) | 5 event timeline (YES) |
    6 storage SMART (NO) | 7 device errors (NO) | 8 crash dumps (YES) |
@@ -4984,7 +5110,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
    13 driver store (NO) | 14 device drivers (NO) | 15 programs (HYBRID) |
    16 export manifest and collection notes.
 
-9. FILES YOU MAY ASK FOR (Mode 1 ZIP: EventViewer_Diagnostics_<STAMP>.zip)
+10. FILES YOU MAY ASK FOR (Mode 1 ZIP: EventViewer_Diagnostics_<STAMP>.zip)
    priority_event_triage.csv (every triaged event) | top_error_providers.csv |
    evtx\*.evtx + LocaleMetaData (raw logs) | evtx\evtx_export_manifest.csv |
    companion\update_history.csv | companion\feature_update_history.csv |
@@ -5155,6 +5281,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
             [void]$aiSb.AppendLine('--- SIGNATURE #' + $rank + ' | ' + $sig.ImportanceRating + ' | ' + $gCat + ' | ' + $gLvl + ' | Count=' + $sig.Count + ' ---')
             [void]$aiSb.AppendLine('Log / Provider : ' + $gLog + ' | ' + $gPrv + ' | EventID=' + $gId + ' | RecordIds=' + $recJoin)
             [void]$aiSb.AppendLine('TimeSpan       : Latest=' + $gTs1 + ' | Earliest=' + $gTs2)
+            $sigRec = Get-EvdRecency -Times @($grpItems | ForEach-Object { [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'TimeCreated' -DefaultValue '') }) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+            [void]$aiSb.AppendLine($sigRec.Label)
             [void]$aiSb.AppendLine('Timestamps     : ' + $tsJoin)
 
             # Emit up to 3 distinct variant sample messages so distinct crashing apps/services are never hidden
@@ -5355,6 +5483,10 @@ brief and evidence-based. Write for a technician who will act on your answer.
     })
     [void]$aiSb.AppendLine('CBS.log [SR] Tail (' + (Get-ToolkitItemCount $cbsLines) + ' lines scanned, ' + (Get-ToolkitItemCount $cbsAlerts) + ' highlight line(s)):')
     if ((Get-ToolkitItemCount $cbsAlerts) -gt 0) {
+        $cbsRec = Get-EvdRecency -Times @(Get-EvdLogLineTimes -Lines $cbsAlerts) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+        [void]$aiSb.AppendLine('  Highlights ' + $cbsRec.Label + ' | Repaired lines=' + (Get-ToolkitItemCount @($cbsAlerts | Where-Object { $_ -match '(?i)\bRepaired\b' })) + ' | Cannot repair lines=' + (Get-ToolkitItemCount @($cbsAlerts | Where-Object { $_ -match '(?i)Cannot repair' })))
+    }
+    if ((Get-ToolkitItemCount $cbsAlerts) -gt 0) {
         foreach ($cl in @($cbsAlerts | Select-Object -Last 40)) {
             [void]$aiSb.AppendLine('  ' + $cl)
         }
@@ -5373,6 +5505,10 @@ brief and evidence-based. Write for a technician who will act on your answer.
         ($_ -notmatch 'DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C')
     })
     [void]$aiSb.AppendLine('dism.log Tail (' + (Get-ToolkitItemCount $dismLines) + ' lines scanned, ' + (Get-ToolkitItemCount $dismAlerts) + ' highlight line(s)):')
+    if ((Get-ToolkitItemCount $dismAlerts) -gt 0) {
+        $dismRec = Get-EvdRecency -Times @(Get-EvdLogLineTimes -Lines $dismAlerts) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+        [void]$aiSb.AppendLine('  Highlights ' + $dismRec.Label)
+    }
     if ((Get-ToolkitItemCount $dismAlerts) -gt 0) {
         foreach ($dl in @($dismAlerts | Select-Object -Last 40)) {
             [void]$aiSb.AppendLine('  ' + $dl)

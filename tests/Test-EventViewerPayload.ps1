@@ -6,6 +6,8 @@
 #   - update title classification (Get-ToolkitUpdateKind, shared Toolkit-UpdateHistory)
 #   - change correlation (Get-ChangeCorrelation)
 #   - the AI report: quick facts, instructions and all 17 sections are written
+#   - recency labels (Get-EvdRecency, Get-EvdLogLineTimes): ONGOING / RECENT / QUIET /
+#     HISTORICAL in SECTION 4 and SECTION 12, and the repair gate in the instructions
 #   - the end-of-run scorecard, old crash dumps (info only), the BitLocker summary line
 #     and the CSV encoding (Excel needs a BOM, PowerShell 7 must ask for utf8BOM)
 # Usage: powershell -NoProfile -File tests\Test-EventViewerPayload.ps1
@@ -78,6 +80,22 @@ Assert-True (@($corr.Linked)[0].Signature -like '*Display*4101*') 'the linked si
 Assert-True ((@(@($corr.Linked)[0].NearbyChanges)[0].Kind) -eq 'DriverInstall') 'nearest change is the driver installed 1h before'
 Assert-True ((Get-ToolkitItemCount $corr.Rates) -eq 1) 'before/after rate computed for the update inside the window'
 
+# 2b. Recency labels: old or one-off entries are history, repeated recent ones are current
+$rNow = Get-Date '2026-06-15 12:00:00'
+$rBoot = $rNow.AddHours(-30)
+$rec = Get-EvdRecency -Times @('2026-06-15 10:00:00', '2026-06-14 09:00:00', '2026-06-14 08:00:00') -Now $rNow -LastBoot $rBoot
+Assert-True ($rec.Status -eq 'ONGOING' -and $rec.ActiveDays -eq 2 -and $rec.SinceLastBoot -eq 3 -and $rec.Pattern -eq 'recurring on 2 days') ('repeated recent events are ONGOING: ' + $rec.Label)
+$rec = Get-EvdRecency -Times @('2026-06-15 11:00:00') -Now $rNow -LastBoot $rBoot
+Assert-True ($rec.Status -eq 'RECENT' -and $rec.Pattern -eq 'one-off') ('a single recent event is RECENT: ' + $rec.Label)
+$rec = Get-EvdRecency -Times @('2026-06-11 11:00:00', '2026-06-11 11:05:00') -Now $rNow -LastBoot $rBoot
+Assert-True ($rec.Status -eq 'QUIET' -and $rec.Pattern -eq 'single day' -and $rec.SinceLastBoot -eq 0) ('events 4 days ago are QUIET: ' + $rec.Label)
+$rec = Get-EvdRecency -Times @('2026-04-01 11:00:00', '2026-04-03 11:00:00', '2026-04-05 11:00:00') -Now $rNow -LastBoot $null
+Assert-True ($rec.Status -eq 'HISTORICAL' -and $rec.SinceLastBoot -eq -1 -and $rec.Label -like '*SinceLastBoot=unknown*') ('events months ago are HISTORICAL: ' + $rec.Label)
+$rec = Get-EvdRecency -Times @() -Now $rNow
+Assert-True ($rec.Status -eq 'UNKNOWN') 'no timestamps gives UNKNOWN'
+[object[]]$lt = @(Get-EvdLogLineTimes -Lines @('2026-04-01 10:22:33, Info CSI 00000008 [SR] Repairing 1 components', 'no stamp here', '', '2026-04-02 08:00:00, Error DISM failed'))
+Assert-True ((Get-ToolkitItemCount $lt) -eq 2 -and ([datetime]$lt[1]).Day -eq 2) 'CBS / DISM line timestamps are parsed and undated lines skipped'
+
 # 3. Full AI report from made-up data
 $script:DetailLevel = 2
 $script:CurrentAllTime = $false
@@ -95,12 +113,20 @@ try {
     Assert-True ($report.Contains('[AI_INSTRUCTIONS]')) 'report has [AI_INSTRUCTIONS]'
     foreach ($n in 0..16) { Assert-True ($report.Contains('[SECTION ' + $n + ':')) ('report has SECTION ' + $n) }
     Assert-True ($report.Contains('11-E. Change correlation')) 'SECTION 11 has the change correlation part'
+    Assert-True ($report.Contains('2. CURRENT OR HISTORICAL?') -and $report.Contains('REPAIR GATE')) 'instructions tell the AI to weigh recency before recommending repairs'
+    Assert-True ($report -match 'EventID=4101 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=ONGOING') 'recurring recent signature is labelled ONGOING in SECTION 4'
+    Assert-True ($report -match 'EventID=7 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=HISTORICAL') 'old disk signature is labelled HISTORICAL in SECTION 4'
     Assert-True ($report.Contains('KB5000001')) 'failed update is listed'
     Assert-True ($r.WarnFlags -ge 1) 'failed update raises a warning flag'
     $nonAscii = @($report.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count
     Assert-True ($nonAscii -eq 0) 'report text is plain ASCII'
     Assert-True ((Get-ToolkitItemCount $r.Scorecard) -eq 11) 'report result carries the 11 scorecard lines for the console summary'
     Assert-True ($null -ne $r.Suspects) 'report result carries the suspects list'
+    $comp.CbsResult = [PSCustomObject]@{ Lines = @(($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000008 [SR] Repairing 1 components'), ($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000009 [SR] Repaired file')); Note = 'OK' }
+    $rCbs = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $reportCbs = [System.IO.File]::ReadAllText($outFile)
+    Assert-True ($reportCbs -match 'Highlights Recency: Status=HISTORICAL[^\r\n]*Repaired lines=1 \| Cannot repair lines=0') 'old CBS repair lines are dated HISTORICAL in SECTION 12'
+    $comp.CbsResult = [PSCustomObject]@{ Lines = @(); Note = 'none' }
     Show-EvdRunSummary -AiResult $r -TriagedCount 6
     Assert-True $true 'end-of-run scorecard prints without error'
 

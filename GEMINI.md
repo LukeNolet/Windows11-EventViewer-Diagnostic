@@ -83,6 +83,10 @@ They are written for a technician-facing AI and are deliberately short.
 Do:
 - Keep rule 1 first: start from the symptom and the date it started, then the updates,
   drivers and programs installed in the 7 days before it.
+- Keep rule 2 (current or historical, and the repair gate) right after rule 1. Old or
+  one-off entries are history; SFC, DISM, CHKDSK, reinstalls and resets are only
+  recommended for ONGOING or RECENT evidence that points at that repair. Keep its
+  status names and thresholds equal to `Get-EvdRecency`.
 - Keep every section number in the section map equal to the real `[SECTION n:` headers.
 - Keep the file list equal to the files the script really writes.
 

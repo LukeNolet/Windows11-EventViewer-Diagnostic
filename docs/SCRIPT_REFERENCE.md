@@ -77,6 +77,7 @@ must not be edited in this repository.
 | 5. Update and change timeline | `Get-ChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
 | 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
 | 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
+| 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures and SECTION 12 log lines |
 | 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16; returns the scorecard and suspects, which `Show-EvdRunSummary` prints at the end of the run |
 | 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
@@ -99,12 +100,12 @@ must not be edited in this repository.
 | Part | Content | Time filter tag |
 | --- | --- | --- |
 | `[QUICK FACTS]` | Windows version and build, last feature and quality update, update problems, uptime and power settings, changes linked to new problems, top 3 suspects | |
-| `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
+| `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, current or historical (recency labels and the repair gate for SFC, DISM, CHKDSK and resets), evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
 | SECTION 0 | Scorecard (11 areas) and top suspects | Whole window |
 | SECTION 1 | System context: model, SKU, BIOS, CPU and clock sample, power plan, Fast Startup, RAM, disks, GPU, BitLocker, pending restart, services | NO |
 | SECTION 2 | Event counts, severity, filtered noise | Whole window |
 | SECTION 3 | Top error providers | Whole window |
-| SECTION 4 | Deduplicated event signatures | YES |
+| SECTION 4 | Deduplicated event signatures, each with a `Recency:` line (`Get-EvdRecency`) | YES |
 | SECTION 5 | Event timeline, newest first | YES |
 | SECTION 6 | Storage and SMART counters | NO |
 | SECTION 7 | Devices in error | NO |
@@ -112,7 +113,7 @@ must not be edited in this repository.
 | SECTION 9 | WinRE and Secure Boot 2023 | NO |
 | SECTION 10 | Reliability Monitor | YES |
 | SECTION 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs, 11-D driver installs, 11-E change correlation | HYBRID |
-| SECTION 12 | CBS and DISM log lines | YES |
+| SECTION 12 | CBS and DISM log lines, with a `Highlights Recency:` line per log (`Get-EvdLogLineTimes`, `Get-EvdRecency`) and Repaired / Cannot repair counts | YES |
 | SECTION 13 | Driver store | NO |
 | SECTION 14 | In-use driver versions | NO |
 | SECTION 15 | Installed programs | HYBRID |
