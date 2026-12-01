@@ -5,7 +5,7 @@
 <title>Windows Event Viewer Diagnostics - Technician Guide</title>
 <!--
   Source of docs/Windows11_EventViewer_Diagnostics_Guide.pdf.
-  Rebuild: node tools/build-guide.mjs   (rules: docs/AI_README_GEMINI.md)
+  Rebuild: node tools/build-guide.mjs   (rules: GEMINI.md)
   The text {{VERSION}} is replaced with the version from package.json at build time.
 -->
 <style>
@@ -64,7 +64,7 @@ it prints an advisory and carries on.</p>
   <li>Windows PowerShell 5.1 or PowerShell 7 (PowerShell 7 is used when installed; <code>/ForcePS5</code> keeps 5.1). Older PowerShell versions stop with exit code 1.</li>
   <li>Free memory: 512 MB minimum, 1024 MB recommended. Below that the script warns and continues.</li>
   <li>Free disk space for the full export: about twice the size of the exported logs plus 64 MB. If the drive would be left with less than
-      2 GB (or 5% of the drive), you must type <code>EXPORT</code> to write the full bundle; anything else writes the CSV and report only.</li>
+      2 GB (or 5% of the drive), you must type <code>CONTINUE</code> to write the full bundle; anything else writes the CSV and report only.</li>
 </ul>
 
 <h2>3. Running it</h2>
@@ -94,7 +94,7 @@ current item, and the window title and taskbar button show that it is still work
 <table>
   <tr><td><code>/AllTime</code></td><td>Default the lookback prompt to all retained history</td></tr>
   <tr><td><code>/Level1</code> <code>/Level2</code> <code>/Level3</code></td><td>Default the detail prompt to that level</td></tr>
-  <tr><td><code>/NonInteractive</code></td><td>No prompts or pauses; defaults are used and a typed confirmation is answered "no" unless <code>TOOLKIT_CONFIRM=EXPORT</code> is set</td></tr>
+  <tr><td><code>/NonInteractive</code></td><td>No prompts or pauses; defaults are used and a typed confirmation is answered "no" unless <code>TOOLKIT_CONFIRM=CONTINUE</code> is set</td></tr>
   <tr><td><code>/ForcePS5</code></td><td>Use Windows PowerShell 5.1 even if PowerShell 7 is installed</td></tr>
   <tr><td><code>/NoWT</code></td><td>Stay in the current console instead of reopening in Windows Terminal</td></tr>
   <tr><td><code>/NoLog</code></td><td>Do not write a transcript to <code>logs\</code></td></tr>

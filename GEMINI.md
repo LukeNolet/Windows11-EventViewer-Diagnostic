@@ -16,8 +16,9 @@ all come from there, and its `README.md` lists the current version of each compo
 
 - Never edit a shared component, the launcher block or the shared tools in this
   repository. Change them in the shared repository, then copy them here unchanged.
-  This tool still pastes the shared functions straight into its `.cmd` payloads (it has
-  no `components/shared/` folder yet); keep those copies identical to the shared files.
+  Exact copies live in `components/shared/`. `node tools/sync-components.mjs` pastes
+  them into both `.cmd` payloads between `# >>> COMPONENT components/shared/<name>.ps1`
+  and `# <<< COMPONENT ...` lines, and `--check` fails a pull request on any drift.
 - Before you change a script or regenerate documents, compare the `Version` header of
   each embedded shared component with the catalogue in the shared README. If they
   differ, say so and update from the shared repository instead of patching here.
@@ -35,8 +36,10 @@ all come from there, and its `README.md` lists the current version of each compo
 | `docs/Windows11_EventViewer_Diagnostics_Guide.pdf` | Built from `guide.html` | `node tools/build-guide.mjs` only |
 | `README.md`, `CHANGELOG.md` | User docs and history | Keep in step with the scripts |
 | `src/`, `index.html`, `metadata.json` | Documentation viewer (React and Vite) | Reads the files above; holds no copies |
+| `components/shared/` | Exact copies of the shared components this tool uses | Copy from the shared repository, then run `node tools/sync-components.mjs` |
+| `GEMINI.md` | This file | Keep in step with the scripts |
 | `tests/Test-EventViewerPayload.ps1` | Offline tests of the payload logic | Extend when you add logic |
-| `tools/` | Checks and build scripts | `launcher-block.cmd`, `verify-toolkit.mjs`, `sync-launcher.mjs`, `Test-ToolkitLaunchers.ps1` come from the shared repository |
+| `tools/` | Checks and build scripts | `launcher-block.cmd`, `verify-toolkit.mjs`, `sync-launcher.mjs`, `sync-components.mjs`, `Test-ToolkitLaunchers.ps1` come from the shared repository; `check-editions.mjs` and `build-guide.mjs` are local |
 
 There is no `scripts/` folder and no `public/` folder any more. Vite serves `docs/` as the
 site root, so the PDF exists only once.
@@ -60,7 +63,7 @@ site root, so the PDF exists only once.
    local time before comparing with event times.
 7. A step that could fill a disk or change the system needs
    `Read-ToolkitTypedConfirmation`. In this tool that is only the low-space full export
-   (`EXPORT`). The tool must stay read-only: no registry, service, power plan or BCD writes.
+   (`CONTINUE`, the standard word for going on despite a warning). The tool must stay read-only: no registry, service, power plan or BCD writes.
 8. Bump the version in all of these together: `TOOL_VERSION` and the `Version` comment in
    both `.cmd` headers, `package.json`, `metadata.json`, `index.html`, the README badge,
    and a new `CHANGELOG.md` entry. Then run `node tools/sync-launcher.mjs --sums`.
@@ -104,7 +107,7 @@ Do:
 - Quote switch names, exit codes, file names, section numbers and step text exactly as
   they are in the scripts. Exit codes are 0, 1 and 2 only.
 - Show console output as it really looks: `[HH:mm:ss] Step N of M: ...` step lines,
-  `[PASS]`, `[WARN]`, `[INFO]`, `[CHANGE]` tags, the `[SHIELD]` line, and the `EXPORT`
+  `[PASS]`, `[WARN]`, `[INFO]`, `[CHANGE]` tags, the `[SHIELD]` line, and the `CONTINUE`
   typed confirmation. There is no progress bar.
 - Draw diagrams with HTML and CSS or inline SVG inside `guide.html`. The repository's
   `.gitignore` drops PNG, JPG, GIF, WebP and BMP files, so raster images would not be

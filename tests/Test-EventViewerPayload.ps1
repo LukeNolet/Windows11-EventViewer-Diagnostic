@@ -3,7 +3,7 @@
 # Runs on Windows PowerShell 5.1 and PowerShell 7 (Windows or Linux). Reads only
 # the function definitions from the .cmd payload (nothing above "# MAIN ENTRYPOINT"
 # is executed as a tool), then checks the pure logic with made-up data:
-#   - update title classification (Get-UpdateKind)
+#   - update title classification (Get-ToolkitUpdateKind, shared Toolkit-UpdateHistory)
 #   - change correlation (Get-ChangeCorrelation)
 #   - the AI report: quick facts, instructions and all 17 sections are written
 # Usage: powershell -NoProfile -File tests\Test-EventViewerPayload.ps1
@@ -38,13 +38,14 @@ $kinds = @(
     @('Servicing Stack Update for Windows 10 Version 22H2 (KB5031539)', 'ServicingStack')
 )
 foreach ($k in $kinds) {
-    $got = Get-UpdateKind -Title $k[0]
-    Assert-True ($got -eq $k[1]) ('Get-UpdateKind "' + $k[0].Substring(0, [Math]::Min(50, $k[0].Length)) + '..." = ' + $got)
+    $got = Get-ToolkitUpdateKind -Title $k[0]
+    Assert-True ($got -eq $k[1]) ('Get-ToolkitUpdateKind "' + $k[0].Substring(0, [Math]::Min(50, $k[0].Length)) + '..." = ' + $got)
 }
 
 # 1b. Registry ProductName correction (the registry says Windows 10 on Windows 11)
-Assert-True ((Repair-EvdProductName -Name 'Windows 10 Pro' -Build '26200.7171') -eq 'Windows 11 Pro') 'ProductName corrected on build 26200'
-Assert-True ((Repair-EvdProductName -Name 'Windows 10 Pro' -Build '19045') -eq 'Windows 10 Pro') 'ProductName kept on build 19045'
+Assert-True ((Repair-ToolkitProductName -Name 'Windows 10 Pro' -Build '26200.7171') -eq 'Windows 11 Pro') 'ProductName corrected on build 26200'
+Assert-True ((Repair-ToolkitProductName -Name 'Windows 10 Pro' -Build '19045') -eq 'Windows 10 Pro') 'ProductName kept on build 19045'
+Assert-True ((Repair-ToolkitProductName -Name 'Windows 10 Server 2025 Datacenter' -Build '26100') -like '*Server*') 'Server product name is never relabelled Windows 11'
 
 # 2. Change correlation with made-up events and updates
 $now = Get-Date

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-01
+
+### Changed
+- **Shared components now live in `components/shared/`** (exact copies from
+  LukeNolet/Powershell-sub-components- 1.3.2) and are pasted into both `.cmd` files by
+  `tools/sync-components.mjs`, the same way as in the other toolkit repositories. The
+  pasted blocks use the path markers `# >>> COMPONENT components/shared/<name>.ps1`, and
+  the shared workflow runs `sync-components.mjs --check` on every pull request.
+- Updated the pasted components: `Toolkit-SafeHelpers` 1.1.0, `Toolkit-Activity` 1.0.1,
+  `Toolkit-Confirm` 1.0.1, `Toolkit-MemoryCheck` 1.0.1.
+- **The update and change timeline is now the shared `Toolkit-UpdateHistory`** component
+  (`Get-ToolkitUpdateTimeline`), which started in this tool. The local copies
+  `Get-UpdateChangeTimeline`, `Get-UpdateKind`, `ConvertFrom-UnixInstallDate` and
+  `Repair-EvdProductName` were removed. Output is the same, and Windows Server product
+  names are no longer relabelled "Windows 11".
+- **Pending restart now comes from the shared `Toolkit-PendingReboot`**, so it also
+  reports CBS `RebootInProgress` and `PackagesPending`, `WinSxS\pending.xml` and a pending
+  computer rename, matching the other tools. Pending file renames are still only counted.
+- **Typed confirmation word:** the low-space full export now asks for `CONTINUE` (the
+  standard word for going on despite a warning) instead of `EXPORT`. Set
+  `TOOLKIT_CONFIRM=CONTINUE` to pre-approve it in a `/NonInteractive` run.
+- The three start-up menus set the "waiting for input" title and taskbar state while they
+  wait, like the typed confirmation does.
+- `docs/AI_README_GEMINI.md` moved to `GEMINI.md` in the repository root, like the other
+  toolkit repositories.
+
+### Fixed
+- Windows version, Update Build Revision (UBR) and Server Core detection read the 64-bit
+  registry view, so they are correct when the payload runs in 32-bit PowerShell
+  (`HKLM\SOFTWARE` is redirected to `Wow6432Node` there, which has no `UBR` value).
+
 ## [2.6.0] - 2026-12-01
 
 ### Added

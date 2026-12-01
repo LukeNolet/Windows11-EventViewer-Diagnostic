@@ -3,12 +3,14 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.6.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.7.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-A read-only event log diagnostic for Windows 10, Windows 11 and Windows Server 2016-2025.
-Run one `.cmd` file as administrator and it reviews the System, Application, Setup and
-Windows Update logs, rates what it finds, and writes a triage CSV, portable `.evtx`
+A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
+Windows 11 and Windows Server 2016-2025. It helps troubleshoot unexpected restarts, blue
+screens (bugchecks), hardware errors, failed Windows updates and driver problems. Run one
+`.cmd` file as administrator and it reviews the System, Application, Setup and Windows
+Update logs, rates what it finds, and writes a triage CSV, portable `.evtx`
 copies of the logs and a plain-text report that you can read yourself or hand to an AI
 assistant.
 
@@ -45,7 +47,7 @@ run time.
   continues.
 - Free disk space for the full export: about twice the size of the exported logs plus
   64 MB. When the drive would be left with less than 2 GB (or 5% of the drive) the script
-  asks you to type `EXPORT` before it writes the full bundle; anything else switches to
+  asks you to type `CONTINUE` before it writes the full bundle; anything else switches to
   the CSV and report only.
 
 ## Quick start
@@ -70,7 +72,7 @@ still working. There is no progress bar at the top of the window.
 | --- | --- |
 | `/AllTime` | Default the lookback prompt to all retained history |
 | `/Level1`, `/Level2`, `/Level3` | Default the detail-level prompt to that level |
-| `/NonInteractive` | No prompts or pauses; defaults are used, and a typed confirmation is answered "no" unless `TOOLKIT_CONFIRM=EXPORT` is set |
+| `/NonInteractive` | No prompts or pauses; defaults are used, and a typed confirmation is answered "no" unless `TOOLKIT_CONFIRM=CONTINUE` is set |
 | `/ForcePS5` | Use Windows PowerShell 5.1 even if PowerShell 7 is installed |
 | `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
 | `/NoLog` | Do not write a transcript to `logs\` |
@@ -165,14 +167,19 @@ Learn, Microsoft Support and the PC maker's support pages as sources.
 Each `.cmd` file is a short batch launcher followed by an embedded PowerShell script
 after the line `#===PS1_START===`. The launcher is the shared LAUNCHER v1 block, and the
 console guards, running indicator, typed confirmation, memory check, output folder
-helper, safe helpers and Secure Boot check are verbatim copies of the shared components
-in [LukeNolet/Powershell-sub-components-](https://github.com/LukeNolet/Powershell-sub-components-).
-Shared code is changed there, never in this repository.
+helper, safe helpers, Secure Boot check, update timeline and pending-restart check are
+verbatim copies of the shared components in
+[LukeNolet/Powershell-sub-components-](https://github.com/LukeNolet/Powershell-sub-components-).
+The copies live in [`components/shared/`](components/shared/) and are pasted into both
+`.cmd` files between `# >>> COMPONENT components/shared/<name>.ps1` and
+`# <<< COMPONENT ...` lines by `node tools/sync-components.mjs`. Shared code is changed in
+the shared repository first, copied into `components/shared/`, then synced; never edit
+the pasted copy inside a `.cmd` file.
 
 - Module-by-module reference: [`docs/SCRIPT_REFERENCE.md`](docs/SCRIPT_REFERENCE.md)
 - Printable guide: [`docs/Windows11_EventViewer_Diagnostics_Guide.pdf`](docs/Windows11_EventViewer_Diagnostics_Guide.pdf)
 - Rules for AI assistants that edit this repository or rebuild the guide:
-  [`docs/AI_README_GEMINI.md`](docs/AI_README_GEMINI.md)
+  [`GEMINI.md`](GEMINI.md)
 - Changes: [`CHANGELOG.md`](CHANGELOG.md)
 
 ### Checks
@@ -180,6 +187,8 @@ Shared code is changed there, never in this repository.
 Every pull request runs:
 
 - `node tools/verify-toolkit.mjs`: ASCII, CRLF line endings, launcher block, versions.
+- `node tools/sync-components.mjs --check`: the copies pasted into both `.cmd` files
+  match `components/shared/`.
 - `node tools/check-editions.mjs`: the Main and Compat payloads are identical.
 - `tests/Test-EventViewerPayload.ps1`: update classification, change correlation and a
   full report built from sample data, on Windows PowerShell 5.1 (64-bit and 32-bit),
@@ -217,6 +226,8 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Tutorial: Set the progress bar in the Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences) - Microsoft Learn: taskbar progress (OSC 9;4).
 - [Command prompt (Cmd. exe) command-line string limitation](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation) - Microsoft Learn: batch line length limit.
 - [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: supported PowerShell versions.
+- [Registry Redirector](https://learn.microsoft.com/en-us/windows/win32/winprog64/registry-redirector) - Microsoft Learn: a 32-bit process sees `HKLM\Software` through `Wow6432Node`, so the Windows version and pending-restart keys are read from the 64-bit view.
+- [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
 
 ## License
 

@@ -23,6 +23,8 @@ jobs:
           node-version: 20
       - name: ASCII, CRLF, launcher block, versions, forbidden patterns
         run: node tools/verify-toolkit.mjs
+      - name: Embedded components match components/
+        run: node tools/sync-components.mjs --check
 
   windows:
     name: Windows checks
