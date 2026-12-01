@@ -35,7 +35,8 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.ok(raw.includes('function Invoke-ToolkitNativeCommand'), `${label}: must use the shared Invoke-ToolkitNativeCommand for PS 5.x stderr safety`);
   assert.ok(!psPayload.includes('2>$null'), `${label}: PowerShell payload must route native tools via Invoke-ToolkitNativeCommand, never raw 2>$null`);
   assert.ok(raw.includes('function Get-DetailedSystemProfile'), `${label}: must collect detailed hardware/disk/GPU/BitLocker/service profile`);
-  assert.ok(raw.includes('SystemSKUNumber') && raw.includes('manage-bde.exe'), `${label}: must capture SystemSKU and BitLocker status`);
+  assert.ok(raw.includes('SystemSKUNumber') && raw.includes('function Get-ToolkitBitLockerState') && raw.includes('function Format-EvdBitLockerSummary'), `${label}: must capture SystemSKU and BitLocker status (language-independent shared component, not manage-bde text)`);
+  assert.ok(!psPayload.includes('manage-bde.exe'), `${label}: BitLocker status must not parse translated manage-bde output`);
   assert.ok(raw.includes('function Write-UnifiedAiDiagnosticReport'), `${label}: must emit the 17-section AI diagnostic report`);
   assert.ok(raw.includes('[AI_INSTRUCTIONS]'), `${label}: AI report must include the [AI_INSTRUCTIONS] contract`);
   assert.ok(raw.includes('SECTION 16:'), `${label}: AI report must include SECTION 0 through SECTION 16`);
