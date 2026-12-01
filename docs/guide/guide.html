@@ -88,7 +88,8 @@ Overall Health    : <span class="info">ATTENTION NEEDED (2 Warning)</span>
   ... 11 areas, then the top suspects</div>
 <p class="mono" style="color:var(--muted)">Console lines are shortened here; the exact text depends on the PC.</p>
 <p>In export modes 1 and 2 the run ends with the <b>health scorecard</b>: the overall health (HEALTHY, ATTENTION NEEDED or CRITICAL ISSUES
-FOUND), the same 11 areas as SECTION 0 of the report (each OK, INFO, WARN or CRITICAL) and the top suspects. Mode 3 writes no report and
+FOUND), the same 11 areas as SECTION 0 of the report (each OK, INFO, WARN or CRITICAL), the current top suspects, the number of past
+findings (not seen in the last 7 days) and the <b>SFC verdict</b>. Mode 3 writes no report and
 shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit code 1.</p>
 
 <table>
@@ -143,7 +144,7 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
 <div class="two">
 <table>
   <tr><th>Section</th><th>Content</th></tr>
-  <tr><td>0</td><td>Health scorecard (11 areas, each OK / INFO / WARN / CRITICAL) and top suspects; also printed at the end of the run</td></tr>
+  <tr><td>0</td><td>Health scorecard (11 areas, each OK / INFO / WARN / CRITICAL, with the newest date), current suspects and past findings; also printed at the end of the run</td></tr>
   <tr><td>1</td><td>System: model, BIOS, CPU clock sample, power plan, Fast Startup, RAM, disks, BitLocker, pending restart</td></tr>
   <tr><td>2-3</td><td>Event counts, filtered noise, top error providers</td></tr>
   <tr><td>4-5</td><td>Event signatures (each with a recency label) and timeline</td></tr>
@@ -155,7 +156,7 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
   <tr><td>9</td><td>Windows Recovery Environment (WinRE) and Secure Boot 2023</td></tr>
   <tr><td>10</td><td>Reliability Monitor</td></tr>
   <tr><td>11</td><td>Update and change timeline (11-A to 11-E)</td></tr>
-  <tr><td>12</td><td>Component-Based Servicing (CBS) and DISM log lines, with recency labels</td></tr>
+  <tr><td>12</td><td>SFC verdict from the newest System File Checker run, then Component-Based Servicing (CBS) and DISM error lines, with recency labels</td></tr>
   <tr><td>13-15</td><td>Driver store, in-use drivers, installed programs</td></tr>
   <tr><td>16</td><td><code>.evtx</code> manifest and collection notes</td></tr>
 </table>
@@ -167,6 +168,9 @@ turning off Secure Boot, BitLocker, Microsoft Defender or Windows Update as a fi
 (seen in the last 2 days), <b>QUIET</b> (2-7 days) or <b>HISTORICAL</b> (over 7 days), with the last-seen date, the pattern and the
 count since the last boot. The assistant treats old and one-off entries as history, and recommends SFC, DISM, CHKDSK, reinstalls or a
 reset only for ongoing or recent evidence that points at that repair; otherwise it says no repair is needed.
+Scorecard areas whose newest event is over 7 days old are shown as INFO and listed as <b>past findings</b>, a failed update that
+installed on a later try needs no fix, and SECTION 12 opens with an <b>SFC verdict</b> (NOT NEEDED or CHECK) read from the newest
+System File Checker run, so the assistant never suggests SFC or DISM as a general health check.
 Signatures that have stopped also list the updates, drivers and programs installed or updated <b>after</b> they last occurred
 (<code>AfterLastSeen:</code>), so the assistant can say which later change most likely resolved an old error instead of
 suggesting a fix.</p>

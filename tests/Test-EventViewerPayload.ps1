@@ -9,6 +9,8 @@
 #   - recency labels (Get-EvdRecency, Get-EvdLogLineTimes): ONGOING / RECENT / QUIET /
 #     HISTORICAL in SECTION 4 and SECTION 12, and the repair gate in the instructions
 #   - changes after a signature stopped (Get-EvdChangeList, Get-EvdChangesAfter)
+#   - the SFC verdict from CBS.log runs; routine CBS and dism.log lines left out of highlights
+#   - scorecard recency (old areas are [INFO] + PAST findings) and failed-then-installed updates
 #   - the end-of-run scorecard, old crash dumps (info only), the BitLocker summary line
 #     and the CSV encoding (Excel needs a BOM, PowerShell 7 must ask for utf8BOM)
 # Usage: powershell -NoProfile -File tests\Test-EventViewerPayload.ps1
@@ -160,6 +162,91 @@ try {
     Assert-True ($r3.WarnFlags -eq ($r.WarnFlags + 1) -and (@($r3.Scorecard)[1] -like '*[WARN]*1 dump file(s) in window (+1 older)*')) ('dump inside the window warns: ' + @($r3.Scorecard)[1])
 } catch {
     Assert-True $false ('report generation threw: ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
+} finally {
+    if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force }
+}
+
+# 3b. SFC verdict from CBS.log [SR] lines: run boundaries, outcomes, routine lines are not highlights
+$sNow = Get-Date '2026-06-15 12:00:00'
+function New-SrLine([datetime]$At, [string]$Text) { $At.ToString('yyyy-MM-dd HH:mm:ss') + ', Info                  CSI    00000008 [SR] ' + $Text }
+$oldRun = @(
+    (New-SrLine $sNow.AddDays(-40) 'Verifying 100 (0x00000064) components'),
+    (New-SrLine $sNow.AddDays(-40).AddSeconds(5) 'Beginning Verify and Repair transaction'),
+    (New-SrLine $sNow.AddDays(-40).AddSeconds(9) 'Cannot repair member file [l:12]"winhttp.dll" of Microsoft-Windows-WinHttp, Version = 10.0'),
+    (New-SrLine $sNow.AddDays(-40).AddSeconds(12) 'Verify complete')
+)
+$cleanRun = @(
+    (New-SrLine $sNow.AddHours(-5) 'Verifying 100 (0x00000064) components'),
+    (New-SrLine $sNow.AddHours(-5).AddSeconds(2) 'Beginning Verify and Repair transaction'),
+    (New-SrLine $sNow.AddHours(-5).AddSeconds(4) 'Verify complete'),
+    (New-SrLine $sNow.AddHours(-5).AddSeconds(5) 'Repairing 0 components'),
+    (New-SrLine $sNow.AddHours(-5).AddSeconds(6) 'Repair complete'),
+    (New-SrLine $sNow.AddHours(-5).AddSeconds(7) 'Verify and Repair Transaction completed. All files and registry keys listed in this transaction  have been successfully repaired')
+)
+$sfc = Get-EvdSfcRuns -Lines @($oldRun + $cleanRun) -Now $sNow
+Assert-True ((Get-ToolkitItemCount $sfc.Runs) -eq 2 -and @($sfc.Runs)[0].Outcome -eq 'UNREPAIRED' -and $sfc.Verdict -eq 'CLEAN' -and -not $sfc.NeedsAttention) ('an old unrepaired run followed by a clean run: SFC not needed: ' + $sfc.Label)
+Assert-True ($sfc.Label -like 'SFC verdict    : NOT NEEDED - newest run*found no integrity violations.') 'the clean newest run is reported as NOT NEEDED'
+$sfc = Get-EvdSfcRuns -Lines @($cleanRun + @((New-SrLine $sNow.AddHours(-1) 'Repairing corrupted file [ml:520]"\??\C:\Windows\System32\foo.dll" from store'), (New-SrLine $sNow.AddHours(-1).AddSeconds(3) 'Verify complete'))) -Now $sNow
+Assert-True ($sfc.Verdict -eq 'REPAIRED' -and $sfc.Label -like '*NOT NEEDED*repaired 1 file(s)*foo.dll*') ('a run that repaired everything: ' + $sfc.Label)
+$sfc = Get-EvdSfcRuns -Lines @($cleanRun + @((New-SrLine $sNow.AddHours(-1) 'Cannot repair member file [l:12]"bar.dll" of X'))) -Now $sNow
+Assert-True ($sfc.Verdict -eq 'UNREPAIRED' -and $sfc.NeedsAttention -and $sfc.Label -like 'SFC verdict    : CHECK*bar.dll*') ('newest run could not repair a file: ' + $sfc.Label)
+$sfc = Get-EvdSfcRuns -Lines @() -Now $sNow
+Assert-True ($sfc.Verdict -eq 'NONE' -and $sfc.Label -like '*NOT NEEDED - no System File Checker run*') 'no SFC run in the log: not needed'
+
+# 3c. Report: clean recent SFC run gives no highlights; dism.log provider noise is left out
+$comp.DumpRows = @()
+$comp.CbsResult = [PSCustomObject]@{ Lines = @($cleanRun | ForEach-Object { $_ -replace '^2026-06-15 07', $now.AddHours(-5).ToString('yyyy-MM-dd HH') }); Note = 'OK' }
+$dStamp = $now.AddHours(-2).ToString('yyyy-MM-dd HH:mm:ss')
+$comp.DismResult = [PSCustomObject]@{ Lines = @(
+    ($dStamp + ', Warning               DISM   DISM Provider Store: PID=1 TID=2 Failed to get and initialize the PE Provider.  Continuing by assuming that it is not a WinPE image. - CDISMProviderStore::Final_OnConnect'),
+    ($dStamp + ', Warning               DISM   DISM Provider Store: PID=1 TID=2 Failed to Load the provider: C:\Windows\TEMP\x\SiloedPackageProvider.dll. - CDISMProviderStore::Internal_GetProvider(hr:0x8007007e)'),
+    ($dStamp + ', Info                  DISM   DISM Package Manager: PID=1 TID=2 Processing complete')); Note = 'OK' }
+$outFile = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_report_' + [Guid]::NewGuid().ToString('N') + '.txt')
+try {
+    $rS = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $repS = [System.IO.File]::ReadAllText($outFile)
+    Assert-True ($repS -match 'SECTION 12[^\r\n]*\r?\nSFC verdict    : NOT NEEDED - newest run') 'SECTION 12 starts with the SFC verdict'
+    Assert-True ($repS -match '0 highlight line\(s\), routine verify lines left out') 'routine lines of a clean SFC run are not highlights'
+    Assert-True ($repS -match 'dism.log Tail \(3 lines scanned, 0 Error-level') 'dism.log provider-load warnings are not highlights'
+    Assert-True ($repS.Contains('SFC AND DISM') -and $repS.Contains('Never suggest them as a general health check')) 'instructions forbid SFC / DISM as a generic step'
+    Assert-True ($rS.SfcVerdict -like 'SFC verdict*NOT NEEDED*') 'the report result carries the SFC verdict for the console'
+    Assert-True ($repS -match 'Last Boot / Uptime: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') 'last boot time is written as yyyy-MM-dd HH:mm:ss'
+    Assert-True ($repS.Contains('| NOT INSTALLED SINCE')) 'SECTION 11-C marks an update that is still not installed'
+
+    # 3d. Scorecard recency: an old crash is history ([INFO] + PAST), a recent one is CRITICAL
+    $crashOld = [System.Collections.Generic.List[object]]::new()
+    foreach ($e in $events) { $crashOld.Add($e) }
+    $crashOld.Add([PSCustomObject]@{ Category = 'Crash/Power'; ImportanceRating = '5/5 [CRITICAL-P0]'; ImportanceScore = 5; ImportanceTier = 'CRITICAL'; TimeCreated = $now.AddDays(-12).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'System'; EventId = 41; ProviderName = 'Microsoft-Windows-Kernel-Power'; Level = 'Critical'; RecordId = '9001'; Message = 'old power loss' })
+    $crashOld.Add([PSCustomObject]@{ Category = 'AppCrash'; ImportanceRating = '4/5 [HIGH-P1]'; ImportanceScore = 4; ImportanceTier = 'HIGH'; TimeCreated = $now.AddDays(-10).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'Application'; EventId = 1000; ProviderName = 'Application Error'; Level = 'Error'; RecordId = '9002'; Message = 'Faulting application name: old.exe' })
+    $tOld = [PSCustomObject]@{ Events = $crashOld; Stats = [ordered]@{ CrashPowerEvents = 1; AppCrashHangEvents = 1; DriverInstallsInWindow = 1 }; TopProviders = @(); SuppressedNoiseCount = 0; UpdateTimeline = $timeline; Correlation = $corr }
+    $rOld = Write-UnifiedAiDiagnosticReport -Triage $tOld -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $repOld = [System.IO.File]::ReadAllText($outFile)
+    Assert-True ($rOld.CritFlags -eq 0 -and @($rOld.Scorecard)[1] -like '*[INFO]*1 Crash/Power event(s)*none in the last 7 days*HISTORICAL*') ('a 12-day-old crash is history, not CRITICAL: ' + @($rOld.Scorecard)[1])
+    Assert-True (@($rOld.Scorecard)[3] -like '*[INFO]*1 App crash/hang event(s), none in the last 7 days*') ('a 10-day-old app crash is history: ' + @($rOld.Scorecard)[3])
+    Assert-True ((Get-ToolkitItemCount $rOld.PastSuspects) -eq 2 -and (Get-ToolkitItemCount @($rOld.Suspects | Where-Object { $_ -like '*Crash/Shutdown*' -or $_ -like '*Application crashes*' })) -eq 0) 'old crashes are past findings, not current suspects'
+    Assert-True ($repOld.Contains('[PAST FINDINGS - NOT SEEN IN THE LAST 7 DAYS') -and $repOld -match '\[PAST\] Crash/Shutdown activity') 'SECTION 0 lists the past findings separately'
+    $crashOld.Add([PSCustomObject]@{ Category = 'Crash/Power'; ImportanceRating = '5/5 [CRITICAL-P0]'; ImportanceScore = 5; ImportanceTier = 'CRITICAL'; TimeCreated = $now.AddHours(-3).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'System'; EventId = 41; ProviderName = 'Microsoft-Windows-Kernel-Power'; Level = 'Critical'; RecordId = '9003'; Message = 'new power loss' })
+    $tOld.Stats['CrashPowerEvents'] = 2
+    $rNew = Write-UnifiedAiDiagnosticReport -Triage $tOld -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    Assert-True ($rNew.CritFlags -eq 1 -and @($rNew.Scorecard)[1] -like '*[CRITICAL]*2 Crash/Power event(s)*newest*ONGOING*') ('a crash 3 hours ago is CRITICAL with its recency: ' + @($rNew.Scorecard)[1])
+    Show-EvdRunSummary -AiResult $rOld -TriagedCount 8
+    Assert-True $true 'end-of-run scorecard with past findings and the SFC verdict prints without error'
+
+    # 3e. A failed update installed on a later try needs no fix
+    $retry = [PSCustomObject]@{ Date = $now.AddHours(-90); DateText = 'retry'; Kind = 'Quality'; KB = 'KB5000001'; Build = ''; Operation = 'Install'; Result = 'Succeeded'; HResult = ''; Source = 'WindowsUpdate'; Title = 'Failed update (KB5000001)' }
+    $tlRetry = [PSCustomObject]@{
+        CurrentOs = $timeline.CurrentOs; FeatureHistory = $timeline.FeatureHistory; Updates = @($lcu, $retry, $bad); Drivers = $timeline.Drivers
+        LastQuality = $lcu; LastFeature = $feature; LastFeatureWu = $null; FailedInWindow = @($bad); Uninstalls = @(); DefenderCount = 3; DefenderLast = $now
+    }
+    [object[]]$fst = @(Get-EvdFailedUpdateStatus -Timeline $tlRetry)
+    Assert-True ((Get-ToolkitItemCount $fst) -eq 1 -and -not $fst[0].StillFailing -and $fst[0].LaterInstalled.DateText -eq 'retry') 'a failed install with a later successful install of the same KB is not still failing'
+    $tRetry = [PSCustomObject]@{ Events = $events; Stats = [ordered]@{ CrashPowerEvents = 0; DriverInstallsInWindow = 1 }; TopProviders = @(); SuppressedNoiseCount = 0; UpdateTimeline = $tlRetry; Correlation = $corr }
+    $rRetry = Write-UnifiedAiDiagnosticReport -Triage $tRetry -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $repRetry = [System.IO.File]::ReadAllText($outFile)
+    Assert-True ($rRetry.WarnFlags -eq ($rS.WarnFlags - 1) -and @($rRetry.Scorecard)[10] -like '*[INFO]*FailedUpdatesInWindow=1 (all installed later)*') ('failed-then-installed update does not warn: ' + @($rRetry.Scorecard)[10])
+    Assert-True ($repRetry.Contains('| later installed retry (no fix needed)')) 'SECTION 11-C says when the failed update was installed'
+} catch {
+    Assert-True $false ('SFC / recency report tests threw: ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
 } finally {
     if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force }
 }

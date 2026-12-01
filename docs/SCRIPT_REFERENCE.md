@@ -78,8 +78,9 @@ must not be edited in this repository.
 | 5A. Change list | `Get-EvdChangeList`, `Get-EvdChangesAfter` | One dated list of Windows versions, successful updates, driver installs and (for the report) programs with an install date; the changes after a signature stopped, with programs named in the event text first. `Get-ChangeCorrelation` uses the same list without programs |
 | 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
 | 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
-| 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures and SECTION 12 log lines |
-| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16; returns the scorecard and suspects, which `Show-EvdRunSummary` prints at the end of the run |
+| 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes`, `Get-EvdAreaRecency`, `Format-EvdAreaRecency` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures, SECTION 12 log lines and each event-based scorecard area |
+| 7C. SFC runs and retried updates | `Get-EvdSfcRuns`, `Get-EvdFailedUpdateStatus` | Splits CBS.log `[SR]` lines into System File Checker runs (CLEAN, REPAIRED, UNREPAIRED) for the SFC verdict; pairs each failed update install with a later successful install of the same KB |
+| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
 | 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
 ### Main entry
@@ -114,7 +115,7 @@ must not be edited in this repository.
 | SECTION 9 | WinRE and Secure Boot 2023 | NO |
 | SECTION 10 | Reliability Monitor | YES |
 | SECTION 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs, 11-D driver installs, 11-E change correlation | HYBRID |
-| SECTION 12 | CBS and DISM log lines, with a `Highlights Recency:` line per log (`Get-EvdLogLineTimes`, `Get-EvdRecency`) and Repaired / Cannot repair counts | YES |
+| SECTION 12 | SFC verdict and the newest SFC runs (`Get-EvdSfcRuns`), then CBS `[SR]` and dism.log Error-level lines without routine verify and provider-load lines, with a `Highlights Recency:` line per log (`Get-EvdLogLineTimes`, `Get-EvdRecency`) and Repaired / Cannot repair counts | YES |
 | SECTION 13 | Driver store | NO |
 | SECTION 14 | In-use driver versions | NO |
 | SECTION 15 | Installed programs | HYBRID |
