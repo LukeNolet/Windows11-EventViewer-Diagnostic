@@ -77,18 +77,18 @@ it prints an advisory and carries on.</p>
 current item, and the window title and taskbar button show that it is still working. There is no progress bar at the top of the window.</p>
 <div class="console">[SHIELD] Host=WindowsTerminal | QuickEdit=OFF | SleepGuard=ON | NoScroll=ON (output replayed at exit; /AllowScroll to disable)
 <span class="ok">[PASS]</span> Free memory: ...
-[06:35:02] Step 5 of 10: Windows Update history, update errors, TPM and Secure Boot 2023
+[06:35:02] Step 5 of 11: Windows Update history, update errors, TPM and Secure Boot 2023
 <span class="info">[INFO]</span> ...
 <span class="chg">[CHANGE]</span> ... first seen ... after ...
-[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)
+[06:35:18] Step 10 of 11: Writing the AI diagnostic report (18 sections)
  HEALTH SCORECARD (same as SECTION 0 of the AI report)
 Overall Health    : <span class="info">ATTENTION NEEDED (2 Warning)</span>
   1. Hardware / WHEA       : <span class="ok">[OK]</span>       0 WHEA hardware errors
   2. Crashes / Dumps       : [INFO]     0 Crash/Power events | 0 dump files in window (1 older dump file(s) in SECTION 8)
-  ... 11 areas, then the top suspects</div>
+  ... 12 areas, then the top suspects</div>
 <p class="mono" style="color:var(--muted)">Console lines are shortened here; the exact text depends on the PC.</p>
 <p>In export modes 1 and 2 the run ends with the <b>health scorecard</b>: the overall health (HEALTHY, ATTENTION NEEDED or CRITICAL ISSUES
-FOUND), the same 11 areas as SECTION 0 of the report (each OK, INFO, WARN or CRITICAL), the current top suspects, the number of past
+FOUND), the same 12 areas as SECTION 0 of the report (each OK, INFO, WARN or CRITICAL), the current top suspects, the number of past
 findings (not seen in the last 7 days) and the <b>SFC verdict</b>. Mode 3 writes no report and
 shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit code 1.</p>
 
@@ -121,6 +121,10 @@ shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit 
   <li>Application crashes (1000), hangs (1002) and Windows Error Reporting (1001).</li>
   <li>Windows Update history, failed installs, driver installs, Trusted Platform Module (TPM) events and Secure Boot 2023 certificate status.</li>
   <li>All other System and Application critical and error events, with the top error providers.</li>
+  <li>Device join, Entra ID, domain and MDM state, in every mode: <code>dsregcmd /status</code> and <code>w32tm /query /status</code> always;
+      <code>nltest /dsgetdc</code>, <code>nltest /sc_query</code>, <code>gpresult /r /scope:computer</code> and Group Policy errors on domain-joined PCs;
+      MDM enrollments and AAD / device registration / MDM log errors when the PC is joined, registered or enrolled. A PC that is not joined is
+      normal (scorecard area 12 OK); an unreachable domain controller off the network is INFO.</li>
 </ol>
 <p>Event IDs are always read with their provider: <code>disk</code> ID 7 is a bad block, other providers' ID 7 mean something else.
 Known background noise (for example DCOM 10016) is counted but kept out of the findings.</p>
@@ -139,12 +143,12 @@ stuck at its base clock. The report therefore lists what changed on the PC and c
 recent update. These are leads to check, not proof of cause.</p>
 
 <h2>6. The report</h2>
-<p><code>AI_Noteworthy_Events_Report.txt</code> starts with <b>[QUICK FACTS]</b> and <b>[AI_INSTRUCTIONS]</b>, then SECTION 0 to 16.
+<p><code>AI_Noteworthy_Events_Report.txt</code> starts with <b>[QUICK FACTS]</b> and <b>[AI_INSTRUCTIONS]</b>, then SECTION 0 to 17.
 Paste or attach it to an AI assistant with the symptom and the day it started.</p>
 <div class="two">
 <table>
   <tr><th>Section</th><th>Content</th></tr>
-  <tr><td>0</td><td>Health scorecard (11 areas, each OK / INFO / WARN / CRITICAL, with the newest date), current suspects and past findings; also printed at the end of the run</td></tr>
+  <tr><td>0</td><td>Health scorecard (12 areas, each OK / INFO / WARN / CRITICAL, with the newest date), current suspects and past findings; also printed at the end of the run</td></tr>
   <tr><td>1</td><td>System: model, BIOS, CPU clock sample, power plan, Fast Startup, RAM, disks, BitLocker, pending restart</td></tr>
   <tr><td>2-3</td><td>Event counts, filtered noise, top error providers</td></tr>
   <tr><td>4-5</td><td>Event signatures (each with a recency label) and timeline</td></tr>
@@ -159,6 +163,7 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
   <tr><td>12</td><td>SFC verdict from the newest System File Checker run, then Component-Based Servicing (CBS) and DISM error lines, with recency labels</td></tr>
   <tr><td>13-15</td><td>Driver store, in-use drivers, installed programs</td></tr>
   <tr><td>16</td><td><code>.evtx</code> manifest and collection notes</td></tr>
+  <tr><td>17</td><td>Device join, Entra ID, domain and MDM (<code>dsregcmd /status</code> and more)</td></tr>
 </table>
 </div>
 <p>The instructions tell the assistant to start from the symptom date and the changes in the 7 days before it, name the provider and
@@ -191,6 +196,7 @@ suggesting a fix.</p>
       window so it can be scrolled and copied.</li>
   <li><code>reagentc /info</code> only; never <code>reagentc /getrecoverysettings</code>.</li>
   <li>Installed programs are read from the Uninstall registry keys, never from <code>Win32_Product</code>.</li>
+  <li>Join checks are read-only: never <code>dsregcmd /leave</code>, <code>nltest /sc_reset</code> or <code>gpupdate</code>; <code>nltest</code> and <code>gpresult</code> have a time limit.</li>
 </ul>
 
 <h2 class="pagebreak">8. Sources</h2>
@@ -221,6 +227,12 @@ suggesting a fix.</p>
   <li><a href="https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences">Tutorial: Set the progress bar in the Windows Terminal</a> - Microsoft Learn: taskbar progress.</li>
   <li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation">Command prompt (Cmd. exe) command-line string limitation</a> - Microsoft Learn: batch line length limit.</li>
   <li><a href="https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle">PowerShell Support Lifecycle</a> - Microsoft Learn: supported PowerShell versions.</li>
+  <li><a href="https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-device-dsregcmd">Troubleshoot devices by using the dsregcmd command</a> - Microsoft Learn: join type, DeviceAuthStatus and user-context fields.</li>
+  <li><a href="https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc731935(v=ws.11)">Nltest</a> - Microsoft Learn: <code>/dsgetdc</code> and <code>/sc_query</code>.</li>
+  <li><a href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/gpresult">gpresult</a> - Microsoft Learn: <code>/r</code> and <code>/scope computer</code>.</li>
+  <li><a href="https://learn.microsoft.com/en-us/windows-server/networking/windows-time-service/windows-time-service-tools-and-settings">Windows Time service tools and settings</a> - Microsoft Learn: <code>w32tm /query /status</code>.</li>
+  <li><a href="https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/maximum-tolerance-for-computer-clock-synchronization">Maximum tolerance for computer clock synchronization</a> - Microsoft Learn: 5-minute Kerberos clock tolerance.</li>
+  <li><a href="https://learn.microsoft.com/en-us/windows/client-management/mdm-diagnose-enrollment">Diagnose MDM enrollment failures</a> - Microsoft Learn: the Enrollments registry key and the DeviceManagement Admin log.</li>
 </ul>
 
 <div class="foot">Windows Event Viewer &amp; System Diagnostics Toolkit v{{VERSION}} - github.com/LukeNolet/Windows11-EventViewer-Diagnostic - MIT License, Copyright (c) 2026 LukeNolet.</div>

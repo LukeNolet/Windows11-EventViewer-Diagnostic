@@ -5,12 +5,13 @@
 # is executed as a tool), then checks the pure logic with made-up data:
 #   - update title classification (Get-ToolkitUpdateKind, shared Toolkit-UpdateHistory)
 #   - change correlation (Get-ChangeCorrelation)
-#   - the AI report: quick facts, instructions and all 17 sections are written
+#   - the AI report: quick facts, instructions and all 18 sections are written
 #   - recency labels (Get-EvdRecency, Get-EvdLogLineTimes): ONGOING / RECENT / QUIET /
 #     HISTORICAL in SECTION 4 and SECTION 12, and the repair gate in the instructions
 #   - changes after a signature stopped (Get-EvdChangeList, Get-EvdChangesAfter)
 #   - the SFC verdict from CBS.log runs; routine CBS and dism.log lines left out of highlights
 #   - scorecard recency (old areas are [INFO] + PAST findings) and failed-then-installed updates
+#   - device join: dsregcmd parsing, join verdicts, the read-only command runner, SECTION 17
 #   - the end-of-run scorecard, old crash dumps (info only), the BitLocker summary line
 #     and the CSV encoding (Excel needs a BOM, PowerShell 7 must ask for utf8BOM)
 # Usage: powershell -NoProfile -File tests\Test-EventViewerPayload.ps1
@@ -129,7 +130,7 @@ try {
     $report = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($report.Contains('[QUICK FACTS]')) 'report has [QUICK FACTS]'
     Assert-True ($report.Contains('[AI_INSTRUCTIONS]')) 'report has [AI_INSTRUCTIONS]'
-    foreach ($n in 0..16) { Assert-True ($report.Contains('[SECTION ' + $n + ':')) ('report has SECTION ' + $n) }
+    foreach ($n in 0..17) { Assert-True ($report.Contains('[SECTION ' + $n + ':')) ('report has SECTION ' + $n) }
     Assert-True ($report.Contains('11-E. Change correlation')) 'SECTION 11 has the change correlation part'
     Assert-True ($report.Contains('2. CURRENT OR HISTORICAL?') -and $report.Contains('REPAIR GATE')) 'instructions tell the AI to weigh recency before recommending repairs'
     Assert-True ($report -match 'EventID=4101 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=ONGOING') 'recurring recent signature is labelled ONGOING in SECTION 4'
@@ -141,7 +142,7 @@ try {
     Assert-True ($r.WarnFlags -ge 1) 'failed update raises a warning flag'
     $nonAscii = @($report.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count
     Assert-True ($nonAscii -eq 0) 'report text is plain ASCII'
-    Assert-True ((Get-ToolkitItemCount $r.Scorecard) -eq 11) 'report result carries the 11 scorecard lines for the console summary'
+    Assert-True ((Get-ToolkitItemCount $r.Scorecard) -eq 12) 'report result carries the 12 scorecard lines for the console summary'
     Assert-True ($null -ne $r.Suspects) 'report result carries the suspects list'
     $comp.CbsResult = [PSCustomObject]@{ Lines = @(($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000008 [SR] Repairing 1 components'), ($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000009 [SR] Repaired file')); Note = 'OK' }
     $rCbs = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
@@ -247,6 +248,72 @@ try {
     Assert-True ($repRetry.Contains('| later installed retry (no fix needed)')) 'SECTION 11-C says when the failed update was installed'
 } catch {
     Assert-True $false ('SFC / recency report tests threw: ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
+} finally {
+    if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force }
+}
+
+# 3f. Device join: dsregcmd parsing, verdicts, read-only command runner and SECTION 17
+$dsHybrid = @(
+    '+----------------------------------------------------------------------+',
+    '| Device State                                                         |',
+    '+----------------------------------------------------------------------+',
+    '             AzureAdJoined : YES',
+    '          EnterpriseJoined : NO',
+    '              DomainJoined : YES',
+    '                DomainName : CONTOSO',
+    '                  DeviceId : 11111111-2222-3333-4444-555555555555',
+    '          DeviceAuthStatus : SUCCESS',
+    '                TenantName : Contoso',
+    '                    MdmUrl : https://enrollment.manage.microsoft.com/enrollmentserver/discovery.svc',
+    '            WorkplaceJoined : NO',
+    '                AzureAdPrt : NO'
+)
+$jh = ConvertFrom-EvdDsregStatus -Lines $dsHybrid
+Assert-True ($jh.AzureAdJoined -and $jh.DomainJoined -and $jh.JoinType -like 'Microsoft Entra hybrid joined*' -and $jh.DomainName -eq 'CONTOSO' -and $jh.MdmUrl -like 'https://enrollment*') ('hybrid join parsed: ' + $jh.JoinType)
+$jw = ConvertFrom-EvdDsregStatus -Lines @('             AzureAdJoined : NO', '          EnterpriseJoined : NO', '              DomainJoined : NO', '            WorkplaceJoined : NO')
+Assert-True ($jw.JoinType -like 'Not joined*') ('workgroup parsed: ' + $jw.JoinType)
+$jdrs = ConvertFrom-EvdDsregStatus -Lines @('             AzureAdJoined : NO', '          EnterpriseJoined : YES', '              DomainJoined : YES')
+Assert-True ($jdrs.JoinType -like 'On-premises DRS joined*') ('DRS join parsed: ' + $jdrs.JoinType)
+$jv = Get-EvdJoinVerdict -Dsreg $jw
+Assert-True ($jv.Status -eq 'OK' -and $jv.Line -like '*normal, nothing to fix*') ('a workgroup PC is OK: ' + $jv.Line)
+$jv = Get-EvdJoinVerdict -Dsreg $jh -PartOfDomain $true -DcFound $false -SecureChannelOk $false
+Assert-True ($jv.Status -eq 'INFO' -and $jv.Line -like '*not reachable (normal off the corporate network*') ('an unreachable domain controller is information only: ' + $jv.Line)
+$jv = Get-EvdJoinVerdict -Dsreg $jh -PartOfDomain $true -DcFound $true -SecureChannelOk $false
+Assert-True ($jv.Status -eq 'WARN' -and $jv.Problem -like '*secure channel*') ('a failed secure channel with a reachable DC warns: ' + $jv.Problem)
+$jfail = ConvertFrom-EvdDsregStatus -Lines @('             AzureAdJoined : YES', '              DomainJoined : NO', '          DeviceAuthStatus : FAILED. Device is either disabled or deleted')
+$jv = Get-EvdJoinVerdict -Dsreg $jfail
+Assert-True ($jv.Status -eq 'WARN' -and $jv.Problem -like '*disabled or deleted*') ('an Entra device that is disabled or deleted warns: ' + $jv.Problem)
+$self = (Get-Process -Id $PID).Path
+$cr = Invoke-EvdReadOnlyCommand -FilePath $self -Arguments '-NoProfile -NonInteractive -Command "Write-Output evd-ok"' -TimeoutSeconds 60
+Assert-True ($cr.Ran -and $cr.ExitCode -eq 0 -and (@($cr.Output) -contains 'evd-ok')) ('read-only command runner returns output and exit code: ' + (@($cr.Output) -join '|'))
+$cr = Invoke-EvdReadOnlyCommand -FilePath $self -Arguments '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 30"' -TimeoutSeconds 2
+Assert-True ($cr.TimedOut -and $cr.Error -like 'timed out*') 'a command that runs too long is stopped'
+$cr = Invoke-EvdReadOnlyCommand -FilePath (Join-Path ([System.IO.Path]::GetTempPath()) 'no-such-tool.exe')
+Assert-True (-not $cr.Ran -and $cr.Error -like 'not found*') 'a missing tool is reported, not thrown'
+
+$joinTest = [PSCustomObject]@{
+    Dsreg = $jh; JoinType = $jh.JoinType; PartOfDomain = $true; IsDomain = $true; DomainName = 'CONTOSO'; DcFound = $true; DcName = 'dc1.contoso.com'; SecureChannelOk = $false
+    MdmEnrollments = @([PSCustomObject]@{ EnrollmentId = 'GUID1'; ProviderID = 'MS DM Server'; UPN = 'user@contoso.com'; EnrollmentType = '6'; EnrollmentState = '1'; DiscoveryUrl = '' })
+    Events = @([PSCustomObject]@{ TimeCreated = $now.AddDays(-20).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'Microsoft-Windows-AAD/Operational'; EventId = 1098; ProviderName = 'Microsoft-Windows-AAD'; Message = 'old token error' })
+    LogSummary = @([PSCustomObject]@{ LogName = 'Microsoft-Windows-AAD/Operational'; Count = 1; Recency = (Get-EvdRecency -Times @($now.AddDays(-20).ToString('yyyy-MM-dd HH:mm:ss'))) })
+    Commands = @([PSCustomObject]@{ Command = 'dsregcmd /status'; Ran = $true; ExitCode = 0; TimedOut = $false; Error = ''; Output = $dsHybrid })
+    Verdict = (Get-EvdJoinVerdict -Dsreg $jh -PartOfDomain $true -DcFound $true -SecureChannelOk $false -MdmCount 1)
+    RunAs = 'PC\admin'
+}
+$outFile = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_report_' + [Guid]::NewGuid().ToString('N') + '.txt')
+try {
+    $rJ = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile -JoinInfo $joinTest
+    $repJ = [System.IO.File]::ReadAllText($outFile)
+    Assert-True ($repJ.Contains('[SECTION 17: DEVICE JOIN, ENTRA ID, DOMAIN & MDM')) 'report has SECTION 17 (device join)'
+    Assert-True (@($rJ.Scorecard)[11] -like 'Device Join / Domain  : `[WARN`]*SecureChannel=FAILED*' -and $rJ.WarnFlags -gt $rS.WarnFlags) ('a failed secure channel is scorecard area 12 [WARN]: ' + @($rJ.Scorecard)[11])
+    Assert-True ($repJ.Contains('ProviderID=MS DM Server') -and $repJ.Contains('--- dsregcmd /status | exit 0 ---') -and $repJ.Contains('AzureAdJoined : YES')) 'SECTION 17 lists MDM enrollments and the verbatim dsregcmd output'
+    Assert-True ($repJ -match 'Microsoft-Windows-AAD/Operational: 1 error\(s\) \| Recency: Status=HISTORICAL') 'join log errors carry a recency label'
+    Assert-True ($repJ.Contains('11. DEVICE JOIN, ENTRA ID, DOMAIN AND MDM') -and $repJ.Contains('All NO is a workgroup or personal PC: that is normal.') -and $repJ.Contains('AzureAdPrt=NO there is NOT proof')) 'instructions explain join states and stay calm when a PC is not joined'
+    Assert-True ($repJ -match 'Device join      : Microsoft Entra hybrid joined') 'quick facts show the join type'
+    $rNoJ = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    Assert-True (@($rNoJ.Scorecard)[11] -like '*[INFO]*Not collected*') 'without join data area 12 is information only'
+} catch {
+    Assert-True $false ('device join report tests threw: ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
 } finally {
     if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force }
 }

@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.10.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.11.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -59,12 +59,12 @@ run time.
      retained history.
    - Detail level: Level 3 (most detail), **Level 2** (default) or Level 1 (summary).
    - Export mode: **[1] full bundle** (default), [2] CSV and report, [3] console only.
-4. Read the health scorecard printed at the end (overall health, 11 areas and the top
+4. Read the health scorecard printed at the end (overall health, 12 areas and the top
    suspects; see [The report and the health scorecard](#the-report-and-the-health-scorecard)).
    The full report opens in Notepad when the run finishes.
 
 While it runs, each stage prints a step line such as
-`[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)`, a status line
+`[06:35:18] Step 10 of 11: Writing the AI diagnostic report (18 sections)`, a status line
 shows the current item, and the window title and taskbar button show that the script is
 still working. There is no progress bar at the top of the window.
 
@@ -117,10 +117,58 @@ Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
    (TPM) events and the Secure Boot 2023 certificate status.
 6. All other System and Application critical and error events, with the top error
    providers.
+7. Device join, Entra ID, domain and MDM state, in every export mode: `dsregcmd /status`
+   always, plus domain and Intune checks when they apply (see
+   [Device join, Entra ID and domain](#device-join-entra-id-and-domain)).
 
 Known background noise (for example DCOM 10016) is counted but kept out of the findings.
 Event IDs are always read together with their provider, because the same number means
 different things from different providers.
+
+## Device join, Entra ID and domain
+
+Every run (all three export modes) checks how the PC is joined, with read-only commands
+only. Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
+no `gpupdate`.
+
+| Command or source | When | What it shows |
+| --- | --- | --- |
+| `dsregcmd /status` | Always | Join type, tenant, device ID, `DeviceAuthStatus`, PRT and MDM URL |
+| `w32tm /query /status` | Always | Time source and last sync (Kerberos sign-in needs a clock within 5 minutes of the domain controller by default) |
+| `nltest /dsgetdc:<domain>` | Domain joined | Whether a domain controller can be found and which one |
+| `nltest /sc_query:<domain>` | Domain joined | State of the computer's secure channel to the domain |
+| `gpresult /r /scope:computer` | Domain joined | Applied computer Group Policy objects and when policy was last applied |
+| Group Policy Operational log | Domain joined | Critical and Error events in the lookback window |
+| `HKLM\SOFTWARE\Microsoft\Enrollments` | Always (registry read) | MDM enrollments with a provider (Intune shows as `MS DM Server`), UPN, type and state |
+| AAD Operational, User Device Registration Admin and DeviceManagement Enterprise Diagnostics Provider Admin logs | Entra joined, hybrid, registered or MDM-enrolled | Critical and Error events in the lookback window |
+
+`nltest` and `gpresult` stop after 45 and 120 seconds, so a domain controller that cannot
+be reached does not hang the run; a stopped command is listed in the collection notes.
+
+The join type comes from the `AzureAdJoined` / `EnterpriseJoined` / `DomainJoined` fields:
+`YES/NO/NO` Microsoft Entra joined, `NO/NO/YES` Active Directory domain joined,
+`YES/NO/YES` Microsoft Entra hybrid joined, `NO/YES/YES` on-premises DRS joined,
+`WorkplaceJoined=YES` Microsoft Entra registered, and all `NO` not joined (workgroup or
+personal PC).
+
+Scorecard area 12 (**Device Join / Domain**):
+
+| Result | When |
+| --- | --- |
+| `[OK]` | Not joined (`normal, nothing to fix`), or joined with a reachable domain controller, a working secure channel and `DeviceAuthStatus=SUCCESS` |
+| `[INFO]` | No domain controller reachable (normal off the corporate network or without VPN), dsregcmd gave no readable fields, or the checks did not run |
+| `[WARN]` | The secure channel failed while a domain controller was reachable, or `DeviceAuthStatus` is not `SUCCESS` (for example `FAILED. Device is either disabled or deleted`); also listed as a `[MEDIUM-P2]` suspect |
+
+The console prints a `Device join` line with the same verdict, the Entra tenant and PRT
+state, the domain controller and secure channel, the number of MDM enrollments and the
+error count of each join log. `[QUICK FACTS]` repeats the verdict.
+
+`dsregcmd /status` User State and SSO State (`WorkplaceJoined`, `AzureAdPrt`) describe the
+account that runs the tool, and Microsoft documents that they need the user's own,
+non-elevated context. The tool runs elevated (often as a local administrator), so
+SECTION 17 names that account and the AI instructions say `AzureAdPrt=NO` there is not
+proof of a sign-in problem. The report also contains the tenant name, tenant ID, device
+ID and MDM UPN, which identify the organisation and device.
 
 ## Update and change timeline
 
@@ -155,7 +203,7 @@ In order, a run shows:
 5. For Mode 1, a free-space check. If the export would leave less than 2 GB (or 5% of
    the drive) free, you type `CONTINUE` to go on; anything else switches to Mode 2.
 6. One numbered step line per stage, for example
-   `[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)`, with a live
+   `[06:35:18] Step 10 of 11: Writing the AI diagnostic report (18 sections)`, with a live
    status line under it, and the findings of each check (`[PASS]`, `[WARN]`, `[ALERT]`,
    `[SKIP]` when the event provider does not exist on this Windows, `[BLOCKED]`).
    Detail Level 1, 2 or 3 sets how many events each check prints and how long each
@@ -165,7 +213,7 @@ In order, a run shows:
 8. `[CHANGE]` lines for problems that started within 72 hours after an update or driver
    install (time match only).
 9. For Mode 1 and 2, the companion data lines and then the **health scorecard**: the
-   overall health line, the same 11 areas as SECTION 0 of the report, the current top
+   overall health line, the same 12 areas as SECTION 0 of the report, the current top
    suspects, a `Past findings` count (areas not seen in the last 7 days; listed one by
    one at Detail Level 3), the `SFC verdict` line from SECTION 12 and the number of
    triaged CSV rows per priority. Mode 3 has no report, so it ends after the checks
@@ -211,11 +259,11 @@ Time-Service 129/134 warnings.
   installs and how many of them are still not installed; with no current suspect the
   line says how many past findings SECTION 0 lists.
 - `[AI_INSTRUCTIONS]`: how an AI assistant should read the report (see below).
-- SECTION 0 to 16:
+- SECTION 0 to 17:
 
 | Section | Content |
 | --- | --- |
-| 0 | **Health scorecard** with 11 areas, each `[OK]`, `[INFO]`, `[WARN]` or `[CRITICAL]`: hardware (WHEA), crashes and dumps, disk / SMART / free space, app crashes, Windows Update and Setup, Secure Boot 2023 and TPM, devices in error, general error volume, pending restart and failed automatic services, BitLocker, updates and changes. Event-based areas end with `newest <date> (<n>d ago, <Status>)`. Then the numbered **top root-cause suspects** (current only) and **past findings** (areas not seen in the last 7 days, tagged `[PAST]`; history, no repair). |
+| 0 | **Health scorecard** with 12 areas, each `[OK]`, `[INFO]`, `[WARN]` or `[CRITICAL]`: hardware (WHEA), crashes and dumps, disk / SMART / free space, app crashes, Windows Update and Setup, Secure Boot 2023 and TPM, devices in error, general error volume, pending restart and failed automatic services, BitLocker, updates and changes, device join and domain. Event-based areas end with `newest <date> (<n>d ago, <Status>)`. Then the numbered **top root-cause suspects** (current only) and **past findings** (areas not seen in the last 7 days, tagged `[PAST]`; history, no repair). |
 | 1 | System snapshot: edition, Windows build, PowerShell, last boot (`yyyy-MM-dd HH:mm:ss`) and uptime, model and SKU, BIOS, CPU and a CPU clock sample, power plan, Fast Startup, RAM, BitLocker (protection, encryption, key protectors), pending restart and its reasons, fixed drives with free space, GPUs and driver versions, stopped automatic services |
 | 2 | Event counts by priority and severity, noise suppressed, per-check statistics |
 | 3 | Top recurring error providers in System and Application |
@@ -232,6 +280,7 @@ Time-Service 129/134 warnings.
 | 14 | Devices and the driver version each one uses |
 | 15 | Installed programs with install dates |
 | 16 | `.evtx` export results and every collection note or warning from the run |
+| 17 | Device join, Entra ID, domain and MDM: join type, verdict, Entra ID fields, domain controller and secure channel, MDM enrollments, join / AAD / MDM / Group Policy log errors with a `Recency:` line, and the verbatim output of every join command (see [Device join, Entra ID and domain](#device-join-entra-id-and-domain)) |
 
 A scorecard area turns `[WARN]` or `[CRITICAL]` only on real, current evidence inside
 the lookback window:
@@ -342,7 +391,7 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 
 | File | Content |
 | --- | --- |
-| `AI_Noteworthy_Events_Report.txt` | The report (SECTION 0-16) with instructions for an AI assistant at the top |
+| `AI_Noteworthy_Events_Report.txt` | The report (SECTION 0-17) with instructions for an AI assistant at the top |
 | `priority_event_triage.csv` | Every rated event |
 | `top_error_providers.csv` | Top error providers per log |
 | `evtx\*.evtx`, `evtx\LocaleMetaData\` | Portable copies of 7 logs (`wevtutil epl` and `wevtutil al`) |
@@ -358,6 +407,9 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 | `companion\cbs_sr_tail.txt`, `companion\dism_log_tail.txt` | The last 5000 Component-Based Servicing (CBS) `[SR]` lines (System File Checker runs) and the last 500 dism.log lines |
 | `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Third-party driver packages (`Get-WindowsDriver -Online`, `pnputil /enum-drivers` as fallback) and in-use driver versions |
 | `companion\installed_programs.csv` | Installed programs from the Uninstall registry keys |
+| `companion\device_join_status.txt` | Join verdict and the full output of `dsregcmd /status`, `w32tm /query /status` and, on domain-joined PCs, `nltest /dsgetdc`, `nltest /sc_query` and `gpresult /r /scope:computer` |
+| `companion\mdm_enrollments.csv` | MDM enrollments (`EnrollmentId`, `ProviderID`, `UPN`, `EnrollmentType`, `EnrollmentState`, `DiscoveryUrl`) |
+| `companion\device_join_events.csv` | Critical and Error events from the Group Policy, AAD, User Device Registration and DeviceManagement logs |
 
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
 copies. Mode 3 writes nothing (except the transcript in `logs\`, unless `/NoLog`).
@@ -411,6 +463,15 @@ recommending fixes for problems that have already stopped:
   a reason to run DISM.
 - `[PAST]` findings in SECTION 0 and failed updates marked `later installed` in
   SECTION 11-C need no fix.
+- **Rule 11, device join (SECTION 17):** how to read the join type; a workgroup or
+  personal PC is normal and must never be told to join, register or enroll; `AzureAdPrt`
+  from the elevated run is not proof of a sign-in problem (ask the user to run
+  `dsregcmd /status` in a normal prompt); what `DeviceAuthStatus` values mean; an
+  unreachable domain controller off the network is normal, a failed secure channel with
+  a reachable one is real; join, AAD, MDM and Group Policy log errors follow the recency
+  rule; the assistant sends the user to their IT administrator and never suggests
+  `dsregcmd /leave`, leaving or re-joining the domain, deleting enrollments, resetting
+  the secure channel, SFC or DISM for these problems.
 - The verdict lists current findings only and says "no action needed" when nothing is
   ongoing, without adding repair commands to fill the answer; each finding shows its
   status and last-seen date. The ignore list gives each historical item its last-seen
@@ -491,6 +552,12 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Analyze log file entries that SFC.exe generates](https://learn.microsoft.com/en-us/troubleshoot/windows-client/installing-updates-features-roles/analyze-sfc-program-log-file-entries) - Microsoft Learn: `[SR]` lines from every SFC run stay in CBS.log, `Repairing` is also logged when a file is only verified, and the `Repaired file` / `Cannot repair member file` outcomes (SECTION 12).
 - [CBS.log file contains entries that some files aren't repaired after you successfully run the SFC utility](https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/cbs-log-file-record-entries-not-repaired-run-sfc) - Microsoft Learn: `Cannot repair member file` can be logged for an unprotected file while SFC reports success.
 - [Windows Installer Properties for the Uninstall Registry Key](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key) - Microsoft Learn: `InstallDate` is the last time the product was serviced (patch or repair), otherwise the install date; used for program changes in `AfterLastSeen:`.
+- [Troubleshoot devices by using the dsregcmd command](https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-device-dsregcmd) - Microsoft Learn: `dsregcmd /status` fields, the join type from `AzureAdJoined` / `EnterpriseJoined` / `DomainJoined`, `DeviceAuthStatus` values, and that User State and SSO State need the user's non-elevated context (SECTION 17).
+- [Nltest](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc731935(v=ws.11)) - Microsoft Learn: `/dsgetdc` (find a domain controller) and `/sc_query` (secure channel state).
+- [gpresult](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/gpresult) - Microsoft Learn: `/r` summary and `/scope computer`.
+- [Windows Time service tools and settings](https://learn.microsoft.com/en-us/windows-server/networking/windows-time-service/windows-time-service-tools-and-settings) - Microsoft Learn: `w32tm /query /status`.
+- [Maximum tolerance for computer clock synchronization](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/maximum-tolerance-for-computer-clock-synchronization) - Microsoft Learn: the Kerberos clock tolerance is 5 minutes by default.
+- [Diagnose MDM enrollment failures](https://learn.microsoft.com/en-us/windows/client-management/mdm-diagnose-enrollment) - Microsoft Learn: the `HKLM\SOFTWARE\Microsoft\Enrollments` key and the DeviceManagement-Enterprise-Diagnostics-Provider Admin log.
 - [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
 
 ## License
