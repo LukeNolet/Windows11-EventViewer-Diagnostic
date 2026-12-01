@@ -337,11 +337,11 @@ function Enter-SessionGuards {
         }
     }
 
-    $qe = $(if ($script:HasConsoleMode) { 'OFF (Anti-Pause)' } else { 'Default' })
+    $qe = $(if ($script:HasConsoleMode) { 'OFF' } else { 'Default' })
     $sl = $(if ($script:SleepGuardActive) { 'ON' } else { 'OFF' })
-    $ns = $(if ($script:AltBufferActive) { 'ON (Default; /AllowScroll to disable)' } else { 'OFF' })
-    $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal (Shield Active)' } else { 'Console Host' })
-    Write-Host ("[SHIELD] Session Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
+    $ns = $(if ($script:AltBufferActive) { 'ON (/AllowScroll to disable)' } else { 'OFF' })
+    $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
+    Write-Host ("[SHIELD] Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
 }
 
 function Exit-SessionGuards {
@@ -526,9 +526,9 @@ function Get-HostEnvironmentInfo {
     if ([string]::IsNullOrWhiteSpace($releaseDisplay)) { $releaseDisplay = 'Unknown' }
 
     $psVer = $PSVersionTable.PSVersion.ToString()
-    $psEdition = 'Desktop'
+    $runtimeEdition = 'Desktop'
     if ($PSVersionTable.ContainsKey('PSEdition')) {
-        $psEdition = [string]$PSVersionTable['PSEdition']
+        $runtimeEdition = [string]$PSVersionTable['PSEdition']
     }
     return [PSCustomObject]@{
         Caption           = $caption.Trim()
@@ -545,7 +545,7 @@ function Get-HostEnvironmentInfo {
         LastBootUpTime    = $lastBoot
         UptimeHours       = $uptimeHours
         PowerShellVersion = $psVer
-        PowerShellEdition = $psEdition
+        PowerShellEdition = $runtimeEdition
         HostTerminal      = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'conhost.exe' })
         ContextSource     = $contextSource
     }

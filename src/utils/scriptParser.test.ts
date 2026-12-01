@@ -71,6 +71,15 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
       `${label}: forbidden deprecated/PS7/security-risk token found: ${forbidden}`
     );
   }
+
+  const readOnlyAutoVarAssign = /(?<!\.)\$(?:(?:local|script|private|global):)?(psedition|psversiontable|pshome|psscriptroot|pscommandpath|psculture|psuiculture|pid|host|home|executioncontext|iswindows|islinux|ismacos|iscoreclr|true|false|null|shellid|error|myinvocation|stacktrace|args|input|matches|psboundparameters|pscmdlet|psitem)\s*(?:\+|-)?=(?!=)/i;
+  for (const line of psPayload.split(/\r?\n/)) {
+    if (line.trim().startsWith('#')) continue;
+    assert.ok(
+      !readOnlyAutoVarAssign.test(line),
+      `${label}: must not assign to read-only PowerShell automatic variable: ${line.trim()}`
+    );
+  }
 }
 
 test('analyzes Main 25H2+ standalone script (Invoke-EventViewerDiagnostics.cmd)', () => {

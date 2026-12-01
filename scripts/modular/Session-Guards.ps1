@@ -141,11 +141,11 @@ function Enter-SessionGuards {
         }
     }
 
-    $qe = $(if ($script:HasConsoleMode) { 'OFF (Anti-Pause)' } else { 'Default' })
+    $qe = $(if ($script:HasConsoleMode) { 'OFF' } else { 'Default' })
     $sl = $(if ($script:SleepGuardActive) { 'ON' } else { 'OFF' })
-    $ns = $(if ($script:AltBufferActive) { 'ON (Default; /AllowScroll to disable)' } else { 'OFF' })
-    $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal (Shield Active)' } else { 'Console Host' })
-    Write-Host ("[SHIELD] Session Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
+    $ns = $(if ($script:AltBufferActive) { 'ON (/AllowScroll to disable)' } else { 'OFF' })
+    $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
+    Write-Host ("[SHIELD] Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
 }
 
 function Exit-SessionGuards {

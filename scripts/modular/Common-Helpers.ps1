@@ -158,9 +158,9 @@ function Get-HostEnvironmentInfo {
     if ([string]::IsNullOrWhiteSpace($releaseDisplay)) { $releaseDisplay = 'Unknown' }
 
     $psVer = $PSVersionTable.PSVersion.ToString()
-    $psEdition = 'Desktop'
+    $runtimeEdition = 'Desktop'
     if ($PSVersionTable.ContainsKey('PSEdition')) {
-        $psEdition = [string]$PSVersionTable['PSEdition']
+        $runtimeEdition = [string]$PSVersionTable['PSEdition']
     }
     return [PSCustomObject]@{
         Caption           = $caption.Trim()
@@ -177,7 +177,7 @@ function Get-HostEnvironmentInfo {
         LastBootUpTime    = $lastBoot
         UptimeHours       = $uptimeHours
         PowerShellVersion = $psVer
-        PowerShellEdition = $psEdition
+        PowerShellEdition = $runtimeEdition
         HostTerminal      = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'conhost.exe' })
         ContextSource     = $contextSource
     }
