@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Main - 25H2 & Newer)
 :: File    : Invoke-EventViewerDiagnostics.cmd
-:: Version : 2.7.0
+:: Version : 2.7.1
 :: Target  : Windows 11 25H2 and Newer (OS Build 26200+)
 :: Note    : For Windows 11 24H2 & older, Windows 10, or Windows Server
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
@@ -13,7 +13,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
-set "TOOL_VERSION=2.7.0"
+set "TOOL_VERSION=2.7.1"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -207,12 +207,15 @@ echo [INFO] Unable to launch Windows Terminal; continuing in the current console
 call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
   "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
   "exit [int]$env:TOOL_DEFAULT_EXIT"
 set "PS_EXIT=%ERRORLEVEL%"
+:: Ctrl+C / Ctrl+Break end PowerShell with STATUS_CONTROL_C_EXIT (0xC000013A): report it as 1 (cancelled)
+if "%PS_EXIT%"=="-1073741510" set "PS_EXIT=1"
 
 :: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
 :: (crash or forced exit). Leave the alternate buffer, then replay the output
@@ -223,7 +226,10 @@ echo.
 echo [INFO] The run ended before the screen was restored. Its output is repeated
 echo        below so you can scroll back and copy it.
 echo ----------------------------------------------------------------------------
-type "%TOOLKIT_REPLAY_FILE%"
+:: The file is UTF-8 (event messages on non-English Windows are not ASCII); "type" would print
+:: it in the OEM code page, so PowerShell prints it and "type" is only the fallback.
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { Write-Host ([System.IO.File]::ReadAllText($env:TOOLKIT_REPLAY_FILE, [System.Text.Encoding]::UTF8)) } catch { exit 1 }"
+if errorlevel 1 type "%TOOLKIT_REPLAY_FILE%"
 echo ----------------------------------------------------------------------------
 del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
 :TK_REPLAY_DONE
@@ -519,7 +525,7 @@ function Wait-ToolkitExitKey {
 # >>> COMPONENT components/shared/Toolkit-SessionGuards.ps1
 # ============================================================================
 # Component : Toolkit-SessionGuards
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: console/Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer)
 # Purpose   : Session-only console and power guards. Nothing is written to the
@@ -535,6 +541,11 @@ function Wait-ToolkitExitKey {
 # Source    : Merged from Windows11-EventViewer-Diagnostic v2.5.0
 #             (Session-Guards.ps1) and Windows11-AuditMode-Sysprep v3.1.0
 #             (Repair-ConsoleProgress.ps1).
+#             1.0.1: VT support is checked on the console itself, not assumed from
+#             WT_SESSION. A console window started from Windows Terminal (for
+#             example with "start" or a second UAC prompt) inherits WT_SESSION
+#             but is conhost.exe; without VT on, the no-scroll and taskbar escape
+#             codes were printed as text there.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -547,6 +558,7 @@ $script:ToolkitGuardOutputMode       = [uint32]0
 $script:ToolkitGuardOutputModeSaved  = $false
 $script:ToolkitGuardSleepActive      = $false
 $script:ToolkitGuardIsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+$script:ToolkitGuardVtOk             = $true
 
 function Initialize-ToolkitGuardInterop {
     if ($script:ToolkitGuardWin32Loaded) { return }
@@ -596,7 +608,7 @@ function Set-ToolkitTaskbarProgress {
         [Parameter(Mandatory = $false)]
         [int]$Percent = 0
     )
-    if (-not $script:ToolkitGuardIsWindowsTerminal) { return }
+    if (-not $script:ToolkitGuardIsWindowsTerminal -or -not $script:ToolkitGuardVtOk) { return }
     $p = [Math]::Max(0, [Math]::Min(100, $Percent))
     try {
         [Console]::Write(('{0}]9;4;{1};{2}{3}' -f [char]27, $State, $p, [char]7))
@@ -613,7 +625,8 @@ function Enter-ToolkitSessionGuards {
     Initialize-ToolkitGuardInterop
     $invalidHandle = New-Object System.IntPtr(-1)
     $quickEditOff = $false
-    $vtReady = $script:ToolkitGuardIsWindowsTerminal
+    $vtReady = $false
+    $vtKnown = $false
 
     if ($script:ToolkitGuardWin32Loaded) {
         # 1. Idle sleep guard
@@ -640,25 +653,28 @@ function Enter-ToolkitSessionGuards {
             }
         } catch {}
 
-        # 3. VT processing on conhost.exe so the alternate buffer escape codes work
-        if (-not $vtReady) {
-            try {
-                $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
-                $outMode = [uint32]0
-                $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
-                if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
-                    if (([uint32]$outMode -band $vtBit) -ne 0) {
-                        $vtReady = $true
-                    } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
-                        $script:ToolkitGuardOutputHandle = $hOut
-                        $script:ToolkitGuardOutputMode = $outMode
-                        $script:ToolkitGuardOutputModeSaved = $true
-                        $vtReady = $true
-                    }
+        # 3. VT processing so the alternate buffer and taskbar escape codes work. Checked
+        #    on the console itself, also when WT_SESSION is set (see 1.0.1 above).
+        try {
+            $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
+            $outMode = [uint32]0
+            $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
+                $vtKnown = $true
+                if (([uint32]$outMode -band $vtBit) -ne 0) {
+                    $vtReady = $true
+                } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
+                    $script:ToolkitGuardOutputHandle = $hOut
+                    $script:ToolkitGuardOutputMode = $outMode
+                    $script:ToolkitGuardOutputModeSaved = $true
+                    $vtReady = $true
                 }
-            } catch {}
-        }
+            }
+        } catch {}
     }
+    # Output redirected or the console API unavailable: fall back to what WT_SESSION says
+    if (-not $vtKnown) { $vtReady = $script:ToolkitGuardIsWindowsTerminal }
+    $script:ToolkitGuardVtOk = $vtReady
 
     # 4. No-scroll alternate buffer (interactive, VT-capable, not redirected, no /AllowScroll)
     $noScroll = $false
@@ -916,7 +932,7 @@ function Get-ToolkitRegValue {
 # >>> COMPONENT components/shared/Toolkit-OutputDir.ps1
 # ============================================================================
 # Component : Toolkit-OutputDir
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Pick the first writable folder for reports/bundles: the preferred
@@ -926,6 +942,9 @@ function Get-ToolkitRegValue {
 #             the optional notes list. Throws when nothing is writable.
 # Source    : Windows11-EventViewer-Diagnostic v2.5.0 (Resolve-WritableOutputDir),
 #             renamed with the Toolkit- prefix. Behaviour is unchanged.
+#             1.0.1: a drive root keeps its backslash ("E:\" when the tool runs
+#             from the root of a USB drive). "E:" alone means "the current
+#             folder on drive E:", which .NET path APIs resolve differently.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -942,12 +961,13 @@ function Resolve-ToolkitWritableDir {
     foreach ($dir in $candidates) {
         if ([string]::IsNullOrWhiteSpace($dir)) { continue }
         $cleanDir = $dir.TrimEnd('\')
+        if ($cleanDir -match '^[A-Za-z]:$') { $cleanDir += '\' }
         if (-not (Test-Path -LiteralPath $cleanDir)) { continue }
         $probe = Join-Path $cleanDir ('.tk_write_test_' + [Guid]::NewGuid().ToString('N') + '.tmp')
         try {
             [System.IO.File]::WriteAllText($probe, 'ok', [System.Text.Encoding]::ASCII)
             Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-            if ($cleanDir -ne $PreferredDir.TrimEnd('\')) {
+            if ($cleanDir.TrimEnd('\') -ne $PreferredDir.TrimEnd('\')) {
                 if ($null -ne $Notes) { $Notes.Add("Preferred folder was not writable; output redirected to: $cleanDir") }
                 Write-Host ('[WARN] Preferred folder is not writable; saving output to: ' + $cleanDir) -ForegroundColor Yellow
             }
@@ -1216,7 +1236,7 @@ function Test-ToolkitFreeMemory {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.1
+# Version   : 1.0.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -1261,6 +1281,10 @@ function Test-ToolkitFreeMemory {
 # writes the OEM code page; both are detected. The program is never killed:
 # if the script is stopped with Ctrl+C the program keeps running and a warning
 # says so.
+#
+# 1.0.2: arguments are quoted with the Windows (CommandLineToArgvW) rules, so a
+# value ending in a backslash ("C:\Mount Dir\") no longer swallows its closing
+# quote; an exit code that cannot be read is reported as -1, never as 0.
 #
 # Call Stop-ToolkitActivity in the outermost finally block, BEFORE
 # Exit-ToolkitSessionGuards, so the title and taskbar are restored first.
@@ -1552,7 +1576,26 @@ function ConvertTo-ToolkitArgumentString {
         $s = [string]$a
         if ($s.Length -eq 0) { $parts.Add('""'); continue }
         if ($s.IndexOfAny([char[]]@(' ', "`t", '"')) -ge 0) {
-            $s = '"' + $s.Replace('"', '\"') + '"'
+            # CommandLineToArgvW / C runtime rules: backslashes are literal unless they
+            # come before a quote. Before an embedded quote they are doubled and the
+            # quote is escaped; before the closing quote they are doubled.
+            $sb = New-Object System.Text.StringBuilder
+            [void]$sb.Append([char]34)
+            $bs = 0
+            foreach ($ch in $s.ToCharArray()) {
+                if ($ch -eq [char]92) { $bs++; continue }
+                if ($ch -eq [char]34) {
+                    [void]$sb.Append([char]92, (2 * $bs) + 1)
+                    [void]$sb.Append([char]34)
+                    $bs = 0
+                    continue
+                }
+                if ($bs -gt 0) { [void]$sb.Append([char]92, $bs); $bs = 0 }
+                [void]$sb.Append($ch)
+            }
+            if ($bs -gt 0) { [void]$sb.Append([char]92, 2 * $bs) }
+            [void]$sb.Append([char]34)
+            $s = $sb.ToString()
         }
         $parts.Add($s)
     }
@@ -1750,7 +1793,9 @@ function Invoke-ToolkitProcessWithActivity {
         }
 
         $proc.WaitForExit()
-        $exitCode = [int]$proc.ExitCode
+        # Never turn an unreadable exit code into 0 (success): keep -1 instead
+        $ec = $proc.ExitCode
+        if ($null -ne $ec) { $exitCode = [int]$ec }
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
@@ -2444,6 +2489,204 @@ function Get-ToolkitPendingReboot {
 }
 # <<< COMPONENT components/shared/Toolkit-PendingReboot.ps1
 
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/security/Toolkit-BitLockerStatus.ps1.
+# Edit components/shared/Toolkit-BitLockerStatus.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
+# ============================================================================
+# Component : Toolkit-BitLockerStatus
+# Version   : 1.1.1
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe,
+#             Administrator for full detail (Win32_EncryptableVolume)
+# Depends on: nothing (read-only; it never suspends or changes BitLocker)
+# Purpose   : One shared, read-only BitLocker state for a volume, so every tool
+#             gives the same answer before a reboot, firmware, Secure Boot or
+#             Sysprep step.
+#               Get-ToolkitBitLockerState [-MountPoint C:]
+#             Sources, first that answers wins:
+#               1. Win32_EncryptableVolume (root\CIMV2\Security\
+#                  MicrosoftVolumeEncryption): GetProtectionStatus,
+#                  GetConversionStatus, GetKeyProtectors, GetKeyProtectorType,
+#                  GetSuspendCount. Needs Administrator.
+#               2. Get-BitLockerVolume (BitLocker module, Windows PowerShell 5.1
+#                  and PowerShell 7 on editions that include BitLocker).
+#             manage-bde text is not parsed: it is translated on non-English
+#             Windows, which made earlier copies misread the state.
+#
+#   Result fields
+#     MountPoint, Found, ProtectionOn ($true/$false/$null), Protection
+#     (On | Off | Suspended | Unknown), ConversionStatus (FullyDecrypted,
+#     FullyEncrypted, EncryptionInProgress, DecryptionInProgress,
+#     EncryptionPaused, DecryptionPaused, Unknown), EncryptionPercent,
+#     SuspendCount (reboots left before protection resumes, -1 unknown),
+#     KeyProtectors (TPM, TpmPin, TpmStartupKey, TpmPinStartupKey,
+#     RecoveryPassword, ExternalKey, PublicKey, Passphrase, TpmCertificate,
+#     CngProtector), HasRecoveryPassword, HasPreBootPin, RequiresBootInput
+#     (1.1.0: $true when a PIN, startup key or passphrase protector means
+#     someone must be present at the next boot), Source, Error
+# Source    : Merged from Get-BitLockerStatusFromCim / -FromModule (Secure Boot),
+#             Get-SystemDriveBitLockerSummary (DiskCheck),
+#             Get-FixedVolumeBitLockerState (Audit Mode) and
+#             Test-BitLockerPreBootPin (System Repair Toolkit).
+#             1.1.1: "Suspended" is reported only for a FULLY encrypted volume.
+#             GetProtectionStatus returns PROTECTION OFF for a partially
+#             encrypted volume too (encryption still running or paused), so a
+#             volume being encrypted was wrongly shown as Suspended.
+#             Resolve-ToolkitBitLockerProtection holds the rule (tested offline).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function ConvertTo-ToolkitKeyProtectorName {
+    param([int]$Type)
+    switch ($Type) {
+        1 { return 'TPM' }
+        2 { return 'ExternalKey' }
+        3 { return 'RecoveryPassword' }
+        4 { return 'TpmPin' }
+        5 { return 'TpmStartupKey' }
+        6 { return 'TpmPinStartupKey' }
+        7 { return 'PublicKey' }
+        8 { return 'Passphrase' }
+        9 { return 'TpmCertificate' }
+        10 { return 'CngProtector' }
+        default { return 'Unknown' }
+    }
+}
+
+function Resolve-ToolkitBitLockerProtection {
+    # Protection label from the raw values. GetProtectionStatus is OFF for a partially
+    # encrypted volume and when the key is in the clear (protectors disabled = suspended),
+    # so only a fully encrypted volume with protectors and protection off is Suspended.
+    param(
+        $ProtectionOn,
+        [string]$ConversionStatus = 'Unknown',
+        [int]$KeyProtectorCount = 0
+    )
+    if ($ProtectionOn -eq $true) { return 'On' }
+    if ($ProtectionOn -eq $false) {
+        if ($ConversionStatus -eq 'FullyEncrypted' -and $KeyProtectorCount -gt 0) { return 'Suspended' }
+        return 'Off'
+    }
+    return 'Unknown'
+}
+
+function Get-ToolkitBitLockerState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [ValidatePattern('^[A-Za-z]:$')]
+        [string]$MountPoint = $env:SystemDrive
+    )
+    $r = [ordered]@{
+        MountPoint          = $MountPoint.ToUpperInvariant()
+        Found               = $false
+        ProtectionOn        = $null
+        Protection          = 'Unknown'
+        ConversionStatus    = 'Unknown'
+        EncryptionPercent   = -1
+        SuspendCount        = -1
+        KeyProtectors       = [string[]]@()
+        HasRecoveryPassword = $false
+        HasPreBootPin       = $false
+        RequiresBootInput   = $false
+        Source              = ''
+        Error               = ''
+    }
+    $convNames = @('FullyDecrypted', 'FullyEncrypted', 'EncryptionInProgress', 'DecryptionInProgress', 'EncryptionPaused', 'DecryptionPaused')
+
+    # 1. Win32_EncryptableVolume
+    $vol = $null
+    try {
+        $filter = "DriveLetter='" + $r.MountPoint + "'"
+        $vol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -Filter $filter -OperationTimeoutSec 30 -ErrorAction Stop) | Select-Object -First 1
+    } catch {
+        $r.Error = $_.Exception.Message
+    }
+    if ($null -ne $vol) {
+        $r.Found = $true
+        $r.Source = 'Win32_EncryptableVolume'
+        try {
+            $ps = Invoke-CimMethod -InputObject $vol -MethodName GetProtectionStatus -ErrorAction Stop
+            if ($ps.ReturnValue -eq 0) {
+                if ([int]$ps.ProtectionStatus -eq 1) { $r.ProtectionOn = $true; $r.Protection = 'On' }
+                elseif ([int]$ps.ProtectionStatus -eq 0) { $r.ProtectionOn = $false; $r.Protection = 'Off' }
+            }
+        } catch {}
+        try {
+            $cs = Invoke-CimMethod -InputObject $vol -MethodName GetConversionStatus -ErrorAction Stop
+            if ($cs.ReturnValue -eq 0) {
+                $c = [int]$cs.ConversionStatus
+                if ($c -ge 0 -and $c -lt $convNames.Count) { $r.ConversionStatus = $convNames[$c] }
+                $r.EncryptionPercent = [int]$cs.EncryptionPercentage
+            }
+        } catch {}
+        try {
+            $sc = Invoke-CimMethod -InputObject $vol -MethodName GetSuspendCount -ErrorAction Stop
+            if ($sc.ReturnValue -eq 0) { $r.SuspendCount = [int]$sc.SuspendCount }
+        } catch {}
+        try {
+            $kp = Invoke-CimMethod -InputObject $vol -MethodName GetKeyProtectors -ErrorAction Stop
+            $names = New-Object System.Collections.Generic.List[string]
+            if ($kp.ReturnValue -eq 0) {
+                foreach ($id in @($kp.VolumeKeyProtectorID)) {
+                    if ([string]::IsNullOrEmpty([string]$id)) { continue }
+                    try {
+                        $kt = Invoke-CimMethod -InputObject $vol -MethodName GetKeyProtectorType -Arguments @{ VolumeKeyProtectorID = [string]$id } -ErrorAction Stop
+                        if ($kt.ReturnValue -eq 0) { $names.Add((ConvertTo-ToolkitKeyProtectorName -Type ([int]$kt.KeyProtectorType))) }
+                    } catch {}
+                }
+            }
+            $r.KeyProtectors = [string[]]$names.ToArray()
+        } catch {}
+    } else {
+        # 2. BitLocker module
+        try {
+            if (Get-Command -Name Get-BitLockerVolume -ErrorAction SilentlyContinue) {
+                $bv = Get-BitLockerVolume -MountPoint $r.MountPoint -ErrorAction Stop
+                if ($null -ne $bv) {
+                    $r.Found = $true
+                    $r.Source = 'Get-BitLockerVolume'
+                    $r.Error = ''
+                    $prot = [string]$bv.ProtectionStatus
+                    if ($prot -eq 'On') { $r.ProtectionOn = $true; $r.Protection = 'On' }
+                    elseif ($prot -eq 'Off') { $r.ProtectionOn = $false; $r.Protection = 'Off' }
+                    $vs = [string]$bv.VolumeStatus
+                    if ($convNames -contains $vs) { $r.ConversionStatus = $vs }
+                    try { $r.EncryptionPercent = [int]$bv.EncryptionPercentage } catch {}
+                    $names = New-Object System.Collections.Generic.List[string]
+                    foreach ($k in @($bv.KeyProtector)) {
+                        if ($null -eq $k) { continue }
+                        switch ([string]$k.KeyProtectorType) {
+                            'Tpm'                      { $names.Add('TPM') }
+                            'TpmPin'                   { $names.Add('TpmPin') }
+                            'TpmStartupKey'            { $names.Add('TpmStartupKey') }
+                            'TpmPinStartupKey'         { $names.Add('TpmPinStartupKey') }
+                            'RecoveryPassword'         { $names.Add('RecoveryPassword') }
+                            'NumericalPassword'        { $names.Add('RecoveryPassword') }
+                            'ExternalKey'              { $names.Add('ExternalKey') }
+                            'Password'                 { $names.Add('Passphrase') }
+                            'TpmNetworkKey'            { $names.Add('TpmCertificate') }
+                            'AdAccountOrGroup'         { $names.Add('CngProtector') }
+                            default                    { $names.Add([string]$k.KeyProtectorType) }
+                        }
+                    }
+                    $r.KeyProtectors = [string[]]$names.ToArray()
+                }
+            }
+        } catch {
+            if ([string]::IsNullOrEmpty($r.Error)) { $r.Error = $_.Exception.Message }
+        }
+    }
+
+    $r.HasRecoveryPassword = (@($r.KeyProtectors) -contains 'RecoveryPassword')
+    $r.HasPreBootPin = ((@($r.KeyProtectors) -contains 'TpmPin') -or (@($r.KeyProtectors) -contains 'TpmPinStartupKey'))
+    foreach ($kpName in @('TpmPin', 'TpmStartupKey', 'TpmPinStartupKey', 'ExternalKey', 'Passphrase')) {
+        if (@($r.KeyProtectors) -contains $kpName) { $r.RequiresBootInput = $true }
+    }
+    $r.Protection = Resolve-ToolkitBitLockerProtection -ProtectionOn $r.ProtectionOn -ConversionStatus $r.ConversionStatus -KeyProtectorCount (@($r.KeyProtectors).Count)
+    return [PSCustomObject]$r
+}
+# <<< COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
+
 # ============================================================================
 # MODULE 1: RUN STATE
 # ============================================================================
@@ -2455,6 +2698,9 @@ $script:DetailLevel = 2
 $script:CurrentAllTime = $false
 $script:EvdStep = 0
 $script:EvdSecureBootState = $null
+# Excel opens a UTF-8 CSV correctly only with a byte order mark. Windows PowerShell 5.1 writes one
+# for -Encoding UTF8; PowerShell 7 does not (its UTF8 has no BOM), so it needs utf8BOM.
+$script:EvdCsvEncoding = $(if ($PSVersionTable.PSVersion.Major -ge 6) { 'utf8BOM' } else { 'UTF8' })
 
 function Get-EvdSecureBootState {
     # Reads the Secure Boot 2023 state once per run (triage, companion data and the report share it)
@@ -2570,6 +2816,23 @@ function Get-HostEnvironmentInfo {
     }
 }
 
+function Format-EvdBitLockerSummary {
+    # One line for the console, SECTION 0 and SECTION 1, from Get-ToolkitBitLockerState
+    param($State)
+    if ($null -eq $State -or -not $State.Found) {
+        $why = $(if ($null -ne $State -and -not [string]::IsNullOrWhiteSpace([string]$State.Error)) { ' (' + ([string]$State.Error -split "`r?`n")[0] + ')' } else { '' })
+        return ('Unknown / not available on this drive or edition' + $why)
+    }
+    $txt = [string]$State.MountPoint + ' Protection=' + [string]$State.Protection + ' | ' + [string]$State.ConversionStatus
+    if ([int]$State.EncryptionPercent -ge 0) { $txt += ' ' + [int]$State.EncryptionPercent + '%' }
+    $kp = @($State.KeyProtectors)
+    $txt += ' | KeyProtectors=' + $(if ($kp.Count -gt 0) { $kp -join ', ' } else { 'none' })
+    if ([string]$State.Protection -eq 'Suspended' -and [int]$State.SuspendCount -ge 0) { $txt += ' | ResumesAfter=' + [int]$State.SuspendCount + ' restart(s)' }
+    if ($State.RequiresBootInput) { $txt += ' | PIN/startup key needed at boot' }
+    $txt += ' | Source=' + [string]$State.Source
+    return $txt
+}
+
 function Get-DetailedSystemProfile {
     $manufacturer = 'Unknown'
     $model = 'Unknown'
@@ -2661,18 +2924,11 @@ function Get-DetailedSystemProfile {
         }
     } catch {}
 
-    # Read-only BitLocker status on OS drive via Invoke-ToolkitNativeCommand (PS 5.x stderr-safe)
-    $bdeExe = Join-Path $env:SystemRoot 'System32\manage-bde.exe'
-    if ((Test-Path -LiteralPath $bdeExe) -and (-not [string]::IsNullOrWhiteSpace($env:SystemDrive))) {
-        $bdeRes = Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-status', $env:SystemDrive)
-        $protLine = @($bdeRes.Output | Where-Object { $_ -match 'Protection Status:' } | Select-Object -First 1)
-        $pctLine  = @($bdeRes.Output | Where-Object { $_ -match 'Percentage Encrypted:' } | Select-Object -First 1)
-        if ((Get-ToolkitItemCount $protLine) -gt 0) {
-            $bitLockerSummary = ([string]$protLine[0]).Trim()
-            if ((Get-ToolkitItemCount $pctLine) -gt 0) {
-                $bitLockerSummary += ' | ' + ([string]$pctLine[0]).Trim()
-            }
-        }
+    # Read-only BitLocker status of the Windows drive from the shared Toolkit-BitLockerStatus component
+    # (Win32_EncryptableVolume, then the BitLocker module). manage-bde text is translated on
+    # non-English Windows, so the old English 'Protection Status:' match found nothing there.
+    if (-not [string]::IsNullOrWhiteSpace($env:SystemDrive)) {
+        try { $bitLockerSummary = Format-EvdBitLockerSummary -State (Get-ToolkitBitLockerState -MountPoint $env:SystemDrive) } catch {}
     }
 
     # CPU clock sample (locale-independent perf class): Task Manager's "Speed" is ProcessorFrequency
@@ -3224,7 +3480,7 @@ function Save-TriageCsv {
         [string]$Path
     )
     if ((Get-ToolkitItemCount $Events) -gt 0) {
-        $Events | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8
+        $Events | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding $script:EvdCsvEncoding
     } else {
         $header = '"Category","ImportanceRating","ImportanceScore","ImportanceTier","TimeCreated","LogName","EventId","ProviderName","Level","RecordId","Message"'
         [System.IO.File]::WriteAllText($Path, ($header + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
@@ -3831,7 +4087,7 @@ function Export-PortableEvtxLogs {
     }
 
     $manifestPath = Join-Path $EvtxDir 'evtx_export_manifest.csv'
-    $manifest | Export-Csv -LiteralPath $manifestPath -NoTypeInformation -Encoding UTF8
+    $manifest | Export-Csv -LiteralPath $manifestPath -NoTypeInformation -Encoding $script:EvdCsvEncoding
     Write-Host ''
     return @($manifest.ToArray())
 }
@@ -3905,7 +4161,7 @@ function Export-CompanionDiagnostics {
         if (-not $doWrite) { return }
         $targetPath = Join-Path $CompDir $FileName
         if ((Get-ToolkitItemCount $Rows) -gt 0) {
-            $Rows | Export-Csv -LiteralPath $targetPath -NoTypeInformation -Encoding UTF8
+            $Rows | Export-Csv -LiteralPath $targetPath -NoTypeInformation -Encoding $script:EvdCsvEncoding
         } else {
             [System.IO.File]::WriteAllText($targetPath, ($HeaderLine + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
         }
@@ -4118,7 +4374,7 @@ function Export-CompanionDiagnostics {
         Summary                  = [string]$sbState.Summary
     }
     if ($ExportFiles -and -not [string]::IsNullOrWhiteSpace($CompDir)) {
-        @($sbObj) | Export-Csv -LiteralPath (Join-Path $CompDir 'secure_boot_servicing.csv') -NoTypeInformation -Encoding UTF8
+        @($sbObj) | Export-Csv -LiteralPath (Join-Path $CompDir 'secure_boot_servicing.csv') -NoTypeInformation -Encoding $script:EvdCsvEncoding
     }
     $sbTag = $(if ($sbState.NeedsAttention) { '[WARN]' } else { '[OK]  ' })
     $sbColor = $(if ($sbState.NeedsAttention) { 'Yellow' } else { 'Green' })
@@ -4188,11 +4444,38 @@ function Export-CompanionDiagnostics {
         if ($null -ne $Notes) { $Notes.Add('dism.log tail: ' + $dismRes.Note) }
     }
 
-    # 8. Windows Driver Store (pnputil.exe /enum-drivers via Invoke-ToolkitNativeCommand)
-    Write-ToolkitActivityStatus -Text 'Windows Driver Store (pnputil.exe /enum-drivers via Invoke-ToolkitNativeCommand)'
+    # 8. Windows Driver Store, third-party (OEM) packages. Get-WindowsDriver -Online (DISM module)
+    #    first: its property names do not depend on the Windows display language. pnputil
+    #    /enum-drivers is the fallback; its labels ("Published Name" ...) are translated on
+    #    non-English Windows, so a localized listing is reported instead of shown as 0 packages.
+    Write-ToolkitActivityStatus -Text 'Windows Driver Store (third-party driver packages)'
     $drvStoreRows = [System.Collections.Generic.List[object]]::new()
+    $drvStoreSource = ''
+    if ($null -ne (Get-Command -Name 'Get-WindowsDriver' -ErrorAction SilentlyContinue)) {
+        try {
+            foreach ($wd in @(Get-WindowsDriver -Online -ErrorAction Stop)) {
+                if ($null -eq $wd) { continue }
+                $wdDate = Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'Date' -DefaultValue $null
+                $wdVer = [string](Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'Version' -DefaultValue '')
+                if ($null -ne $wdDate) { try { $wdVer = ([datetime]$wdDate).ToString('MM/dd/yyyy') + ' ' + $wdVer } catch {} }
+                $drvStoreRows.Add([PSCustomObject]@{
+                    PublishedName = [string](Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'Driver' -DefaultValue '')
+                    OriginalName  = [System.IO.Path]::GetFileName([string](Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'OriginalFileName' -DefaultValue ''))
+                    Provider      = [string](Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'ProviderName' -DefaultValue '')
+                    Class         = [string](Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'ClassName' -DefaultValue '')
+                    Version       = $wdVer.Trim()
+                    Signer        = [string](Get-ToolkitSafeProperty -InputObject $wd -PropertyName 'DriverSignature' -DefaultValue '')
+                })
+            }
+            $drvStoreSource = 'Get-WindowsDriver -Online'
+        } catch {
+            $drvStoreRows.Clear()
+            if ($null -ne $Notes) { $Notes.Add('Get-WindowsDriver -Online failed, using pnputil /enum-drivers: ' + $_.Exception.Message) }
+        }
+    }
     $pnpUtilExe = Join-Path $env:SystemRoot 'System32\pnputil.exe'
-    if (Test-Path -LiteralPath $pnpUtilExe) {
+    if ([string]::IsNullOrEmpty($drvStoreSource) -and (Test-Path -LiteralPath $pnpUtilExe)) {
+        $drvStoreSource = 'pnputil /enum-drivers'
         $pnpRes = Invoke-ToolkitNativeCommand -FilePath $pnpUtilExe -Arguments @('/enum-drivers')
         $curDrv = $null
         foreach ($pl in $pnpRes.Output) {
@@ -4210,9 +4493,18 @@ function Export-CompanionDiagnostics {
             elseif ($t -match '^\s*Signer Name\s*:\s*(.+)$') { $curDrv['Signer'] = $Matches[1].Trim() }
         }
         if ($null -ne $curDrv) { $drvStoreRows.Add([PSCustomObject]$curDrv) }
-        Write-Host ('  - [OK]   Windows Driver Store (OEM)   : ' + (Get-ToolkitItemCount $drvStoreRows) + ' driver package(s)') -ForegroundColor Green
+        $oemInfLines = @($pnpRes.Output | Where-Object { [string]$_ -match '(?i)\boem\d+\.inf\b' }).Count
+        if ((Get-ToolkitItemCount $drvStoreRows) -eq 0 -and $oemInfLines -gt 0) {
+            $drvStoreSource = 'pnputil /enum-drivers (translated labels, not parsed)'
+            if ($null -ne $Notes) { $Notes.Add('pnputil /enum-drivers listed ' + $oemInfLines + ' oem*.inf package(s) with translated labels that could not be parsed; run pnputil /enum-drivers to see them.') }
+        }
+    }
+    if ([string]::IsNullOrEmpty($drvStoreSource)) {
+        Write-Host '  - [INFO] Windows Driver Store (OEM)   : Get-WindowsDriver and pnputil.exe not available' -ForegroundColor DarkGray
+    } elseif ((Get-ToolkitItemCount $drvStoreRows) -eq 0 -and $drvStoreSource -like '*not parsed*') {
+        Write-Host '  - [INFO] Windows Driver Store (OEM)   : pnputil output is translated and could not be read (see notes)' -ForegroundColor DarkGray
     } else {
-        Write-Host '  - [INFO] Windows Driver Store (OEM)   : pnputil.exe not present' -ForegroundColor DarkGray
+        Write-Host ('  - [OK]   Windows Driver Store (OEM)   : ' + (Get-ToolkitItemCount $drvStoreRows) + ' driver package(s) via ' + $drvStoreSource) -ForegroundColor Green
     }
     & $writeCsvOrHeader 'driver_store.csv' @($drvStoreRows.ToArray()) '"PublishedName","OriginalName","Provider","Class","Version","Signer"'
 
@@ -4289,6 +4581,7 @@ function Export-CompanionDiagnostics {
         CbsResult         = $cbsRes
         DismResult        = $dismRes
         DriverStoreRows   = @($drvStoreRows.ToArray())
+        DriverStoreSource = $drvStoreSource
         SignedDriverRows  = @($signedDrvRows.ToArray())
         InstalledPrograms = $sortedProgs
     }
@@ -4414,11 +4707,28 @@ function Write-UnifiedAiDiagnosticReport {
         '[CRITICAL] ' + $wheaCount + ' WHEA priority hardware error(s)'
     } else { '[OK]       0 WHEA hardware errors' }
 
+    # Dump files are an inventory of everything still on disk. Only dumps written inside the lookback
+    # window raise a flag; an old minidump from months ago is listed in SECTION 8 as information.
     $dumpCount = Get-ToolkitItemCount $dumpRows
-    $sc2 = if ($kpCount -gt 0 -or $dumpCount -gt 0) {
-        if ($kpCount -gt 0) { $critFlags++; $suspects.Add('[CRITICAL-P0] Crash/Shutdown activity: ' + $kpCount + ' Kernel-Power/BugCheck/6008 event(s) and ' + $dumpCount + ' crash dump file(s).') }
-        else { $warnFlags++; $suspects.Add('[HIGH-P1] Crash dump files found (' + $dumpCount + ' .dmp file(s)) with 0 new Crash/Power events in window.') }
-        $(if ($kpCount -gt 0) { '[CRITICAL] ' } else { '[WARN]     ' }) + $kpCount + ' Crash/Power event(s) | ' + $dumpCount + ' dump file(s)'
+    $dumpInWindow = 0
+    foreach ($dr in $dumpRows) {
+        $dwt = [datetime]::MinValue
+        if ([datetime]::TryParseExact([string](Get-ToolkitSafeProperty -InputObject $dr -PropertyName 'LastWriteTime' -DefaultValue ''), 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dwt)) {
+            if ($script:CurrentAllTime -or $dwt -ge $Since) { $dumpInWindow++ }
+        } else {
+            $dumpInWindow++
+        }
+    }
+    $dumpOlder = $dumpCount - $dumpInWindow
+    $dumpText = $dumpInWindow.ToString() + ' dump file(s) in window' + $(if ($dumpOlder -gt 0) { ' (+' + $dumpOlder + ' older)' } else { '' })
+    $sc2 = if ($kpCount -gt 0) {
+        $critFlags++; $suspects.Add('[CRITICAL-P0] Crash/Shutdown activity: ' + $kpCount + ' Kernel-Power/BugCheck/6008 event(s) and ' + $dumpText + '.')
+        '[CRITICAL] ' + $kpCount + ' Crash/Power event(s) | ' + $dumpText
+    } elseif ($dumpInWindow -gt 0) {
+        $warnFlags++; $suspects.Add('[HIGH-P1] Crash dump files written in the window (' + $dumpInWindow + ' .dmp file(s)) with 0 Crash/Power events in the event log.')
+        '[WARN]     0 Crash/Power events | ' + $dumpText
+    } elseif ($dumpOlder -gt 0) {
+        '[INFO]     0 Crash/Power events | 0 dump files in window (' + $dumpOlder + ' older dump file(s) in SECTION 8)'
     } else { '[OK]       0 Crash/Power events | 0 crash dumps' }
 
     # Each storage finding raises exactly one flag whose severity matches its suspect tag
@@ -5065,9 +5375,11 @@ brief and evidence-based. Write for a technician who will act on your answer.
     }
     [void]$aiSb.AppendLine('')
 
-    # SECTION 13: WINDOWS DRIVER STORE (PNPUTIL /ENUM-DRIVERS)
+    # SECTION 13: WINDOWS DRIVER STORE (GET-WINDOWSDRIVER, PNPUTIL FALLBACK)
     $drvStoreCount = Get-ToolkitItemCount $drvStoreRows
-    [void]$aiSb.AppendLine('[SECTION 13: WINDOWS DRIVER STORE (pnputil /enum-drivers: ' + $drvStoreCount + ' package(s)) | TIME-FILTERABLE: NO - Live Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
+    $drvStoreSrc = [string](Get-ToolkitSafeProperty -InputObject $CompanionData -PropertyName 'DriverStoreSource' -DefaultValue 'pnputil /enum-drivers')
+    if ([string]::IsNullOrWhiteSpace($drvStoreSrc)) { $drvStoreSrc = 'not available' }
+    [void]$aiSb.AppendLine('[SECTION 13: WINDOWS DRIVER STORE (' + $drvStoreSrc + ': ' + $drvStoreCount + ' package(s)) | TIME-FILTERABLE: NO - Live Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
     if ($drvStoreCount -eq 0) {
         [void]$aiSb.AppendLine('  (None captured)')
     } else {
@@ -5137,6 +5449,12 @@ brief and evidence-based. Write for a technician who will act on your answer.
     }
 
     return [PSCustomObject]@{
+        Scorecard     = @(
+            ('Hardware / WHEA       : ' + $sc1), ('Crashes / Dumps       : ' + $sc2), ('Disk / SMART / Space  : ' + $sc3),
+            ('App Crashes / Hangs   : ' + $sc4), ('Windows Update / Setup: ' + $sc5), ('Secure Boot 2023 / TPM: ' + $sc6),
+            ('PnP Device Errors     : ' + $sc7), ('General Sys/App Errors: ' + $sc8), ('Reboot / Auto Services: ' + $sc9),
+            ('BitLocker Status      : ' + $sc10), ('Updates / Changes     : ' + $sc11))
+        Suspects      = @($suspects.ToArray())
         OverallBanner = $overallBanner
         CritFlags     = $critFlags
         WarnFlags     = $warnFlags
@@ -5151,6 +5469,36 @@ brief and evidence-based. Write for a technician who will act on your answer.
         PrimaryPath   = $PrimaryOutputPath
         SecondaryWritten = $secondaryWritten
     }
+}
+
+function Show-EvdRunSummary {
+    # End-of-run console summary: the same health scorecard and top suspects as SECTION 0 of the
+    # AI report, so the result is visible without opening the report.
+    param($AiResult, [int]$TriagedCount)
+    if ($null -eq $AiResult) { return }
+    $bannerColor = $(if ($AiResult.CritFlags -gt 0) { 'Red' } elseif ($AiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
+    Write-Host ''
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host ' HEALTH SCORECARD (same as SECTION 0 of the AI report)' -ForegroundColor White
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host ('Overall Health    : ' + $AiResult.OverallBanner) -ForegroundColor $bannerColor
+    $i = 0
+    foreach ($line in @($AiResult.Scorecard)) {
+        $i++
+        $c = 'Green'
+        if ($line -match '\[CRITICAL\]') { $c = 'Red' } elseif ($line -match '\[WARN\]') { $c = 'Yellow' } elseif ($line -match '\[INFO\]') { $c = 'Gray' }
+        Write-Host (' ' + $i.ToString().PadLeft(2) + '. ' + $line) -ForegroundColor $c
+    }
+    Write-Host 'Top suspects:' -ForegroundColor White
+    $s = @($AiResult.Suspects)
+    if ($s.Count -eq 0) { Write-Host '  - None detected in the selected time window.' -ForegroundColor Green }
+    $j = 0
+    foreach ($item in @($s | Select-Object -First $(if ($script:DetailLevel -eq 3) { 25 } else { 5 }))) {
+        $j++
+        Write-Host ('  ' + $j + '. ' + $item) -ForegroundColor $(if ($item -like '*CRITICAL*') { 'Red' } elseif ($item -like '*CHANGE*') { 'Magenta' } else { 'Yellow' })
+    }
+    if ($s.Count -gt $j) { Write-Host ('  ... ' + ($s.Count - $j) + ' more in SECTION 0 of the AI report') -ForegroundColor DarkGray }
+    Write-Host ('Triaged CSV Rows  : ' + $TriagedCount + ' ([CRITICAL-P0]=' + $AiResult.P0Count + ', [HIGH-P1]=' + $AiResult.P1Count + ', [MEDIUM-P2]=' + $AiResult.P2Count + ', [LOW-P3]=' + $AiResult.P3Count + ')')
 }
 
 # ============================================================================
@@ -5288,6 +5636,7 @@ function Confirm-EvdExportSpace {
 # MAIN ENTRYPOINT
 # ============================================================================
 $exitCode = 0
+$runCompleted = $false
 $notes = [System.Collections.Generic.List[string]]::new()
 $script:TranscriptActive = $false
 $script:TranscriptPath = ''
@@ -5442,9 +5791,7 @@ try {
         $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
         $aiResult = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath
 
-        Write-Host ''
-        Write-Host ('Overall Health    : ' + $aiResult.OverallBanner) -ForegroundColor $(if ($aiResult.CritFlags -gt 0) { 'Red' } elseif ($aiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
-        Write-Host ('Triaged CSV Rows  : ' + $triagedEventCount + ' ([CRITICAL-P0]=' + $aiResult.P0Count + ', [HIGH-P1]=' + $aiResult.P1Count + ', [MEDIUM-P2]=' + $aiResult.P2Count + ', [LOW-P3]=' + $aiResult.P3Count + ')')
+        Show-EvdRunSummary -AiResult $aiResult -TriagedCount $triagedEventCount
         Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiSidecarPath) -ForegroundColor Green
 
         if ((Test-ToolkitInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
@@ -5462,7 +5809,7 @@ try {
 
         $topProvPath = Join-Path $stagingDir 'top_error_providers.csv'
         if ($topProvCount -gt 0) {
-            $triage.TopProviders | Export-Csv -LiteralPath $topProvPath -NoTypeInformation -Encoding UTF8
+            $triage.TopProviders | Export-Csv -LiteralPath $topProvPath -NoTypeInformation -Encoding $script:EvdCsvEncoding
         } else {
             [System.IO.File]::WriteAllText($topProvPath, ('"LogName","ProviderName","CriticalErrorCount"' + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
         }
@@ -5478,9 +5825,7 @@ try {
         $aiSidecarPath = Join-Path $zipParentDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
         $aiResult = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest $evtxManifest -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiStagingPath -SecondaryOutputPath $aiSidecarPath
 
-        Write-Host ''
-        Write-Host ('Overall Health    : ' + $aiResult.OverallBanner) -ForegroundColor $(if ($aiResult.CritFlags -gt 0) { 'Red' } elseif ($aiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
-        Write-Host ('Triaged CSV Rows  : ' + $triagedEventCount + ' ([CRITICAL-P0]=' + $aiResult.P0Count + ', [HIGH-P1]=' + $aiResult.P1Count + ', [MEDIUM-P2]=' + $aiResult.P2Count + ', [LOW-P3]=' + $aiResult.P3Count + ')')
+        Show-EvdRunSummary -AiResult $aiResult -TriagedCount $triagedEventCount
         $aiShownPath = $(if ($aiResult.SecondaryWritten) { $aiSidecarPath } else { $aiStagingPath })
         Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiShownPath) -ForegroundColor Green
 
@@ -5495,6 +5840,7 @@ try {
     Write-Host ' Diagnostic run complete.' -ForegroundColor Green
     Write-Host '============================================================================' -ForegroundColor Cyan
     $exitCode = 0
+    $runCompleted = $true
     Stop-ToolkitActivity -Result Completed
 } catch {
     Set-ToolkitTaskbarProgress -State 2 -Percent 100
@@ -5509,7 +5855,14 @@ try {
     # window title), stop the transcript, then the shared guards restore QuickEdit, leave the
     # no-scroll buffer and replay the session into normal scrollback, THEN wait for ENTER/ESC in
     # the normal buffer so the operator can scroll up and copy text before the window closes.
-    Stop-ToolkitActivity -Result $(if ($exitCode -eq 0) { 'Silent' } else { 'Failed' })
+    # Reaching finally with exit code 0 but without finishing means Ctrl+C stopped the run
+    if ($exitCode -eq 0 -and -not $runCompleted) {
+        $exitCode = 1
+        Stop-ToolkitActivity -Result Cancelled
+        Write-Host '[CANCELLED] The run was stopped before it finished. Files written so far (an unzipped EventViewer_Diagnostics_* folder or a CSV) may be incomplete.' -ForegroundColor Yellow
+    } else {
+        Stop-ToolkitActivity -Result $(if ($exitCode -eq 0) { 'Silent' } else { 'Failed' })
+    }
     if ($script:TranscriptActive) {
         try { Stop-Transcript | Out-Null } catch {}
         $script:TranscriptActive = $false

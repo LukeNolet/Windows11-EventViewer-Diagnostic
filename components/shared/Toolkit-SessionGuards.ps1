@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-SessionGuards
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: console/Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer)
 # Purpose   : Session-only console and power guards. Nothing is written to the
@@ -16,6 +16,11 @@
 # Source    : Merged from Windows11-EventViewer-Diagnostic v2.5.0
 #             (Session-Guards.ps1) and Windows11-AuditMode-Sysprep v3.1.0
 #             (Repair-ConsoleProgress.ps1).
+#             1.0.1: VT support is checked on the console itself, not assumed from
+#             WT_SESSION. A console window started from Windows Terminal (for
+#             example with "start" or a second UAC prompt) inherits WT_SESSION
+#             but is conhost.exe; without VT on, the no-scroll and taskbar escape
+#             codes were printed as text there.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -28,6 +33,7 @@ $script:ToolkitGuardOutputMode       = [uint32]0
 $script:ToolkitGuardOutputModeSaved  = $false
 $script:ToolkitGuardSleepActive      = $false
 $script:ToolkitGuardIsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+$script:ToolkitGuardVtOk             = $true
 
 function Initialize-ToolkitGuardInterop {
     if ($script:ToolkitGuardWin32Loaded) { return }
@@ -77,7 +83,7 @@ function Set-ToolkitTaskbarProgress {
         [Parameter(Mandatory = $false)]
         [int]$Percent = 0
     )
-    if (-not $script:ToolkitGuardIsWindowsTerminal) { return }
+    if (-not $script:ToolkitGuardIsWindowsTerminal -or -not $script:ToolkitGuardVtOk) { return }
     $p = [Math]::Max(0, [Math]::Min(100, $Percent))
     try {
         [Console]::Write(('{0}]9;4;{1};{2}{3}' -f [char]27, $State, $p, [char]7))
@@ -94,7 +100,8 @@ function Enter-ToolkitSessionGuards {
     Initialize-ToolkitGuardInterop
     $invalidHandle = New-Object System.IntPtr(-1)
     $quickEditOff = $false
-    $vtReady = $script:ToolkitGuardIsWindowsTerminal
+    $vtReady = $false
+    $vtKnown = $false
 
     if ($script:ToolkitGuardWin32Loaded) {
         # 1. Idle sleep guard
@@ -121,25 +128,28 @@ function Enter-ToolkitSessionGuards {
             }
         } catch {}
 
-        # 3. VT processing on conhost.exe so the alternate buffer escape codes work
-        if (-not $vtReady) {
-            try {
-                $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
-                $outMode = [uint32]0
-                $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
-                if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
-                    if (([uint32]$outMode -band $vtBit) -ne 0) {
-                        $vtReady = $true
-                    } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
-                        $script:ToolkitGuardOutputHandle = $hOut
-                        $script:ToolkitGuardOutputMode = $outMode
-                        $script:ToolkitGuardOutputModeSaved = $true
-                        $vtReady = $true
-                    }
+        # 3. VT processing so the alternate buffer and taskbar escape codes work. Checked
+        #    on the console itself, also when WT_SESSION is set (see 1.0.1 above).
+        try {
+            $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
+            $outMode = [uint32]0
+            $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
+                $vtKnown = $true
+                if (([uint32]$outMode -band $vtBit) -ne 0) {
+                    $vtReady = $true
+                } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
+                    $script:ToolkitGuardOutputHandle = $hOut
+                    $script:ToolkitGuardOutputMode = $outMode
+                    $script:ToolkitGuardOutputModeSaved = $true
+                    $vtReady = $true
                 }
-            } catch {}
-        }
+            }
+        } catch {}
     }
+    # Output redirected or the console API unavailable: fall back to what WT_SESSION says
+    if (-not $vtKnown) { $vtReady = $script:ToolkitGuardIsWindowsTerminal }
+    $script:ToolkitGuardVtOk = $vtReady
 
     # 4. No-scroll alternate buffer (interactive, VT-capable, not redirected, no /AllowScroll)
     $noScroll = $false

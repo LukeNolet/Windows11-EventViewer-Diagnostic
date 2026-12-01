@@ -183,12 +183,15 @@ echo [INFO] Unable to launch Windows Terminal; continuing in the current console
 call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
   "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
   "exit [int]$env:TOOL_DEFAULT_EXIT"
 set "PS_EXIT=%ERRORLEVEL%"
+:: Ctrl+C / Ctrl+Break end PowerShell with STATUS_CONTROL_C_EXIT (0xC000013A): report it as 1 (cancelled)
+if "%PS_EXIT%"=="-1073741510" set "PS_EXIT=1"
 
 :: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
 :: (crash or forced exit). Leave the alternate buffer, then replay the output
@@ -199,7 +202,10 @@ echo.
 echo [INFO] The run ended before the screen was restored. Its output is repeated
 echo        below so you can scroll back and copy it.
 echo ----------------------------------------------------------------------------
-type "%TOOLKIT_REPLAY_FILE%"
+:: The file is UTF-8 (event messages on non-English Windows are not ASCII); "type" would print
+:: it in the OEM code page, so PowerShell prints it and "type" is only the fallback.
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { Write-Host ([System.IO.File]::ReadAllText($env:TOOLKIT_REPLAY_FILE, [System.Text.Encoding]::UTF8)) } catch { exit 1 }"
+if errorlevel 1 type "%TOOLKIT_REPLAY_FILE%"
 echo ----------------------------------------------------------------------------
 del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
 :TK_REPLAY_DONE

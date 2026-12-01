@@ -80,8 +80,16 @@ current item, and the window title and taskbar button show that it is still work
 [06:35:02] Step 5 of 10: Windows Update history, update errors, TPM and Secure Boot 2023
 <span class="info">[INFO]</span> ...
 <span class="chg">[CHANGE]</span> ... first seen ... after ...
-[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)</div>
+[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)
+ HEALTH SCORECARD (same as SECTION 0 of the AI report)
+Overall Health    : <span class="info">ATTENTION NEEDED (2 Warning)</span>
+  1. Hardware / WHEA       : <span class="ok">[OK]</span>       0 WHEA hardware errors
+  2. Crashes / Dumps       : [INFO]     0 Crash/Power events | 0 dump files in window (1 older dump file(s) in SECTION 8)
+  ... 11 areas, then the top suspects</div>
 <p class="mono" style="color:var(--muted)">Console lines are shortened here; the exact text depends on the PC.</p>
+<p>In export modes 1 and 2 the run ends with the <b>health scorecard</b>: the overall health (HEALTHY, ATTENTION NEEDED or CRITICAL ISSUES
+FOUND), the same 11 areas as SECTION 0 of the report (each OK, INFO, WARN or CRITICAL) and the top suspects. Mode 3 writes no report and
+shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit code 1.</p>
 
 <table>
   <tr><th>Export mode</th><th>Writes</th></tr>
@@ -101,7 +109,7 @@ current item, and the window title and taskbar button show that it is still work
   <tr><td><code>/AllowScroll</code></td><td>Keep normal scrollback during the run</td></tr>
   <tr><td><code>/?</code></td><td>Show help</td></tr>
 </table>
-<p><b>Exit codes:</b> 0 finished (findings are in the report); 1 error, not elevated, PowerShell older than 5.1 or cancelled;
+<p><b>Exit codes:</b> 0 finished (findings are in the report); 1 error, not elevated, PowerShell older than 5.1, Constrained Language Mode or cancelled (Ctrl+C);
 2 blocked because the Windows Event Log service is not running.</p>
 
 <h2 class="pagebreak">4. What it checks</h2>
@@ -135,7 +143,7 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
 <div class="two">
 <table>
   <tr><th>Section</th><th>Content</th></tr>
-  <tr><td>0</td><td>Scorecard (11 areas) and top suspects</td></tr>
+  <tr><td>0</td><td>Health scorecard (11 areas, each OK / INFO / WARN / CRITICAL) and top suspects; also printed at the end of the run</td></tr>
   <tr><td>1</td><td>System: model, BIOS, CPU clock sample, power plan, Fast Startup, RAM, disks, BitLocker, pending restart</td></tr>
   <tr><td>2-3</td><td>Event counts, filtered noise, top error providers</td></tr>
   <tr><td>4-5</td><td>Event signatures and timeline</td></tr>
