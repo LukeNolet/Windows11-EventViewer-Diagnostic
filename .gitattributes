@@ -1,12 +1,27 @@
 * text=auto
 
-# Windows Command Scripts and PowerShell must retain CRLF line endings
-*.cmd text eol=crlf
-*.bat text eol=crlf
-*.ps1 text eol=crlf
+# Windows command scripts and PowerShell are stored byte-for-byte with CRLF
+# line endings (-text: git never converts them). A raw GitHub download is then
+# CRLF too, which cmd.exe needs to parse labels reliably. verify-toolkit.mjs
+# fails a PR that adds an LF-only line.
+*.cmd -text
+*.bat -text
+*.ps1 -text
+*.psm1 -text
+*.template -text
 
-# Markdown and repository metadata use LF line endings
+# Markdown and repository metadata use LF
 *.md text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 LICENSE text eol=lf
+
+# GitHub language bar: every toolkit repository is shown as PowerShell.
+*.cmd linguist-language=PowerShell
+*.bat linguist-language=PowerShell
+*.mjs linguist-detectable=false
+*.js linguist-detectable=false
+*.ts linguist-detectable=false
+*.tsx linguist-detectable=false
+*.html linguist-detectable=false
+*.css linguist-detectable=false

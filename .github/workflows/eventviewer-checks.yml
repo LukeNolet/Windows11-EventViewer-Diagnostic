@@ -1,0 +1,51 @@
+# Checks specific to this repo. The shared toolkit checks are in verify-toolkit.yml.
+name: Event Viewer checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  editions-and-site:
+    name: Editions in sync, web viewer build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Main and Compat payloads are identical
+        run: node tools/check-editions.mjs
+      - name: Install web viewer dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type check
+        run: npm run lint
+      - name: Script parser test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Payload tests (PowerShell 7 on Linux)
+        shell: pwsh
+        run: ./tests/Test-EventViewerPayload.ps1
+
+  payload-windows:
+    name: Payload tests on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-EventViewerPayload.ps1
+      - name: PowerShell 7
+        if: always()
+        shell: cmd
+        run: pwsh.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-EventViewerPayload.ps1
+      - name: 32-bit Windows PowerShell 5.1
+        if: always()
+        shell: cmd
+        run: '%SystemRoot%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-EventViewerPayload.ps1'
