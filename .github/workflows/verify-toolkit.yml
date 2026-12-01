@@ -14,24 +14,25 @@ permissions:
 
 jobs:
   static:
-    name: Static checks (ASCII, CRLF, launcher block, versions, forbidden patterns)
+    name: Static checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: node tools/verify-toolkit.mjs
+      - name: ASCII, CRLF, launcher block, versions, forbidden patterns
+        run: node tools/verify-toolkit.mjs
 
   windows:
-    name: Windows checks (${{ matrix.shell }})
+    name: Windows checks
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v4
-      - name: Launcher help, payload and .ps1 parse
-        shell: ${{ matrix.shell }}
-        run: ./tools/Test-ToolkitLaunchers.ps1
+      - name: Launcher help, payload and .ps1 parse (Windows PowerShell 5.1)
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\Test-ToolkitLaunchers.ps1
+      - name: Launcher help, payload and .ps1 parse (PowerShell 7)
+        if: always()
+        shell: cmd
+        run: pwsh.exe -NoProfile -ExecutionPolicy Bypass -File tools\Test-ToolkitLaunchers.ps1
