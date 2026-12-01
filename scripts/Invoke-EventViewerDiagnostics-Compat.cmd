@@ -199,6 +199,331 @@ $global:ProgressPreference = 'SilentlyContinue'
 $VerbosePreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 
+# >>> COMPONENT Toolkit-ScrollbackReplay (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-ScrollbackReplay.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-ScrollbackReplay
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (self-contained)
+# Purpose   : Run the tool inside the VT alternate screen buffer ("no-scroll",
+#             so the window never scrolls into empty black space), then at
+#             finish / error / Ctrl+C return to the normal buffer and REPLAY
+#             everything that was printed, so the operator can scroll back and
+#             copy/paste the full session text.
+#
+# How it works
+#   1. Enter-ToolkitAltBuffer switches to the alternate buffer and turns on
+#      capture. While capture is on, the Write-Host proxy below records every
+#      Write-Host call (text, colors, -NoNewline) in memory and, when the
+#      launcher provides $env:TOOLKIT_REPLAY_FILE, appends the plain text to
+#      that file as a crash-safe copy.
+#   2. Exit-ToolkitAltBuffer switches back to the normal buffer and re-prints
+#      the captured output (with its colors) between two banner lines, then
+#      deletes TOOLKIT_REPLAY_FILE. Call it from the outermost finally block.
+#   3. Wait-ToolkitExitKey shows the close prompt in the normal buffer, after
+#      QuickEdit has been restored, so text can be selected and copied.
+#   4. Launcher contract (crash safety): if PowerShell dies before step 2,
+#      TOOLKIT_REPLAY_FILE still exists. The .cmd launcher then emits
+#      ESC[?1049l, types the file and pauses. See launcher/ in this repo.
+#
+# Recommended finally-block order
+#   Stop-Transcript (if used) -> restore console input mode (QuickEdit) ->
+#   Exit-ToolkitAltBuffer -> Wait-ToolkitExitKey -> other cleanup.
+#
+# Notes
+#   - Only Write-Host output is captured. Output written with
+#     [Console]::Write, native tools printing straight to the console, and
+#     prompt text typed by choice.exe / Read-Host are not captured.
+#   - The proxy is transparent: it forwards the exact bound parameters to
+#     Microsoft.PowerShell.Utility\Write-Host, so Start-Transcript still
+#     records the output as before.
+#   - Capture is capped (default 20000 records); the oldest records are
+#     dropped first and the replay banner says how many were dropped.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitCaptureEnabled  = $false
+$script:ToolkitCaptureMax      = 20000
+$script:ToolkitCaptureDropped  = 0
+$script:ToolkitCaptureBuffer   = New-Object System.Collections.Generic.List[object]
+$script:ToolkitAltBufferActive = $false
+$script:ToolkitReplayFileOk    = $false
+
+function Write-Host {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false, Position = 0, ValueFromPipeline = $true)]
+        [AllowNull()]
+        [object]$Object,
+        [Parameter(Mandatory = $false)]
+        [switch]$NoNewline,
+        [Parameter(Mandatory = $false)]
+        [object]$Separator,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$ForegroundColor,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$BackgroundColor
+    )
+    process {
+        if ($script:ToolkitCaptureEnabled) {
+            try { Add-ToolkitCaptureRecord -BoundParameters $PSBoundParameters } catch {}
+        }
+        Microsoft.PowerShell.Utility\Write-Host @PSBoundParameters
+    }
+}
+
+function Add-ToolkitCaptureRecord {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Collections.IDictionary]$BoundParameters
+    )
+    $text = ''
+    if ($BoundParameters.Contains('Object') -and $null -ne $BoundParameters['Object']) {
+        $obj = $BoundParameters['Object']
+        if (($obj -is [System.Collections.IEnumerable]) -and -not ($obj -is [string])) {
+            $sep = ' '
+            if ($BoundParameters.Contains('Separator') -and $null -ne $BoundParameters['Separator']) {
+                $sep = [string]$BoundParameters['Separator']
+            }
+            $parts = New-Object System.Collections.Generic.List[string]
+            foreach ($item in $obj) { $parts.Add([string]$item) }
+            $text = ($parts.ToArray() -join $sep)
+        } else {
+            $text = [string]$obj
+        }
+    }
+    $noNl = $false
+    if ($BoundParameters.Contains('NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
+    $fg = ''
+    if ($BoundParameters.Contains('ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
+    $bg = ''
+    if ($BoundParameters.Contains('BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
+
+    if ($script:ToolkitCaptureBuffer.Count -ge $script:ToolkitCaptureMax) {
+        $script:ToolkitCaptureBuffer.RemoveAt(0)
+        $script:ToolkitCaptureDropped++
+    }
+    $script:ToolkitCaptureBuffer.Add([PSCustomObject]@{
+        Text      = $text
+        NoNewline = $noNl
+        Fg        = $fg
+        Bg        = $bg
+    })
+
+    if ($script:ToolkitReplayFileOk) {
+        try {
+            $line = $text
+            if (-not $noNl) { $line = $line + [Environment]::NewLine }
+            [System.IO.File]::AppendAllText($env:TOOLKIT_REPLAY_FILE, $line, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+}
+
+function Enter-ToolkitAltBuffer {
+    if ($script:ToolkitAltBufferActive) { return $true }
+    try {
+        $esc = [char]27
+        [Console]::Write(($esc + '[?1049h' + $esc + '[2J' + $esc + '[H'))
+    } catch {
+        return $false
+    }
+    $script:ToolkitAltBufferActive = $true
+    $script:ToolkitCaptureBuffer.Clear()
+    $script:ToolkitCaptureDropped = 0
+    $script:ToolkitReplayFileOk = $false
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            [System.IO.File]::WriteAllText($env:TOOLKIT_REPLAY_FILE, '', (New-Object System.Text.UTF8Encoding($false)))
+            $script:ToolkitReplayFileOk = $true
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+    $script:ToolkitCaptureEnabled = $true
+    return $true
+}
+
+function Invoke-ToolkitCaptureReplay {
+    $count = $script:ToolkitCaptureBuffer.Count
+    if ($count -eq 0) { return }
+    $rule = '----------------------------------------------------------------------------'
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' SESSION OUTPUT (scrollback restored - scroll up, select and copy as needed)' -ForegroundColor DarkGray
+    if ($script:ToolkitCaptureDropped -gt 0) {
+        Microsoft.PowerShell.Utility\Write-Host (' Note: the first ' + $script:ToolkitCaptureDropped + ' line(s) were dropped from this replay; see the log file for the full text.') -ForegroundColor DarkGray
+    }
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    foreach ($rec in $script:ToolkitCaptureBuffer) {
+        $p = @{ Object = $rec.Text }
+        if ($rec.NoNewline) { $p['NoNewline'] = $true }
+        if (-not [string]::IsNullOrEmpty($rec.Fg)) { $p['ForegroundColor'] = $rec.Fg }
+        if (-not [string]::IsNullOrEmpty($rec.Bg)) { $p['BackgroundColor'] = $rec.Bg }
+        try {
+            Microsoft.PowerShell.Utility\Write-Host @p
+        } catch {
+            try { [Console]::WriteLine($rec.Text) } catch {}
+        }
+    }
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' END OF SESSION OUTPUT' -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+}
+
+function Exit-ToolkitAltBuffer {
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
+    )
+    if (-not $script:ToolkitAltBufferActive) { return }
+    $script:ToolkitCaptureEnabled = $false
+    try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+    $script:ToolkitAltBufferActive = $false
+    if (-not $NoReplay) {
+        try { Invoke-ToolkitCaptureReplay } catch {}
+    }
+    $script:ToolkitCaptureBuffer.Clear()
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            if (Test-Path -LiteralPath $env:TOOLKIT_REPLAY_FILE) {
+                Remove-Item -LiteralPath $env:TOOLKIT_REPLAY_FILE -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    $script:ToolkitReplayFileOk = $false
+}
+
+function Wait-ToolkitExitKey {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$PausedFlagPath = '',
+        [Parameter(Mandatory = $false)]
+        [string]$Message = 'Press ENTER or ESC to close this window...'
+    )
+    $prevCtrlC = $false
+    $ctrlCSet = $false
+    try {
+        Microsoft.PowerShell.Utility\Write-Host ''
+        Microsoft.PowerShell.Utility\Write-Host '============================================================================' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host 'Tip: select text with the mouse and press Ctrl+C or ENTER to copy it.' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host $Message -ForegroundColor White -NoNewline
+        try {
+            $prevCtrlC = [Console]::TreatControlCAsInput
+            [Console]::TreatControlCAsInput = $true
+            $ctrlCSet = $true
+        } catch {}
+        Start-Sleep -Milliseconds 250
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+        while ($true) {
+            $k = [Console]::ReadKey($true)
+            if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
+        }
+        Microsoft.PowerShell.Utility\Write-Host ''
+    } catch {
+        try { [void](Read-Host '') } catch {}
+    } finally {
+        if ($ctrlCSet) {
+            try { [Console]::TreatControlCAsInput = $prevCtrlC } catch {}
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PausedFlagPath)) {
+        try { [System.IO.File]::WriteAllText($PausedFlagPath, '1', [System.Text.Encoding]::ASCII) } catch {}
+    }
+}
+# <<< COMPONENT Toolkit-ScrollbackReplay
+
+# >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-SecureBootStatus
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (read-only registry access)
+# Purpose   : One shared, read-only interpretation of the Windows UEFI CA 2023
+#             (Secure Boot certificate) servicing state, so every tool reports
+#             the same verdict. Matches the logic of
+#             Windows11-SecureBoot2023-Audit-Enroll v3.1.0 (Check-SecureBoot2023):
+#               UEFICA2023Status  Updated                -> OK
+#                                 InProgress / PendingReboot -> Staged (info)
+#                                 NotStarted / not set   -> NotStarted (info:
+#                                                           Windows services it
+#                                                           automatically)
+#               WindowsUEFICA2023Capable 0 / 1 / 2       -> informational
+#               UEFICA2023Error   non-zero               -> Attention
+#               UEFISecureBootEnabled 0                  -> Attention
+#             Only a disabled Secure Boot or a recorded servicing error is
+#             "needs attention". A PC that simply has not received the 2023
+#             certificates yet is NOT a fault (earlier Event Viewer builds
+#             flagged it, which produced false "ATTENTION NEEDED" banners).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitSecureBootState {
+    $result = [ordered]@{
+        Enabled        = 'Unknown'
+        Status         = ''
+        Capable        = ''
+        ErrorCode      = ''
+        ErrorEvent     = ''
+        Verdict        = 'Unknown'
+        NeedsAttention = $false
+        Summary        = ''
+        ReadError      = ''
+    }
+    try {
+        $statePath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State'
+        if (Test-Path -LiteralPath $statePath) {
+            $st = Get-ItemProperty -LiteralPath $statePath -ErrorAction Stop
+            $p = $st.PSObject.Properties['UEFISecureBootEnabled']
+            if ($null -ne $p -and $null -ne $p.Value) { $result.Enabled = [string]$p.Value }
+        } else {
+            $result.Enabled = 'NotSupported'
+        }
+        $svcPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
+        if (Test-Path -LiteralPath $svcPath) {
+            $sv = Get-ItemProperty -LiteralPath $svcPath -ErrorAction Stop
+            foreach ($pair in @(@('Status', 'UEFICA2023Status'), @('Capable', 'WindowsUEFICA2023Capable'), @('ErrorCode', 'UEFICA2023Error'), @('ErrorEvent', 'UEFICA2023ErrorEvent'))) {
+                $p = $sv.PSObject.Properties[$pair[1]]
+                if ($null -ne $p -and $null -ne $p.Value) { $result[$pair[0]] = [string]$p.Value }
+            }
+        }
+    } catch {
+        $result.ReadError = $_.Exception.Message
+    }
+
+    $errInt = [int64]0
+    $hasErr = $false
+    if (-not [string]::IsNullOrWhiteSpace($result.ErrorCode)) {
+        if ([int64]::TryParse($result.ErrorCode, [ref]$errInt)) { $hasErr = ($errInt -ne 0) } else { $hasErr = $true }
+    }
+
+    if ($result.Enabled -eq '0') {
+        $result.Verdict = 'SecureBootDisabled'
+        $result.NeedsAttention = $true
+        $result.Summary = 'Secure Boot is disabled in firmware.'
+    } elseif ($hasErr) {
+        $result.Verdict = 'ServicingError'
+        $result.NeedsAttention = $true
+        $result.Summary = 'Secure Boot 2023 certificate servicing recorded error ' + $result.ErrorCode + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+    } elseif ($result.Status -eq 'Updated') {
+        $result.Verdict = 'Updated'
+        $result.Summary = 'Windows UEFI CA 2023 certificates are applied.'
+    } elseif ($result.Status -eq 'InProgress' -or $result.Status -eq 'PendingReboot') {
+        $result.Verdict = 'Staged'
+        $result.Summary = 'Secure Boot 2023 certificate update is staged (' + $result.Status + '); it completes over the next reboot(s).'
+    } elseif ($result.Enabled -eq 'NotSupported') {
+        $result.Verdict = 'NotSupported'
+        $result.Summary = 'Secure Boot state key not present (legacy BIOS or unsupported VM).'
+    } else {
+        $result.Verdict = 'NotStarted'
+        $result.Summary = 'Secure Boot 2023 certificate update has not started yet; Windows Update services it automatically.'
+    }
+    return [PSCustomObject]$result
+}
+# <<< COMPONENT Toolkit-SecureBootStatus
+
 # ============================================================================
 # MODULE 1: SESSION-ONLY WIN32 GUARDS, ALTERNATE BUFFER & TERMINAL PROGRESS
 # ============================================================================
@@ -329,25 +654,36 @@ function Enter-SessionGuards {
     $interactiveOut = ($env:EVD_NONINTERACTIVE -ne '1') -and [Environment]::UserInteractive -and (-not [Console]::IsOutputRedirected)
     $wantNoScroll = ($env:EVD_ALLOW_SCROLL -ne '1') -and ($interactiveOut -and $vtOutputReady)
     if ($wantNoScroll) {
-        try {
-            [Console]::Write(([char]27 + '[?1049h'))
-            $script:AltBufferActive = $true
-        } catch {
-            $script:AltBufferActive = $false
-        }
+        # Shared component (Toolkit-ScrollbackReplay): enters the alternate buffer and starts capturing
+        # Write-Host output so it can be replayed into the normal scrollback at exit
+        $script:AltBufferActive = [bool](Enter-ToolkitAltBuffer)
     }
 
     $qe = $(if ($script:HasConsoleMode) { 'OFF' } else { 'Default' })
     $sl = $(if ($script:SleepGuardActive) { 'ON' } else { 'OFF' })
-    $ns = $(if ($script:AltBufferActive) { 'ON (/AllowScroll to disable)' } else { 'OFF' })
+    $ns = $(if ($script:AltBufferActive) { 'ON (scrollback restored at exit; /AllowScroll to disable)' } else { 'OFF' })
     $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
     Write-Host ("[SHIELD] Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
 }
 
 function Exit-SessionGuards {
+    # Restore order matters:
+    #   1. QuickEdit (input mode) first, so the replayed text can be selected with the mouse right away.
+    #   2. Leave the alternate buffer and replay the captured session output into the normal scrollback.
+    #      This must happen BEFORE the output mode is restored, because on conhost.exe the ESC[?1049l
+    #      sequence only works while ENABLE_VIRTUAL_TERMINAL_PROCESSING is still on.
+    #   3. Output console mode, then the idle sleep guard.
     Set-TerminalProgress -State 0 -Percent 0
+    if ($script:Win32Loaded -and $script:HasConsoleMode) {
+        try {
+            $restoreMode = [uint32]([uint32]$script:OriginalConsoleMode -bor [Win32ConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+            [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleInputHandle, $restoreMode)
+        } catch {}
+        $script:HasConsoleMode = $false
+    }
+
     if ($script:AltBufferActive) {
-        try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+        try { Exit-ToolkitAltBuffer } catch { try { [Console]::Write(([char]27 + '[?1049l')) } catch {} }
         $script:AltBufferActive = $false
     }
     if (-not $script:Win32Loaded) { return }
@@ -355,14 +691,6 @@ function Exit-SessionGuards {
     if ($script:HasOutputConsoleMode) {
         try { [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleOutputHandle, $script:OriginalOutputConsoleMode) } catch {}
         $script:HasOutputConsoleMode = $false
-    }
-
-    if ($script:HasConsoleMode) {
-        try {
-            $restoreMode = [uint32]([uint32]$script:OriginalConsoleMode -bor [Win32ConsoleGuard]::ENABLE_EXTENDED_FLAGS)
-            [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleInputHandle, $restoreMode)
-        } catch {}
-        $script:HasConsoleMode = $false
     }
 
     if ($script:SleepGuardActive) {
@@ -2387,28 +2715,20 @@ function Write-UnifiedAiDiagnosticReport {
         '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount
     } else { '[OK]       0 Windows Update / Setup errors' }
 
-    # Secure Boot 2023 CA status, interpreted the same way as Check-SecureBoot2023.cmd:
-    #   Failed / Error, or a non-zero UEFICA2023Error while not yet Updated -> WARN (needs attention)
-    #   Secure Boot disabled (UEFISecureBootEnabled=0)                       -> WARN
-    #   InProgress / PendingReboot                                           -> INFO (update staged, reboot to finish)
-    #   NotStarted / NotPresent (any Capable value)                          -> INFO (normal until Windows Update rolls it out)
-    #   Updated                                                              -> OK
-    $sbErrInt = 0
-    [void][int]::TryParse($sbError, [ref]$sbErrInt)
-    $sbFailed = ($sbStatus -match '(?i)^(Failed|Error)$') -or ($sbErrInt -ne 0 -and $sbStatus -ne 'Updated')
-    $sbDisabled = ($sbEnabled -eq '0')
-    $sbStaged = ($sbStatus -match '(?i)^(InProgress|PendingReboot)$')
-    $sbNeedsAttention = ($sbFailed -or $sbDisabled)
+    # Secure Boot 2023 CA verdict comes from the shared Toolkit-SecureBootStatus component, so every tool in
+    # the collection reports the same thing. Only Secure Boot disabled or a recorded servicing error needs
+    # attention; Staged (InProgress / PendingReboot) and NotStarted are normal and shown as info.
+    $sbState = Get-ToolkitSecureBootState
+    $sbNeedsAttention = [bool]$sbState.NeedsAttention
     $sbDetail = 'Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
     $sc6 = if ($sbNeedsAttention) {
-        $sbWhy = $(if ($sbDisabled -and $sbFailed) { 'Secure Boot is disabled and 2023 CA servicing reported an error' } elseif ($sbDisabled) { 'Secure Boot is disabled in firmware' } else { '2023 CA servicing reported a failure or error code' })
-        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention (' + $sbWhy + '): Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + '.')
+        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: ' + $sbState.Summary + ' (Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + ')')
         '[WARN]     ' + $sbDetail
-    } elseif ($sbStaged) {
-        '[INFO]     ' + $sbDetail + ' (2023 CA update staged; reboot to finish)'
-    } elseif ($sbStatus -ne 'Updated') {
-        '[INFO]     ' + $sbDetail + ' (2023 CA update not yet applied; normal until Windows Update rolls it out)'
-    } else { '[OK]       ' + $sbDetail }
+    } elseif ($sbState.Verdict -eq 'Updated') {
+        '[OK]       ' + $sbDetail
+    } else {
+        '[INFO]     ' + $sbDetail + ' (' + $sbState.Verdict + ': ' + $sbState.Summary + ')'
+    }
 
     $pnpCount = Get-ItemCount $pnpRows
     $sc7 = if ($pnpCount -gt 0) {
@@ -3267,30 +3587,17 @@ try {
     }
     $exitCode = 1
 } finally {
+    # Runs on success, on error and on Ctrl+C. Order: stop the transcript, restore QuickEdit, leave the
+    # no-scroll buffer and replay the whole session into normal scrollback (Exit-SessionGuards), THEN wait
+    # for ENTER/ESC in the normal buffer so the operator can scroll up and copy text before the window closes.
     if ($script:TranscriptActive) {
         try { Stop-Transcript | Out-Null } catch {}
         $script:TranscriptActive = $false
     }
-    if (Test-IsInteractiveSession) {
-        Write-Host ''
-        Write-Host '============================================================================' -ForegroundColor DarkGray
-        Write-Host 'Press ENTER to close this window...' -ForegroundColor White -NoNewline
-        try {
-            Start-Sleep -Milliseconds 250
-            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-            while ($true) {
-                $k = [Console]::ReadKey($true)
-                if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
-            }
-            Write-Host ''
-        } catch {
-            Read-Host '' | Out-Null
-        }
-        if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) {
-            try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {}
-        }
-    }
     Exit-SessionGuards
+    if (Test-IsInteractiveSession) {
+        Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
+    }
 }
 
 exit $exitCode

@@ -161,28 +161,20 @@ function Write-UnifiedAiDiagnosticReport {
         '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount
     } else { '[OK]       0 Windows Update / Setup errors' }
 
-    # Secure Boot 2023 CA status, interpreted the same way as Check-SecureBoot2023.cmd:
-    #   Failed / Error, or a non-zero UEFICA2023Error while not yet Updated -> WARN (needs attention)
-    #   Secure Boot disabled (UEFISecureBootEnabled=0)                       -> WARN
-    #   InProgress / PendingReboot                                           -> INFO (update staged, reboot to finish)
-    #   NotStarted / NotPresent (any Capable value)                          -> INFO (normal until Windows Update rolls it out)
-    #   Updated                                                              -> OK
-    $sbErrInt = 0
-    [void][int]::TryParse($sbError, [ref]$sbErrInt)
-    $sbFailed = ($sbStatus -match '(?i)^(Failed|Error)$') -or ($sbErrInt -ne 0 -and $sbStatus -ne 'Updated')
-    $sbDisabled = ($sbEnabled -eq '0')
-    $sbStaged = ($sbStatus -match '(?i)^(InProgress|PendingReboot)$')
-    $sbNeedsAttention = ($sbFailed -or $sbDisabled)
+    # Secure Boot 2023 CA verdict comes from the shared Toolkit-SecureBootStatus component, so every tool in
+    # the collection reports the same thing. Only Secure Boot disabled or a recorded servicing error needs
+    # attention; Staged (InProgress / PendingReboot) and NotStarted are normal and shown as info.
+    $sbState = Get-ToolkitSecureBootState
+    $sbNeedsAttention = [bool]$sbState.NeedsAttention
     $sbDetail = 'Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
     $sc6 = if ($sbNeedsAttention) {
-        $sbWhy = $(if ($sbDisabled -and $sbFailed) { 'Secure Boot is disabled and 2023 CA servicing reported an error' } elseif ($sbDisabled) { 'Secure Boot is disabled in firmware' } else { '2023 CA servicing reported a failure or error code' })
-        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention (' + $sbWhy + '): Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + '.')
+        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: ' + $sbState.Summary + ' (Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + ')')
         '[WARN]     ' + $sbDetail
-    } elseif ($sbStaged) {
-        '[INFO]     ' + $sbDetail + ' (2023 CA update staged; reboot to finish)'
-    } elseif ($sbStatus -ne 'Updated') {
-        '[INFO]     ' + $sbDetail + ' (2023 CA update not yet applied; normal until Windows Update rolls it out)'
-    } else { '[OK]       ' + $sbDetail }
+    } elseif ($sbState.Verdict -eq 'Updated') {
+        '[OK]       ' + $sbDetail
+    } else {
+        '[INFO]     ' + $sbDetail + ' (' + $sbState.Verdict + ': ' + $sbState.Summary + ')'
+    }
 
     $pnpCount = Get-ItemCount $pnpRows
     $sc7 = if ($pnpCount -gt 0) {
