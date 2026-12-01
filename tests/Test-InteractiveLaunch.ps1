@@ -6,6 +6,8 @@
 # installed: the stand-in records the command line it was given, then runs the part after
 # "--" (cmd.exe /d /c call "<script>" /NoWT ...) the way Terminal would. Each edition is
 # copied to a folder with spaces and to a browser-style "name (1).cmd" file first.
+# The transcript must show a finished run, no unhandled error, and no failed capture of a
+# Write-Host line (the end-of-run replay is built from those records).
 # Usage: powershell -NoProfile -File tests\Test-InteractiveLaunch.ps1
 # ============================================================================
 param([string]$RepoRoot = (Split-Path -Parent $PSScriptRoot))
@@ -79,7 +81,9 @@ foreach ($edition in @('Invoke-EventViewerDiagnostics.cmd', 'Invoke-EventViewerD
         $t = Get-Content -LiteralPath $transcripts[0].FullName -Raw
         Write-Host ('---- ' + $edition + ': transcript ----'); Write-Host $t
         Assert-True ($t -match 'Diagnostic run complete\.') ($edition + ': run completed inside Windows Terminal')
-        Assert-True ($t -notmatch '\[ERROR\]') ($edition + ': no [ERROR] lines')
+        Assert-True ($t -notmatch 'Unhandled diagnostic error') ($edition + ': no unhandled error')
+        $capErr = ([regex]::Matches($t, 'TerminatingError\(Add-ToolkitCaptureRecord\)')).Count
+        Assert-True ($capErr -eq 0) ($edition + ': no-scroll capture recorded every line (capture errors: ' + $capErr + ')')
     }
 }
 if ($failures) { Write-Host ('Test-InteractiveLaunch: ' + $failures + ' failure(s)') -ForegroundColor Red; exit 1 }

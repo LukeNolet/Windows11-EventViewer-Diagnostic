@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-ScrollbackReplay
-# Version   : 1.1.0
+# Version   : 1.1.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing (self-contained)
 # Purpose   : Run the tool inside the VT alternate screen buffer ("no-scroll",
@@ -83,12 +83,16 @@ function Add-ToolkitCaptureRecord {
         [Parameter(Mandatory = $true)]
         [System.Collections.IDictionary]$BoundParameters
     )
+    # $PSBoundParameters is a Dictionary[string, object]. Its IDictionary.Contains is an
+    # explicit interface member that PowerShell 7 cannot call ("Cannot find an overload
+    # for Contains"), which left the replay empty. The key list is read instead.
+    $keys = @($BoundParameters.Keys | ForEach-Object { [string]$_ })
     $text = ''
-    if ($BoundParameters.Contains('Object') -and $null -ne $BoundParameters['Object']) {
+    if (($keys -contains 'Object') -and $null -ne $BoundParameters['Object']) {
         $obj = $BoundParameters['Object']
         if (($obj -is [System.Collections.IEnumerable]) -and -not ($obj -is [string])) {
             $sep = ' '
-            if ($BoundParameters.Contains('Separator') -and $null -ne $BoundParameters['Separator']) {
+            if (($keys -contains 'Separator') -and $null -ne $BoundParameters['Separator']) {
                 $sep = [string]$BoundParameters['Separator']
             }
             $parts = New-Object System.Collections.Generic.List[string]
@@ -99,11 +103,11 @@ function Add-ToolkitCaptureRecord {
         }
     }
     $noNl = $false
-    if ($BoundParameters.Contains('NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
+    if (($keys -contains 'NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
     $fg = ''
-    if ($BoundParameters.Contains('ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
+    if (($keys -contains 'ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
     $bg = ''
-    if ($BoundParameters.Contains('BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
+    if (($keys -contains 'BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
 
     if ($script:ToolkitCaptureBuffer.Count -ge $script:ToolkitCaptureMax) {
         $script:ToolkitCaptureBuffer.RemoveAt(0)

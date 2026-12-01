@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.11.1] - 2026-12-01
+
+Fixes for runs started by double-clicking either edition (Main and Compat).
+
+### Fixed
+- **Output vanished at the end of a PowerShell 7 run.** The no-scroll screen is left when
+  the run ends and the whole session should be printed again so it can be scrolled and
+  copied. Under PowerShell 7 nothing had been recorded, so the window was left with
+  only the close prompt. Shared `Toolkit-ScrollbackReplay` 1.1.1 from
+  Powershell-sub-components- 1.4.1 fixes the cause (`.Contains()` on
+  `$PSBoundParameters`, which PowerShell 7 cannot call). The crash-safe replay that the
+  launcher prints after a crash was empty for the same reason and works again.
+- **No events at all when the event log provider list cannot be read.**
+  `Get-LogProviderLookup` returned an empty set, which PowerShell turns into `$null`, so
+  the next step stopped with "Cannot bind argument to parameter 'ProviderLookup' because
+  it is null". It now returns the set itself; an empty set means "query every candidate
+  provider", as intended.
+
+### Added
+- **`tests/Test-InteractiveLaunch.ps1`** (Windows): launches both editions the way a
+  double-click does, through the Windows Terminal handoff (a stand-in `wt.exe`), from a
+  folder with spaces and a browser-style `name (1).cmd` file name. It fails on an
+  unhandled error or on any Write-Host line the no-scroll capture failed to record.
+- **Full runs in CI**: both editions run end to end on Windows with `/NonInteractive
+  /NoWT`, under PowerShell 7 and `/ForcePS5`, at `/Level1` and `/Level3`.
+
 ## [2.11.0] - 2026-12-01
 
 Device join, Entra ID, domain and MDM checks on every run.

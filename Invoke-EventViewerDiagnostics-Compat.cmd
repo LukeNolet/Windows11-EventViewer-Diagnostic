@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Compat - 24H2 & Older)
 :: File    : Invoke-EventViewerDiagnostics-Compat.cmd
-:: Version : 2.11.0
+:: Version : 2.11.1
 :: Target  : Windows 10 (1507-22H2), Windows 11 (21H2-24H2 & LTSC 2024),
 ::           Windows Server 2016-2025 Desktop Experience & Server Core
 ::           (OS Build <= 26100)
@@ -15,7 +15,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Compat, 24H2 and older"
-set "TOOL_VERSION=2.11.0"
+set "TOOL_VERSION=2.11.1"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (Compat <=24H2)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -286,7 +286,7 @@ $ErrorActionPreference = 'Stop'
 # >>> COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1
 # ============================================================================
 # Component : Toolkit-ScrollbackReplay
-# Version   : 1.1.0
+# Version   : 1.1.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing (self-contained)
 # Purpose   : Run the tool inside the VT alternate screen buffer ("no-scroll",
@@ -369,12 +369,16 @@ function Add-ToolkitCaptureRecord {
         [Parameter(Mandatory = $true)]
         [System.Collections.IDictionary]$BoundParameters
     )
+    # $PSBoundParameters is a Dictionary[string, object]. Its IDictionary.Contains is an
+    # explicit interface member that PowerShell 7 cannot call ("Cannot find an overload
+    # for Contains"), which left the replay empty. The key list is read instead.
+    $keys = @($BoundParameters.Keys | ForEach-Object { [string]$_ })
     $text = ''
-    if ($BoundParameters.Contains('Object') -and $null -ne $BoundParameters['Object']) {
+    if (($keys -contains 'Object') -and $null -ne $BoundParameters['Object']) {
         $obj = $BoundParameters['Object']
         if (($obj -is [System.Collections.IEnumerable]) -and -not ($obj -is [string])) {
             $sep = ' '
-            if ($BoundParameters.Contains('Separator') -and $null -ne $BoundParameters['Separator']) {
+            if (($keys -contains 'Separator') -and $null -ne $BoundParameters['Separator']) {
                 $sep = [string]$BoundParameters['Separator']
             }
             $parts = New-Object System.Collections.Generic.List[string]
@@ -385,11 +389,11 @@ function Add-ToolkitCaptureRecord {
         }
     }
     $noNl = $false
-    if ($BoundParameters.Contains('NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
+    if (($keys -contains 'NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
     $fg = ''
-    if ($BoundParameters.Contains('ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
+    if (($keys -contains 'ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
     $bg = ''
-    if ($BoundParameters.Contains('BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
+    if (($keys -contains 'BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
 
     if ($script:ToolkitCaptureBuffer.Count -ge $script:ToolkitCaptureMax) {
         $script:ToolkitCaptureBuffer.RemoveAt(0)

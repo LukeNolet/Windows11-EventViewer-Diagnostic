@@ -1,7 +1,7 @@
 {
   "name": "windows-eventviewer-diagnostics-toolkit",
   "private": true,
-  "version": "2.11.0",
+  "version": "2.11.1",
   "license": "MIT",
   "type": "module",
   "scripts": {
