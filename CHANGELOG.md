@@ -7,7 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-01
+
+### Added
+- **Update and change timeline (report SECTION 11-A to 11-E).** Lists the Windows versions the PC has run (`HKLM\SYSTEM\Setup\Source OS`), Windows Update history with failures and uninstalls (Windows Update Agent, UTC dates converted to local time), packages added outside Windows Update (Setup log Servicing event 2, `Get-HotFix`) and driver installs (UserPnp 20001). Problem signatures that first appeared within 72 hours after a change are linked to it, and daily error rates before and after each recent update are compared. New CSVs: `update_history.csv`, `feature_update_history.csv`, `driver_install_history.csv`.
+- **Rewritten `[AI_INSTRUCTIONS]`.** Rule 1 makes the assistant start from the symptom and the date it started and check the changes in the 7 days before it, with the Task Manager base-clock example. Adds evidence and confidence rules, rollback steps (including why a combined SSU and LCU package needs DISM `/Remove-Package`), a section map and the list of files it can ask for. A new `[QUICK FACTS]` block opens the report, and the scorecard has an 11th area, "Updates / Changes".
+- **System context:** CPU clock sample (base clock and current performance percentage, the value Task Manager shows as Speed), active power plan and Fast Startup state in SECTION 1.
+- **Running indicator instead of a progress bar.** Each stage prints `[HH:mm:ss] Step N of M: ...`, a status line shows the current item, and the window title and taskbar show that the script is working (shared `Toolkit-Activity`).
+- **Free-memory check** at start: warns below 512 MB free (1024 MB recommended) and records it in the report (shared `Toolkit-MemoryCheck`).
+- **Typed confirmation for a tight disk.** When the full export would leave less than 2 GB (or 5%) free, you must type `EXPORT`; anything else switches to Mode 2 (shared `Toolkit-Confirm`). `/NonInteractive` runs answer "no" unless `TOOLKIT_CONFIRM=EXPORT` is set.
+- PowerShell version check: Windows PowerShell older than 5.1 now stops with exit code 1 and a clear message.
+- `tests/Test-EventViewerPayload.ps1` (offline tests of update classification, change correlation and a full sample report), `tools/check-editions.mjs`, `tools/build-guide.mjs`, `docs/guide/guide.html` (PDF source), `docs/AI_README_GEMINI.md` and the `Event Viewer checks` workflow (Windows PowerShell 5.1 64-bit and 32-bit, PowerShell 7 on Windows and Linux, web viewer build).
+
 ### Changed
+- **Both `.cmd` files are in the repository root** and share one identical payload; the edition only sets the label and the advisory. The Compat-only fallbacks (Server Core, Reliability Monitor on Server, .NET ZIP) now run in both editions when the host needs them.
+- **Shared components replace local copies:** `Toolkit-SessionGuards`, `Toolkit-SafeHelpers`, `Toolkit-OutputDir`, `Toolkit-MemoryCheck`, `Toolkit-Activity` and `Toolkit-Confirm` are embedded verbatim next to `Toolkit-ScrollbackReplay` and `Toolkit-SecureBootStatus`.
+- Modules renumbered (1 run state to 9 packaging); `docs/SCRIPT_REFERENCE.md` replaces `scripts/README.md`.
+- Console error translations list only verified Windows error names; invented or unverified names were removed.
+- The registry product name is corrected to "Windows 11" on build 22000 and later when CIM is unavailable.
+- Wording: "forensic dossier" replaced with "AI diagnostic report"; README, script reference and PDF guide rewritten in plain language with a Sources section.
+- `.gitattributes` shows the repository as PowerShell on GitHub; `package.json` declares the MIT license.
+
+### Fixed
+- Change correlation counted `@($null)` as a nearby change, which linked old signatures to nothing.
+- Lists created with `New-Object` could fail with "Argument types do not match" when wrapped in `@()` on PowerShell 7.4 and 7.5; all lists now use `::new()`.
+- Secure Boot state is read once per run instead of three times.
+
+### Removed
+- `scripts/modular/` (stale extracted copies), the duplicate `public/docs/` PDF, `CHANGELOG_COMMIT_ENTRY.txt`, `installed_hotfixes.csv` and `wua_update_history.csv` (replaced by `update_history.csv`), and the `[BUNDLE n/4]` progress labels.
+
+### Earlier unreleased changes included in 2.6.0
+
+#### Changed
 - **Shared launcher (LAUNCHER v1):** the `.cmd` launcher part of every script is now the shared block from [Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-/tree/main/launcher), byte-identical across all five toolkit repos and kept in sync by `tools/sync-launcher.mjs`. Per-script settings live in `TOOL_*` variables above the block, and a `:TOOL_ADAPTER` section maps the shared `TOOLKIT_*` variables to the names the payload already reads, so the PowerShell payload is unchanged.
 - **Standard switches and help:** `/ForcePS5 /NonInteractive /NoWT /NoLog /AllowScroll /?` in every script, forwarded through UAC and Windows Terminal. Unknown switches now print a warning instead of being ignored.
 - **Standard exit codes:** `0` OK or warnings, `1` error / not admin / UAC declined / payload marker missing / PowerShell not found, `2` blocked or critical, `3`+ tool-specific.
@@ -17,16 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **Exit codes:** a missing payload marker now exits `1` (was `99`) and a missing PowerShell exits `1` (was `9009`). `/NoScroll` is still accepted and ignored.
 - `SHA256SUMS.txt` regenerated for both launchers.
 
-### Fixed
+#### Fixed
 - **No more false "ATTENTION NEEDED" on healthy PCs.** Secure Boot 2023 only warns when Secure Boot is disabled or servicing recorded an error (shared `Get-ToolkitSecureBootState`); `NotStarted`, `InProgress` and `PendingReboot` are info. Pending reboot only warns for CBS `RebootPending` or WU `RebootRequired`; `PendingFileRenameOperations` is shown as an info count. Trigger-start services are skipped and only stopped services with a non-zero exit code warn.
 - **Storage findings use one severity each.** SMART failures (Unhealthy / Pred Fail / uncorrected errors) are critical, SMART warnings, wear >= 80% and Disk/NVMe priority events are warnings, low space is a warning, and `HealthStatus=Unknown` (USB, virtual) is info instead of a SMART alert.
 - **Menu prompts appear immediately.** `Read-TimedChoice` no longer pipes `choice.exe` through `Out-Host` (which hid the prompt until a key was pressed); it reads keys from the console, ENTER takes the default, and falls back to `choice.exe` via `Start-Process -NoNewWindow`.
 - **Results stay on screen and can be copied.** No-scroll mode stays on while running; at finish, error or Ctrl+C the session output is replayed into normal scrollback before the close prompt (shared `Toolkit-ScrollbackReplay` component).
 - **Skipped checks print `[SKIP]`, not `[PASS]`,** when their event provider is not registered.
 - **Event IDs are rated and translated per provider** (for example only `disk` ID 7 is "bad block"), unreachable Level 4 noise rules were removed, level names come from the numeric `Level` (non-English Windows), and a failed AI report sidecar copy now prints a `[WARN]`.
-
-### Added
-- `scripts/modular/Toolkit-ScrollbackReplay.ps1` and `scripts/modular/Toolkit-SecureBootStatus.ps1`, verbatim copies of the shared components in `LukeNolet/Powershell-sub-components-`. The same code is embedded in both `.cmd` payloads between `# >>> COMPONENT` / `# <<< COMPONENT` markers.
 
 ## [2.5.0] - 2026-11-30
 

@@ -1,0 +1,154 @@
+# Script reference (v2.6.0)
+
+This page describes how `Invoke-EventViewerDiagnostics.cmd` and
+`Invoke-EventViewerDiagnostics-Compat.cmd` are put together. For what the tool does and
+how to run it, see the [README](../README.md).
+
+## Two files, one payload
+
+Both files live in the repository root. Everything after the line `#===PS1_START===` is
+byte-identical in the two files (`node tools/check-editions.mjs` fails a pull request
+otherwise). The editions differ only in the batch header:
+
+| | Main | Compat |
+| --- | --- | --- |
+| File | `Invoke-EventViewerDiagnostics.cmd` | `Invoke-EventViewerDiagnostics-Compat.cmd` |
+| `EVD_EDITION` | `Main-25H2Plus` | `Compat-24H2AndOlder` |
+| Intended for | Windows 11 25H2 and newer (build 26200 and later) | Windows 11 24H2 and older, Windows 10, Windows Server 2016-2025 |
+
+The payload reads `EVD_EDITION` only for the banner and the "other edition" advisory.
+All compatibility handling (Server Core detection, Reliability Monitor on Server, the
+.NET ZIP fallback, `tar.exe` for large bundles) is decided at run time from the host.
+
+## File rules
+
+- Pure 7-bit ASCII with CRLF line endings. `.gitattributes` stores `.cmd` and `.ps1`
+  files byte for byte (`-text`).
+- Windows PowerShell 5.1 (64-bit and 32-bit) and PowerShell 7, under
+  `Set-StrictMode -Version 2.0`. No PowerShell 7-only syntax.
+- No temporary `.ps1` files: the launcher reads the lines after `#===PS1_START===` and
+  runs them with `[ScriptBlock]::Create()`.
+- Native tools (`wevtutil`, `reagentc`, `pnputil`, `manage-bde`, `powercfg`, `tar`) run
+  through `Invoke-ToolkitNativeCommand`, so their error output never stops the script.
+- No `Write-Progress`. Progress is shown with the shared `Toolkit-Activity` component.
+- `reagentc /info` only. `reagentc /getrecoverysettings` is never run, because its output
+  can include saved Wi-Fi details for the recovery environment.
+- Installed programs come from the Uninstall registry keys, never from `Win32_Product`.
+
+## Layout of each file
+
+### Batch header and launcher
+
+1. Tool settings (`TOOL_NAME`, `TOOL_VERSION`, `TOOL_SWITCHES=AllTime Level1 Level2 Level3`).
+2. The shared `LAUNCHER v1` block (do not edit here; source:
+   `LukeNolet/Powershell-sub-components-/launcher/launcher-block.cmd`): switch parsing,
+   help, PowerShell 7 or 5.1 selection, admin check (`fltmc`, then the High integrity
+   SID `S-1-16-12288`), the UAC prompt, the Windows Terminal handoff, the payload loader
+   and the crash-safe scrollback restore.
+3. `:TOOL_ADAPTER`: maps the launcher's `TOOLKIT_*` variables to the `EVD_*` names the
+   payload reads and sets `EVD_EDITION`.
+
+### Shared components (verbatim copies)
+
+Each block sits between `# >>> COMPONENT <Name>` and `# <<< COMPONENT <Name>` markers and
+must not be edited in this repository.
+
+| Component | Used for |
+| --- | --- |
+| `Toolkit-ScrollbackReplay` | No-scroll screen during the run, then the whole session is replayed into normal scrollback so it can be copied |
+| `Toolkit-SessionGuards` | QuickEdit off, idle sleep blocked, both restored at exit; the `[SHIELD]` line |
+| `Toolkit-SafeHelpers` | `Get-ToolkitSafeProperty`, `Get-ToolkitItemCount`, `Invoke-ToolkitNativeCommand`, `Test-ToolkitAdministrator`, `Test-ToolkitInteractiveSession` |
+| `Toolkit-OutputDir` | `Resolve-ToolkitWritableDir`: script folder, then `%TEMP%`, then `%PUBLIC%\Documents` |
+| `Toolkit-SecureBootStatus` | `Get-ToolkitSecureBootState`: Secure Boot 2023 certificate status and verdict |
+| `Toolkit-MemoryCheck` | `Test-ToolkitFreeMemory -MinimumMB 512 -RecommendedMB 1024` |
+| `Toolkit-Activity` | Step lines, the live status line, the window title and taskbar progress |
+| `Toolkit-Confirm` | `Read-ToolkitTypedConfirmation` (the `EXPORT` prompt) |
+
+### Tool modules
+
+| Module | Functions | Purpose |
+| --- | --- | --- |
+| 1. Run state | `Repair-EvdProductName`, `Get-EvdSecureBootState`, `Enter-EvdStep` | Detail level, lookback mode, step counter; corrects the registry "Windows 10" product name on Windows 11; reads Secure Boot state once per run |
+| 2. Host info and system context | `Get-HostEnvironmentInfo`, `Get-DetailedSystemProfile`, `Read-TimedChoice` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker, pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
+| 3. Rating, noise filter, safe queries | `Get-EventImportanceRating`, `Test-IsBenignEventNoise`, `Show-TerminalOnlyErrorTranslations`, `Get-LogProviderLookup`, `Select-RegisteredProviders`, `Write-ProviderSkip`, `Invoke-SafeWinEventQuery`, `Get-SafeEventTimestamp`, `Get-SafeEventId`, `Get-SafeProviderName`, `Format-EventMessage`, `Add-TriagedEvent`, `Save-TriageCsv` | Per-provider rating (`5/5 [CRITICAL-P0]` to `2/5 [LOW-P3]`), known-noise filter, provider-scoped `Get-WinEvent` queries with a per-provider fallback |
+| 4. Triage engine | `Invoke-EventTriagePipeline` | The six checks listed in the README |
+| 5. Update and change timeline | `ConvertFrom-UnixInstallDate`, `Get-UpdateKind`, `Get-UpdateChangeTimeline`, `Get-ChangeCorrelation` | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
+| 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
+| 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store, signed drivers, programs, update CSVs |
+| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16 |
+| 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `EXPORT` confirmation |
+
+### Main entry
+
+1. Session guards and the transcript (`logs\`, unless `/NoLog`).
+2. Banner, PowerShell version check (5.1 or later), administrator check, free-memory check.
+3. Edition advisory, then the lookback, detail and export prompts.
+4. For Mode 1, the free-space check (`Confirm-EvdExportSpace`).
+5. `Start-ToolkitActivity` with 10 steps (Mode 1), 8 (Mode 2) or 6 (Mode 3).
+6. Triage, then the exports for the chosen mode.
+7. `finally`: stop the activity indicator, stop the transcript, restore the session
+   guards and replay the output, then wait for ENTER or ESC.
+
+## The AI report
+
+`AI_Noteworthy_Events_Report.txt` is UTF-8 without a byte order mark.
+
+| Part | Content | Time filter tag |
+| --- | --- | --- |
+| `[QUICK FACTS]` | Windows version and build, last feature and quality update, update problems, uptime and power settings, changes linked to new problems, top 3 suspects | |
+| `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
+| SECTION 0 | Scorecard (11 areas) and top suspects | Whole window |
+| SECTION 1 | System context: model, SKU, BIOS, CPU and clock sample, power plan, Fast Startup, RAM, disks, GPU, BitLocker, pending restart, services | NO |
+| SECTION 2 | Event counts, severity, filtered noise | Whole window |
+| SECTION 3 | Top error providers | Whole window |
+| SECTION 4 | Deduplicated event signatures | YES |
+| SECTION 5 | Event timeline, newest first | YES |
+| SECTION 6 | Storage and SMART counters | NO |
+| SECTION 7 | Devices in error | NO |
+| SECTION 8 | Crash dump list | YES |
+| SECTION 9 | WinRE and Secure Boot 2023 | NO |
+| SECTION 10 | Reliability Monitor | YES |
+| SECTION 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs, 11-D driver installs, 11-E change correlation | HYBRID |
+| SECTION 12 | CBS and DISM log lines | YES |
+| SECTION 13 | Driver store | NO |
+| SECTION 14 | In-use driver versions | NO |
+| SECTION 15 | Installed programs | HYBRID |
+| SECTION 16 | `.evtx` manifest and collection notes | |
+
+## CSV columns
+
+All CSV files are UTF-8 and always have a header row, even with no data.
+
+| File | Columns |
+| --- | --- |
+| `priority_event_triage.csv` (Mode 2: `EventViewer_Triage_<date_time>.csv`) | `Category`, `ImportanceRating`, `ImportanceScore`, `ImportanceTier`, `TimeCreated`, `LogName`, `EventId`, `ProviderName`, `Level`, `RecordId`, `Message` |
+| `top_error_providers.csv` | `LogName`, `ProviderName`, `CriticalErrorCount` |
+| `evtx\evtx_export_manifest.csv` | `Channel`, `Enabled`, `ExportExitCode`, `ArchiveExitCode`, `SizeMB`, `Status` |
+| `companion\update_history.csv` | `DateText`, `Kind`, `KB`, `Build`, `Operation`, `Result`, `HResult`, `Source`, `Title` |
+| `companion\feature_update_history.csv` | `DateText`, `Kind`, `FromVersion`, `FromBuild`, `ToVersion`, `ToBuild`, `ProductName` |
+| `companion\driver_install_history.csv` | `DateText`, `Driver`, `Version`, `Provider`, `Device`, `Status`, `Succeeded` |
+| `companion\storage_reliability_counters.csv` | `DeviceId`, `FriendlyName`, `MediaType`, `BusType`, `HealthStatus`, `OperationalStatus`, `SizeGB`, `CounterStatus`, `Temperature`, `TemperatureMax`, `Wear`, `PowerOnHours`, `ReadErrorsTotal`, `ReadErrorsUncorrected`, `WriteErrorsTotal`, `WriteErrorsUncorrected`, `ReadLatencyMax`, `WriteLatencyMax`, `FlushLatencyMax`, `StartStopCycleCount`, `LoadUnloadCycleCount` |
+| `companion\reliability_records.csv` | `TimeGenerated`, `SourceName`, `ProductName`, `EventId`, `Message` |
+| `companion\pnp_device_errors.csv` | `Status`, `Class`, `FriendlyName`, `InstanceId`, `ProblemCode`, `Present` |
+| `companion\crash_dump_inventory.csv` | `DumpType`, `Name`, `FullPath`, `SizeMB`, `CreationTime`, `LastWriteTime` |
+| `companion\secure_boot_servicing.csv` | `UEFISecureBootEnabled`, `UEFICA2023Status`, `WindowsUEFICA2023Capable`, `UEFICA2023Error`, `UEFICA2023ErrorEvent`, `Verdict`, `Summary` |
+| `companion\driver_store.csv` | `PublishedName`, `OriginalName`, `Provider`, `Class`, `Version`, `Signer` |
+| `companion\hardware_signed_drivers.csv` | `Class`, `DeviceName`, `Manufacturer`, `Provider`, `Version`, `DriverDate`, `InfName`, `IsSigned`, `Signer` |
+| `companion\installed_programs.csv` | `Name`, `Version`, `Publisher`, `InstallDate` |
+
+`update_history.csv` `Kind` values: `FeatureUpdate`, `Quality`, `QualityPreview`,
+`ServicingStack`, `DotNet`, `Driver`, `Defender`, `MSRT` (Malicious Software Removal
+Tool), `Edge`, `MicrosoftProduct`, `Other`. `Source` is `WindowsUpdate`, `HotFix` or
+`ServicingLog`.
+
+## Environment variables read by the payload
+
+| Variable | Set by | Meaning |
+| --- | --- | --- |
+| `EVD_VERSION`, `EVD_EDITION` | adapter | Version and edition label |
+| `EVD_NONINTERACTIVE` | `/NonInteractive` | No prompts; defaults used |
+| `EVD_ALL_TIME` | `/AllTime` | Lookback prompt defaults to all history |
+| `EVD_DETAIL_LEVEL` | `/Level1`-`/Level3` | Detail prompt default |
+| `EVD_NO_LOG` | `/NoLog` | No transcript |
+| `EVD_ALLOW_SCROLL` | `/AllowScroll` | Keep normal scrollback |
+| `TOOLKIT_CONFIRM` | you | Set to `EXPORT` to pre-approve the low-space full export in a `/NonInteractive` run |
