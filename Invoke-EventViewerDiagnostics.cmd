@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Main - 25H2 & Newer)
 :: File    : Invoke-EventViewerDiagnostics.cmd
-:: Version : 2.6.0
+:: Version : 2.7.0
 :: Target  : Windows 11 25H2 and Newer (OS Build 26200+)
 :: Note    : For Windows 11 24H2 & older, Windows 10, or Windows Server
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
@@ -13,7 +13,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
-set "TOOL_VERSION=2.6.0"
+set "TOOL_VERSION=2.7.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -268,7 +268,9 @@ $global:ProgressPreference = 'SilentlyContinue'
 $VerbosePreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 
-# >>> COMPONENT Toolkit-ScrollbackReplay (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-ScrollbackReplay.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/console/Toolkit-ScrollbackReplay.ps1.
+# Edit components/shared/Toolkit-ScrollbackReplay.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1
 # ============================================================================
 # Component : Toolkit-ScrollbackReplay
 # Version   : 1.1.0
@@ -510,9 +512,11 @@ function Wait-ToolkitExitKey {
         try { [System.IO.File]::WriteAllText($PausedFlagPath, '1', [System.Text.Encoding]::ASCII) } catch {}
     }
 }
-# <<< COMPONENT Toolkit-ScrollbackReplay
+# <<< COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1
 
-# >>> COMPONENT Toolkit-SessionGuards (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-SessionGuards.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/console/Toolkit-SessionGuards.ps1.
+# Edit components/shared/Toolkit-SessionGuards.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-SessionGuards.ps1
 # ============================================================================
 # Component : Toolkit-SessionGuards
 # Version   : 1.0.0
@@ -710,12 +714,14 @@ function Exit-ToolkitSessionGuards {
         $script:ToolkitGuardSleepActive = $false
     }
 }
-# <<< COMPONENT Toolkit-SessionGuards
+# <<< COMPONENT components/shared/Toolkit-SessionGuards.ps1
 
-# >>> COMPONENT Toolkit-SafeHelpers (verbatim copy of LukeNolet/Powershell-sub-components-/components/core/Toolkit-SafeHelpers.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/core/Toolkit-SafeHelpers.ps1.
+# Edit components/shared/Toolkit-SafeHelpers.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 # ============================================================================
 # Component : Toolkit-SafeHelpers
-# Version   : 1.0.0
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Small StrictMode-safe building blocks used by every tool.
@@ -728,6 +734,13 @@ function Exit-ToolkitSessionGuards {
 #               Test-ToolkitAdministrator   - elevated token check
 #               Test-ToolkitInteractiveSession - safe to prompt the user?
 #               Get-ToolkitRegValue         - read one registry value or a default
+#               Get-ToolkitRegistryItem     - all values of a key, 64-bit view (1.1.0)
+#               Test-ToolkitRegistryKey     - key exists, 64-bit view (1.1.0)
+#             1.1.0: a 32-bit PowerShell on 64-bit Windows sees HKLM\SOFTWARE
+#             through WOW6432Node, where CurrentVersion lacks values such as
+#             UBR and InstallDate and the servicing keys do not exist. The two
+#             new functions always read the native (64-bit) view, and
+#             Get-ToolkitRegValue now uses them.
 # Source    : Windows11-EventViewer-Diagnostic v2.5.0 (Common-Helpers.ps1),
 #             and Audit Mode v3.1.0 (Get-RegVal), renamed with the Toolkit-
 #             prefix. Behaviour is unchanged.
@@ -813,6 +826,76 @@ function Test-ToolkitInteractiveSession {
     }
 }
 
+function ConvertTo-ToolkitNativeRegPath {
+    param([string]$Path)
+    $m = [regex]::Match($Path, '^(?i)(HKLM|HKEY_LOCAL_MACHINE|HKCU|HKEY_CURRENT_USER):?\\(.*)$')
+    if (-not $m.Success) { return $null }
+    $hive = [Microsoft.Win32.RegistryHive]::LocalMachine
+    if ($m.Groups[1].Value -match '^(?i)HKCU|HKEY_CURRENT_USER$') { $hive = [Microsoft.Win32.RegistryHive]::CurrentUser }
+    return @($hive, $m.Groups[2].Value.TrimEnd('\'))
+}
+
+function Open-ToolkitNativeRegKey {
+    param([string]$Path)
+    $parts = ConvertTo-ToolkitNativeRegPath -Path $Path
+    if ($null -eq $parts) { return $null }
+    $view = [Microsoft.Win32.RegistryView]::Default
+    if ([Environment]::Is64BitOperatingSystem) { $view = [Microsoft.Win32.RegistryView]::Registry64 }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($parts[0], $view)
+    try {
+        return $base.OpenSubKey($parts[1], $false)
+    } finally {
+        $base.Dispose()
+    }
+}
+
+function Test-ToolkitRegistryKey {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+    try {
+        $k = Open-ToolkitNativeRegKey -Path $Path
+        if ($null -eq $k) {
+            if ($null -eq (ConvertTo-ToolkitNativeRegPath -Path $Path)) { return (Test-Path -LiteralPath $Path) }
+            return $false
+        }
+        $k.Dispose()
+        return $true
+    } catch {
+        return (Test-Path -LiteralPath $Path)
+    }
+}
+
+function Get-ToolkitRegistryItem {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+    try {
+        $k = Open-ToolkitNativeRegKey -Path $Path
+        if ($null -eq $k) {
+            if ($null -eq (ConvertTo-ToolkitNativeRegPath -Path $Path)) {
+                return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop)
+            }
+            return $null
+        }
+        try {
+            $h = [ordered]@{}
+            foreach ($n in $k.GetValueNames()) {
+                $key = $n
+                if ([string]::IsNullOrEmpty($key)) { $key = '(default)' }
+                $h[$key] = $k.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::None)
+            }
+            return [PSCustomObject]$h
+        } finally {
+            $k.Dispose()
+        }
+    } catch {
+        try { return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop) } catch { return $null }
+    }
+}
+
 function Get-ToolkitRegValue {
     param(
         [Parameter(Mandatory = $true)]
@@ -822,17 +905,15 @@ function Get-ToolkitRegValue {
         [Parameter(Mandatory = $false)]
         $DefaultValue = $null
     )
-    if (-not (Test-Path -LiteralPath $Path)) { return $DefaultValue }
-    try {
-        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-        return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
-    } catch {
-        return $DefaultValue
-    }
+    $item = Get-ToolkitRegistryItem -Path $Path
+    if ($null -eq $item) { return $DefaultValue }
+    return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
 }
-# <<< COMPONENT Toolkit-SafeHelpers
+# <<< COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 
-# >>> COMPONENT Toolkit-OutputDir (verbatim copy of LukeNolet/Powershell-sub-components-/components/io/Toolkit-OutputDir.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/io/Toolkit-OutputDir.ps1.
+# Edit components/shared/Toolkit-OutputDir.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-OutputDir.ps1
 # ============================================================================
 # Component : Toolkit-OutputDir
 # Version   : 1.0.0
@@ -877,9 +958,11 @@ function Resolve-ToolkitWritableDir {
     }
     throw 'No writable output directory was found (tested preferred folder, %TEMP%, and %PUBLIC%\Documents).'
 }
-# <<< COMPONENT Toolkit-OutputDir
+# <<< COMPONENT components/shared/Toolkit-OutputDir.ps1
 
-# >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/secureboot/Toolkit-SecureBootStatus.ps1.
+# Edit components/shared/Toolkit-SecureBootStatus.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-SecureBootStatus.ps1
 # ============================================================================
 # Component : Toolkit-SecureBootStatus
 # Version   : 1.0.1
@@ -971,12 +1054,14 @@ function Get-ToolkitSecureBootState {
     }
     return [PSCustomObject]$result
 }
-# <<< COMPONENT Toolkit-SecureBootStatus
+# <<< COMPONENT components/shared/Toolkit-SecureBootStatus.ps1
 
-# >>> COMPONENT Toolkit-MemoryCheck (verbatim copy of LukeNolet/Powershell-sub-components-/components/system/Toolkit-MemoryCheck.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/system/Toolkit-MemoryCheck.ps1.
+# Edit components/shared/Toolkit-MemoryCheck.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-MemoryCheck.ps1
 # ============================================================================
 # Component : Toolkit-MemoryCheck
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing (read-only)
 # Purpose   : Free-RAM check before a tool starts heavy work. It WARNS and
@@ -987,10 +1072,10 @@ function Get-ToolkitSecureBootState {
 #               Test-ToolkitFreeMemory  - compare with a minimum (and optional
 #                                         recommended) value and print one line
 #
-# Data source: Win32_OperatingSystem (FreePhysicalMemory = memory available to
-# programs, which includes the standby cache; TotalVisibleMemorySize; and
-# FreeVirtualMemory = commit still available). Values are reported by WMI in
-# KB. Fallbacks: Get-WmiObject (Windows PowerShell 5.1) and
+# Data source: Win32_OperatingSystem (FreePhysicalMemory = physical memory
+# "currently unused and available", TotalVisibleMemorySize, and
+# FreeVirtualMemory = virtual memory currently unused and available). WMI
+# reports all three in kilobytes. Fallbacks: Get-WmiObject (Windows PowerShell 5.1) and
 # Microsoft.VisualBasic.Devices.ComputerInfo.
 #
 # Thresholds are per tool. The values in README.md are toolkit guidance from
@@ -1124,12 +1209,14 @@ function Test-ToolkitFreeMemory {
         Source        = $st.Source
     }
 }
-# <<< COMPONENT Toolkit-MemoryCheck
+# <<< COMPONENT components/shared/Toolkit-MemoryCheck.ps1
 
-# >>> COMPONENT Toolkit-Activity (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-Activity.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/console/Toolkit-Activity.ps1.
+# Edit components/shared/Toolkit-Activity.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -1153,7 +1240,7 @@ function Test-ToolkitFreeMemory {
 #                               thread is blocked in a long cmdlet or exe.
 #               4. Taskbar      Windows Terminal tab/taskbar progress (OSC 9;4):
 #                               percent when known, indeterminate otherwise,
-#                               paused (yellow) while waiting for input.
+#                               warning state (yellow) while waiting for input.
 #
 #   Start-ToolkitActivity            -Name <tool> [-TotalSteps <n>] [-NoHeartbeat]
 #   Set-ToolkitActivityStep          -Step <n> -Label <text> [-Percent <0-100>]
@@ -1402,7 +1489,10 @@ function Write-ToolkitActivityStatus {
     if ($st.Waiting) { $line += '  (waiting for input)' }
 
     $width = 79
-    try { $width = [Math]::Max(20, [Console]::WindowWidth - 1) } catch {}
+    try {
+        $ww = [int][Console]::WindowWidth
+        if ($ww -gt 20) { $width = $ww - 1 }
+    } catch {}
     if ($line.Length -gt $width) { $line = $line.Substring(0, $width) }
     $pad = [Math]::Max($line.Length, $script:ToolkitActivityLineWidth)
     try {
@@ -1708,14 +1798,17 @@ function Invoke-ToolkitProcessWithActivity {
         DurationText = (Format-ToolkitDuration -Duration $duration)
     }
 }
-# <<< COMPONENT Toolkit-Activity
+# <<< COMPONENT components/shared/Toolkit-Activity.ps1
 
-# >>> COMPONENT Toolkit-Confirm (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-Confirm.ps1 - do not edit here)
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/console/Toolkit-Confirm.ps1.
+# Edit components/shared/Toolkit-Confirm.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-Confirm.ps1
 # ============================================================================
 # Component : Toolkit-Confirm
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
-# Depends on: nothing (self-contained)
+# Depends on: optional console/Toolkit-Activity.ps1 (title and taskbar show
+#             WAITING FOR INPUT while the prompt is open)
 # Purpose   : Typed-word confirmation for actions that could cause problems on
 #             the system (repairs, reboots, policy or firmware changes, Sysprep,
 #             BitLocker suspension). The operator must type a caller-chosen word
@@ -1807,6 +1900,22 @@ function Read-ToolkitTypedConfirmation {
     }
     Write-Host $rule -ForegroundColor Yellow
 
+    $waitCmd = Get-Command -Name Set-ToolkitActivityWaiting -CommandType Function -ErrorAction SilentlyContinue
+    if ($null -ne $waitCmd) { try { Set-ToolkitActivityWaiting -Waiting $true } catch {} }
+    try {
+        return (Read-ToolkitConfirmAttempts -WordUpper $wordUpper -Prompt $Prompt -TimeoutSeconds $TimeoutSeconds -MaxAttempts $MaxAttempts)
+    } finally {
+        if ($null -ne $waitCmd) { try { Set-ToolkitActivityWaiting -Waiting $false } catch {} }
+    }
+}
+
+function Read-ToolkitConfirmAttempts {
+    param(
+        [string]$WordUpper,
+        [string]$Prompt,
+        [int]$TimeoutSeconds,
+        [int]$MaxAttempts
+    )
     $attempt = 0
     while ($attempt -lt $MaxAttempts) {
         $attempt++
@@ -1886,7 +1995,454 @@ function Read-ToolkitConfirmLine {
         }
     }
 }
-# <<< COMPONENT Toolkit-Confirm
+# <<< COMPONENT components/shared/Toolkit-Confirm.ps1
+
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/system/Toolkit-UpdateHistory.ps1.
+# Edit components/shared/Toolkit-UpdateHistory.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-UpdateHistory.ps1
+# ============================================================================
+# Component : Toolkit-UpdateHistory
+# Version   : 1.0.1
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: core/Toolkit-SafeHelpers.ps1 1.1.0 (Get-ToolkitSafeProperty,
+#             Get-ToolkitRegistryItem for the 64-bit CurrentVersion key)
+# Purpose   : One dated, read-only list of everything Windows changed: feature
+#             updates, quality and preview updates, servicing stack, .NET,
+#             Defender (counted, not listed), drivers, packages added by DISM
+#             or WUSA, failures and uninstalls. Many "it broke after an update"
+#             problems (for example Task Manager showing the base CPU clock
+#             after a feature update) leave no error in the event log, so the
+#             date a symptom started has to be matched to this list.
+#               Get-ToolkitUpdateTimeline -Since <datetime> [-AllTime] [-Notes <List[string]>]
+#               Get-ToolkitUpdateKind -Title <update title>
+#
+#   Sources (all read-only)
+#     - HKLM\SYSTEM\Setup\Source OS (Updated on ...) keys and CurrentVersion
+#       InstallDate: every feature update or in-place upgrade with its date
+#     - Windows Update Agent history (Microsoft.Update.Session COM, up to 1000
+#       entries, all result codes). IUpdateHistoryEntry.Date is treated as
+#       UTC and converted to local time, as the Event Viewer tool does. The
+#       Microsoft Learn get_Date page does not state the time zone; check a
+#       known install time against the Setup log if a run looks shifted.
+#     - Get-HotFix, falling back to Win32_QuickFixEngineering: KBs installed
+#       outside Windows Update (only KBs not already listed)
+#     - Setup log, Microsoft-Windows-Servicing event 2: packages added by DISM
+#       or WUSA (newest 300)
+#     - System log, Microsoft-Windows-UserPnp event 20001: driver installs and
+#       updates since -Since (newest 500), EventData fields read from the XML
+#
+#   Result
+#     CurrentOs      {Version, Build 'nnnnn.ubr', ActiveSince, ProductName}
+#     FeatureHistory [] {Date, DateText, Kind OriginalInstall|FeatureUpdate|
+#                        InPlaceRepairOrReinstall, FromVersion, FromBuild,
+#                        ToVersion, ToBuild, ProductName}   newest first
+#     Updates        [] {Date, DateText, Kind, KB, Build, Operation Install|
+#                        Uninstall, Result, HResult '0x%08X', Source
+#                        WindowsUpdate|HotFix|ServicingLog, Title}   newest first
+#                       Kind: Defender|FeatureUpdate|ServicingStack|DotNet|
+#                       QualityPreview|Quality|MSRT|Edge|Driver|MicrosoftProduct|
+#                       Package|Other
+#     Drivers        [] {Date, DateText, Driver, Version, Provider, Device,
+#                        Status, Succeeded, Message}   newest first
+#     LastQuality, LastFeature, LastFeatureWu, FailedInWindow [], Uninstalls [],
+#     DefenderCount, DefenderLast
+# Source    : Windows11-EventViewer-Diagnostic (Get-UpdateChangeTimeline, PR #3),
+#             renamed with the Toolkit- prefix. $script:CurrentAllTime became the
+#             -AllTime switch, and the tool's Repair-EvdProductName and
+#             Format-EventMessage became small local helpers. Behaviour is unchanged.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Repair-ToolkitProductName {
+    param([string]$Name, [string]$Build)
+    $major = 0
+    [void][int]::TryParse((([string]$Build -split '\.')[0]), [ref]$major)
+    if ($major -ge 22000 -and $Name -match '^Windows 10\b' -and $Name -notmatch 'Server') {
+        return ($Name -replace '^Windows 10\b', 'Windows 11')
+    }
+    return $Name
+}
+
+function Get-ToolkitShortEventMessage {
+    param($EventRecord, [int]$MaxLength = 300)
+    $m = ''
+    try { $m = [string]$EventRecord.Message } catch { $m = '' }
+    if ([string]::IsNullOrWhiteSpace($m)) { return '' }
+    $m = ($m -replace '\s+', ' ').Trim()
+    if ($m.Length -gt $MaxLength) { $m = $m.Substring(0, $MaxLength - 3) + '...' }
+    return $m
+}
+
+function ConvertFrom-ToolkitUnixTime {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    $secs = [int64]0
+    if (-not [int64]::TryParse([string]$Value, [ref]$secs) -or $secs -le 0) { return $null }
+    try { return ([datetime]'1970-01-01 00:00:00').AddSeconds($secs).ToLocalTime() } catch { return $null }
+}
+
+function Get-ToolkitUpdateKind {
+    param([string]$Title)
+    $t = [string]$Title
+    if ($t -match '(?i)Security Intelligence Update|Definition Update for (Microsoft|Windows) Defender|Defender Antivirus|antimalware platform|Windows Security platform') { return 'Defender' }
+    if ($t -match '(?i)Feature update|enablement package') { return 'FeatureUpdate' }
+    if ($t -match '(?i)Servicing Stack') { return 'ServicingStack' }
+    if ($t -match '(?i)\.NET') { return 'DotNet' }
+    if ($t -match '(?i)Cumulative Update Preview|Preview.{0,40}Cumulative') { return 'QualityPreview' }
+    if ($t -match '(?i)Cumulative Update|Security Update for Windows|Monthly Quality Rollup|Out-of-band|Hotpatch') { return 'Quality' }
+    if ($t -match '(?i)Malicious Software Removal') { return 'MSRT' }
+    if ($t -match '(?i)Microsoft Edge|WebView2') { return 'Edge' }
+    if ($t -match '(?i)\bdriver\b|firmware|^[^-]{2,80} - [^-]{2,60} - [0-9][0-9.]+') { return 'Driver' }
+    if ($t -match '(?i)Microsoft (Office|365)|Visual Studio|SQL Server|Visual C\+\+') { return 'MicrosoftProduct' }
+    return 'Other'
+}
+
+function Get-ToolkitUpdateTimeline {
+    param(
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since,
+        [Parameter(Mandatory = $false)]
+        [switch]$AllTime,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $updates = [System.Collections.Generic.List[object]]::new()
+    $features = [System.Collections.Generic.List[object]]::new()
+    $drivers = [System.Collections.Generic.List[object]]::new()
+    $kbSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $resultNames = @{ 0 = 'NotStarted'; 1 = 'InProgress'; 2 = 'Succeeded'; 3 = 'SucceededWithErrors'; 4 = 'Failed'; 5 = 'Aborted' }
+
+    # 1. Feature update / OS upgrade history (one Source OS key per upgrade, plus the current OS)
+    $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $current = [PSCustomObject]@{ Version = 'Unknown'; Build = ''; ActiveSince = $null; ProductName = '' }
+    try {
+        $cv = Get-ToolkitRegistryItem -Path $cvPath
+        if ($null -eq $cv) { throw 'CurrentVersion key not found' }
+        $ver = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
+        if ([string]::IsNullOrWhiteSpace($ver)) { $ver = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ReleaseId' -DefaultValue 'Unknown') }
+        $bld = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'CurrentBuild' -DefaultValue '')
+        $ubr = Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'UBR' -DefaultValue $null
+        if ($null -ne $ubr) { $bld = $bld + '.' + [string]$ubr }
+        $current = [PSCustomObject]@{
+            Version     = $ver
+            Build       = $bld
+            ActiveSince = (ConvertFrom-ToolkitUnixTime (Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'InstallDate' -DefaultValue $null))
+            ProductName = (Repair-ToolkitProductName -Name ([string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ProductName' -DefaultValue '')) -Build $bld)
+        }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('CurrentVersion registry read failed: ' + $_.Exception.Message) }
+    }
+    $osRows = [System.Collections.Generic.List[object]]::new()
+    try {
+        foreach ($key in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\Setup' -ErrorAction Stop | Where-Object { $_.PSChildName -like 'Source OS*' })) {
+            $sp = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+            if ($null -eq $sp) { continue }
+            $sVer = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'DisplayVersion' -DefaultValue '')
+            if ([string]::IsNullOrWhiteSpace($sVer)) { $sVer = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'ReleaseId' -DefaultValue '') }
+            $sBld = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'CurrentBuild' -DefaultValue '')
+            $sUbr = Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'UBR' -DefaultValue $null
+            if ($null -ne $sUbr) { $sBld = $sBld + '.' + [string]$sUbr }
+            $osRows.Add([PSCustomObject]@{
+                ActiveSince = (ConvertFrom-ToolkitUnixTime (Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'InstallDate' -DefaultValue $null))
+                Version     = $sVer
+                Build       = $sBld
+                ProductName = (Repair-ToolkitProductName -Name ([string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'ProductName' -DefaultValue '')) -Build $sBld)
+            })
+        }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('Feature update history (HKLM\SYSTEM\Setup\Source OS) not readable: ' + $_.Exception.Message) }
+    }
+    $osRows.Add([PSCustomObject]@{ ActiveSince = $current.ActiveSince; Version = $current.Version; Build = $current.Build; ProductName = $current.ProductName })
+    [object[]]$osSorted = @($osRows | Where-Object { $null -ne $_.ActiveSince } | Sort-Object -Property ActiveSince)
+    $prev = $null
+    foreach ($os in $osSorted) {
+        $kind = 'OriginalInstall'
+        if ($null -ne $prev) {
+            $prevMajor = ([string]$prev.Build -split '\.')[0]
+            $curMajor = ([string]$os.Build -split '\.')[0]
+            $kind = $(if ($prevMajor -eq $curMajor -and $prev.Version -eq $os.Version) { 'InPlaceRepairOrReinstall' } else { 'FeatureUpdate' })
+        }
+        $features.Add([PSCustomObject]@{
+            Date        = $os.ActiveSince
+            DateText    = $os.ActiveSince.ToString('yyyy-MM-dd HH:mm')
+            Kind        = $kind
+            FromVersion = $(if ($null -ne $prev) { [string]$prev.Version } else { '' })
+            FromBuild   = $(if ($null -ne $prev) { [string]$prev.Build } else { '' })
+            ToVersion   = [string]$os.Version
+            ToBuild     = [string]$os.Build
+            ProductName = [string]$os.ProductName
+        })
+        $prev = $os
+    }
+
+    # 2. Windows Update Agent history (all results, not only successes)
+    $wuSess = $null
+    $wuSrch = $null
+    $defenderCount = 0
+    $defenderLast = $null
+    try {
+        $wuSess = New-Object -ComObject Microsoft.Update.Session
+        $wuSrch = $wuSess.CreateUpdateSearcher()
+        $wuTot = [int]$wuSrch.GetTotalHistoryCount()
+        $wuFetch = [math]::Min($wuTot, 1000)
+        $wuItems = $(if ($wuFetch -gt 0) { @($wuSrch.QueryHistory(0, $wuFetch)) } else { @() })
+        foreach ($wh in $wuItems) {
+            if ($null -eq $wh) { continue }
+            $title = ([string](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Title' -DefaultValue '')).Trim()
+            if ([string]::IsNullOrWhiteSpace($title)) { continue }
+            $rawDt = Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Date' -DefaultValue $null
+            $dt = $null
+            if ($null -ne $rawDt) {
+                try { $dt = [datetime]::SpecifyKind([datetime]$rawDt, [System.DateTimeKind]::Utc).ToLocalTime() } catch { $dt = $null }
+            }
+            $kind = Get-ToolkitUpdateKind -Title $title
+            $rc = [int](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'ResultCode' -DefaultValue 0)
+            if ($kind -eq 'Defender' -and $rc -eq 2) {
+                # Daily definition updates would bury everything else; count them instead
+                $defenderCount++
+                if ($null -ne $dt -and ($null -eq $defenderLast -or $dt -gt $defenderLast)) { $defenderLast = $dt }
+                continue
+            }
+            $op = [int](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Operation' -DefaultValue 1)
+            $hr = Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'HResult' -DefaultValue 0
+            $hrText = ''
+            try { if ([int64]$hr -ne 0) { $hrText = '0x' + ([int64]$hr -band [int64]4294967295).ToString('X8') } } catch { $hrText = [string]$hr }
+            $kb = $(if ($title -match '(KB\d{6,8})') { $Matches[1].ToUpperInvariant() } else { '' })
+            $bld = $(if ($title -match '\((\d{5}\.\d{1,6})\)') { $Matches[1] } else { '' })
+            if (-not [string]::IsNullOrEmpty($kb)) { [void]$kbSeen.Add($kb) }
+            $updates.Add([PSCustomObject]@{
+                Date      = $dt
+                DateText  = $(if ($null -ne $dt) { $dt.ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
+                Kind      = $kind
+                KB        = $kb
+                Build     = $bld
+                Operation = $(if ($op -eq 2) { 'Uninstall' } else { 'Install' })
+                Result    = $(if ($resultNames.ContainsKey($rc)) { $resultNames[$rc] } else { [string]$rc })
+                HResult   = $hrText
+                Source    = 'WindowsUpdate'
+                Title     = $title
+            })
+        }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('Windows Update history (COM) unavailable: ' + $_.Exception.Message) }
+    } finally {
+        if ($null -ne $wuSrch) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wuSrch) } catch {} }
+        if ($null -ne $wuSess) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wuSess) } catch {} }
+    }
+
+    # 3. KBs installed outside Windows Update (Get-HotFix, CIM fallback); only KBs not already listed
+    [object[]]$hotfixes = @()
+    try {
+        $hotfixes = @(Get-HotFix -ErrorAction Stop)
+    } catch {
+        try { $hotfixes = @(Get-CimInstance -ClassName Win32_QuickFixEngineering -ErrorAction Stop) } catch {
+            if ($null -ne $Notes) { $Notes.Add('Installed hotfix list unavailable: ' + $_.Exception.Message) }
+        }
+    }
+    foreach ($hf in $hotfixes) {
+        $kb = ([string](Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'HotFixID' -DefaultValue '')).Trim().ToUpperInvariant()
+        if ([string]::IsNullOrEmpty($kb) -or -not $kbSeen.Add($kb)) { continue }
+        $dt = $null
+        $raw = $null
+        try { $raw = Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'InstalledOn' -DefaultValue $null } catch { $raw = $null }
+        if ($null -ne $raw -and -not [string]::IsNullOrWhiteSpace([string]$raw)) { try { $dt = [datetime]$raw } catch { $dt = $null } }
+        $desc = [string](Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'Description' -DefaultValue '')
+        $updates.Add([PSCustomObject]@{
+            Date      = $dt
+            DateText  = $(if ($null -ne $dt) { $dt.ToString('yyyy-MM-dd') } else { 'Unknown' })
+            Kind      = $(if ($desc -match '(?i)Security') { 'Quality' } else { 'Other' })
+            KB        = $kb
+            Build     = ''
+            Operation = 'Install'
+            Result    = 'Installed'
+            HResult   = ''
+            Source    = 'HotFix'
+            Title     = ($kb + ' (' + $desc + ')')
+        })
+    }
+
+    # 4. Packages added by DISM / WUSA / other servicing clients (Setup log, event 2), newest 300
+    try {
+        [object[]]$svcEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Setup'; ProviderName = 'Microsoft-Windows-Servicing'; Id = 2 } -MaxEvents 300 -ErrorAction Stop)
+        foreach ($ev in $svcEvents) {
+            $msg = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
+            $kb = ''
+            if ($msg -match '(KB\d{6,8})') { $kb = $Matches[1].ToUpperInvariant() }
+            if ([string]::IsNullOrEmpty($kb)) {
+                foreach ($pv in @(Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Properties' -DefaultValue @())) {
+                    $v = [string](Get-ToolkitSafeProperty -InputObject $pv -PropertyName 'Value' -DefaultValue '')
+                    if ($v -match '^(KB\d{6,8})') { $kb = $Matches[1].ToUpperInvariant(); break }
+                }
+            }
+            if ([string]::IsNullOrEmpty($kb) -or -not $kbSeen.Add($kb)) { continue }
+            $dt = Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue $null
+            $updates.Add([PSCustomObject]@{
+                Date      = $dt
+                DateText  = $(if ($null -ne $dt) { ([datetime]$dt).ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
+                Kind      = 'Package'
+                KB        = $kb
+                Build     = ''
+                Operation = 'Install'
+                Result    = 'Installed'
+                HResult   = ''
+                Source    = 'ServicingLog'
+                Title     = ($kb + ' (package added by a servicing client such as DISM or WUSA)')
+            })
+        }
+    } catch {
+        if ([string]$_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*' -and $null -ne $Notes) { $Notes.Add('Setup log servicing events unavailable: ' + $_.Exception.Message) }
+    }
+
+    # 5. Driver installs / updates (UserPnp 20001); named EventData fields are read from the event XML
+    try {
+        $drvFilter = @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-UserPnp'; Id = 20001 }
+        if (-not $AllTime) { $drvFilter['StartTime'] = $Since }
+        [object[]]$drvEvents = @(Get-WinEvent -FilterHashtable $drvFilter -MaxEvents 500 -ErrorAction Stop)
+        foreach ($ev in $drvEvents) {
+            $data = @{}
+            try {
+                $xml = [xml]$ev.ToXml()
+                foreach ($d in @($xml.Event.EventData.Data)) {
+                    if ($null -ne $d -and $null -ne $d.Attributes['Name']) { $data[[string]$d.Attributes['Name'].Value] = [string]$d.InnerText }
+                }
+            } catch {}
+            $dt = Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue $null
+            $status = $(if ($data.ContainsKey('Status')) { $data['Status'] } else { '' })
+            $drivers.Add([PSCustomObject]@{
+                Date        = $dt
+                DateText    = $(if ($null -ne $dt) { ([datetime]$dt).ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
+                Driver      = $(if ($data.ContainsKey('DriverName')) { $data['DriverName'] } else { '' })
+                Version     = $(if ($data.ContainsKey('DriverVersion')) { $data['DriverVersion'] } else { '' })
+                Provider    = $(if ($data.ContainsKey('DriverProvider')) { $data['DriverProvider'] } else { '' })
+                Device      = $(if ($data.ContainsKey('DeviceInstanceID')) { $data['DeviceInstanceID'] } else { '' })
+                Status      = $status
+                Succeeded   = ([string]::IsNullOrEmpty($status) -or $status -match '^(0|0x0+)$')
+                Message     = (Get-ToolkitShortEventMessage -EventRecord $ev -MaxLength 300)
+            })
+        }
+    } catch {
+        if ([string]$_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*' -and $null -ne $Notes) { $Notes.Add('Driver install events (UserPnp 20001) unavailable: ' + $_.Exception.Message) }
+    }
+
+    [object[]]$updSorted = @($updates | Sort-Object -Property @{ Expression = { if ($null -eq $_.Date) { [datetime]::MinValue } else { [datetime]$_.Date } }; Descending = $true })
+    [object[]]$featSorted = @($features | Sort-Object -Property Date -Descending)
+    [object[]]$drvSorted = @($drivers | Sort-Object -Property Date -Descending)
+
+    $lastQuality = $updSorted | Where-Object { $_.Kind -in @('Quality', 'QualityPreview') -and $_.Operation -eq 'Install' -and $_.Result -in @('Succeeded', 'SucceededWithErrors', 'Installed') } | Select-Object -First 1
+    $lastFeature = $featSorted | Where-Object { $_.Kind -eq 'FeatureUpdate' } | Select-Object -First 1
+    $lastFeatureWu = $updSorted | Where-Object { $_.Kind -eq 'FeatureUpdate' -and $_.Result -in @('Succeeded', 'SucceededWithErrors') } | Select-Object -First 1
+    [object[]]$failedInWindow = @($updSorted | Where-Object { $_.Result -in @('Failed', 'Aborted') -and $null -ne $_.Date -and ($AllTime -or [datetime]$_.Date -ge $Since) })
+    [object[]]$uninstalls = @($updSorted | Where-Object { $_.Operation -eq 'Uninstall' })
+
+    return [PSCustomObject]@{
+        CurrentOs          = $current
+        FeatureHistory     = $featSorted
+        Updates            = $updSorted
+        Drivers            = $drvSorted
+        LastQuality        = $lastQuality
+        LastFeature        = $lastFeature
+        LastFeatureWu      = $lastFeatureWu
+        FailedInWindow     = $failedInWindow
+        Uninstalls         = $uninstalls
+        DefenderCount      = $defenderCount
+        DefenderLast       = $defenderLast
+    }
+}
+
+# <<< COMPONENT components/shared/Toolkit-UpdateHistory.ps1
+
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/system/Toolkit-PendingReboot.ps1.
+# Edit components/shared/Toolkit-PendingReboot.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-PendingReboot.ps1
+# ============================================================================
+# Component : Toolkit-PendingReboot
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: core/Toolkit-SafeHelpers.ps1 1.1.0 (Test-ToolkitRegistryKey, so a
+#             32-bit host sees the 64-bit servicing keys)
+# Purpose   : One shared answer to "does Windows need a restart before we do
+#             more servicing?".
+#               Get-ToolkitPendingReboot [-IncludeFirmware]
+#             RebootPending is $true only for signals that really mean the
+#             servicing stack or Windows Update is waiting for a restart:
+#               - CBS RebootPending / RebootInProgress / PackagesPending keys
+#               - Windows Update Auto Update\RebootRequired key
+#               - %SystemRoot%\WinSxS\pending.xml
+#               - a pending computer rename
+#               - (-IncludeFirmware) a firmware device reporting
+#                 ConfigManagerErrorCode 14 (CM_PROB_NEED_RESTART)
+#             PendingFileRenameOperations is reported separately and does NOT
+#             set RebootPending: many installers and antivirus products leave
+#             entries there permanently, so on its own it causes false alarms.
+#             ActiveServicing lists servicing processes that are running now
+#             (TiWorker, TrustedInstaller, dism, DismHost).
+# Source    : Merged from Get-PendingRebootAndServicingState (Audit Mode),
+#             Test-PendingRebootAndFirmwareGate (Secure Boot) and
+#             Test-DiskAndReboot (System Repair Toolkit).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitPendingReboot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeFirmware
+    )
+    $reasons = New-Object System.Collections.Generic.List[string]
+    $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+    foreach ($k in @('RebootPending', 'RebootInProgress', 'PackagesPending')) {
+        if (Test-ToolkitRegistryKey -Path ($cbs + '\' + $k)) { $reasons.Add('Component Based Servicing: ' + $k) }
+    }
+    if (Test-ToolkitRegistryKey -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {
+        $reasons.Add('Windows Update: RebootRequired')
+    }
+    try {
+        if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')) { $reasons.Add('WinSxS\pending.xml present') }
+    } catch {}
+
+    try {
+        $active = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName' -Name ComputerName -ErrorAction Stop).ComputerName
+        $next   = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -Name ComputerName -ErrorAction Stop).ComputerName
+        if (-not [string]::IsNullOrEmpty($next) -and $active -ne $next) { $reasons.Add('Computer rename pending (' + $active + ' -> ' + $next + ')') }
+    } catch {}
+
+    $firmwarePending = $false
+    if ($IncludeFirmware) {
+        try {
+            foreach ($d in @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPClass='Firmware'" -OperationTimeoutSec 30 -ErrorAction Stop)) {
+                $p = $d.PSObject.Properties['ConfigManagerErrorCode']
+                if ($null -ne $p -and $null -ne $p.Value -and [int]$p.Value -eq 14) { $firmwarePending = $true }
+            }
+        } catch {}
+        if ($firmwarePending) { $reasons.Add('Firmware device needs a restart (ConfigManagerErrorCode 14)') }
+    }
+
+    $pfroCount = 0
+    try {
+        $sm = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop
+        foreach ($name in @('PendingFileRenameOperations', 'PendingFileRenameOperations2')) {
+            $p = $sm.PSObject.Properties[$name]
+            if ($null -ne $p -and $null -ne $p.Value) {
+                $pfroCount += @($p.Value | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+            }
+        }
+    } catch {}
+
+    $activeServicing = New-Object System.Collections.Generic.List[string]
+    foreach ($n in @('TiWorker', 'TrustedInstaller', 'dism', 'DismHost')) {
+        if (@(Get-Process -Name $n -ErrorAction SilentlyContinue).Count -gt 0) { $activeServicing.Add($n) }
+    }
+
+    return [PSCustomObject]@{
+        RebootPending          = ($reasons.Count -gt 0)
+        Reasons                = [string[]]$reasons.ToArray()
+        FirmwarePending        = $firmwarePending
+        PendingFileRenameCount = $pfroCount
+        ActiveServicing        = [string[]]$activeServicing.ToArray()
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-PendingReboot.ps1
 
 # ============================================================================
 # MODULE 1: RUN STATE
@@ -1899,15 +2455,6 @@ $script:DetailLevel = 2
 $script:CurrentAllTime = $false
 $script:EvdStep = 0
 $script:EvdSecureBootState = $null
-
-function Repair-EvdProductName {
-    # The registry ProductName still says "Windows 10" on Windows 11 (build 22000 and later)
-    param([string]$Name, [string]$Build)
-    $b = 0
-    [void][int]::TryParse(([string]$Build).Split('.')[0], [ref]$b)
-    if ($b -ge 22000 -and $Name -like 'Windows 10*') { return ('Windows 11' + $Name.Substring(10)) }
-    return $Name
-}
 
 function Get-EvdSecureBootState {
     # Reads the Secure Boot 2023 state once per run (triage, companion data and the report share it)
@@ -1942,8 +2489,9 @@ function Get-HostEnvironmentInfo {
     $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $cv = $null
     try {
-        if (Test-Path -LiteralPath $cvPath) {
-            $cv = Get-ItemProperty -LiteralPath $cvPath -ErrorAction Stop
+        # Get-ToolkitRegistryItem reads the native 64-bit view, so a 32-bit host still sees UBR and DisplayVersion
+        $cv = Get-ToolkitRegistryItem -Path $cvPath
+        if ($null -ne $cv) {
             $releaseDisplay = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
             if ([string]::IsNullOrWhiteSpace($releaseDisplay)) {
                 $releaseDisplay = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ReleaseId' -DefaultValue '')
@@ -1959,8 +2507,8 @@ function Get-HostEnvironmentInfo {
 
     try {
         $slPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Server\ServerLevels'
-        if (Test-Path -LiteralPath $slPath) {
-            $sl = Get-ItemProperty -LiteralPath $slPath -ErrorAction Stop
+        $sl = Get-ToolkitRegistryItem -Path $slPath
+        if ($null -ne $sl) {
             $guiShell = Get-ToolkitSafeProperty -InputObject $sl -PropertyName 'Server-Gui-Shell' -DefaultValue $null
             $srvCore = Get-ToolkitSafeProperty -InputObject $sl -PropertyName 'ServerCore' -DefaultValue $null
             if ($srvCore -eq 1 -and ($null -eq $guiShell -or $guiShell -eq 0)) {
@@ -1987,7 +2535,7 @@ function Get-HostEnvironmentInfo {
             if (-not [string]::IsNullOrWhiteSpace($regProd)) { $caption = $regProd }
             $regBuild = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'CurrentBuildNumber' -DefaultValue '')
             if (-not [string]::IsNullOrWhiteSpace($regBuild)) { $build = $regBuild }
-            $caption = Repair-EvdProductName -Name $caption -Build $build
+            $caption = Repair-ToolkitProductName -Name $caption -Build $build
         }
     }
 
@@ -2158,25 +2706,14 @@ function Get-DetailedSystemProfile {
         if ($null -ne $hb) { $fastStartup = $(if ([int]$hb -eq 1) { 'On' } else { 'Off' }) }
     } catch {}
 
-    # Read-only official Windows Pending Reboot markers (only CBS and Windows Update count as a real pending reboot)
+    # Pending restart: shared Toolkit-PendingReboot (CBS, Windows Update, pending.xml, computer rename;
+    # 64-bit registry view). PendingFileRenameOperations is only counted: installers, antivirus and
+    # driver updates leave entries there on healthy PCs, so it never raises the PendingReboot warning.
     $pendingFileRenames = 0
     try {
-        if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
-            $pendingReasons.Add('CBS\RebootPending')
-        }
-        if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {
-            $pendingReasons.Add('WindowsUpdate\RebootRequired')
-        }
-        $smPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
-        if (Test-Path -LiteralPath $smPath) {
-            $sm = Get-ItemProperty -LiteralPath $smPath -ErrorAction SilentlyContinue
-            $pfro = Get-ToolkitSafeProperty -InputObject $sm -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
-            # PendingFileRenameOperations is informational only: installers, AV and driver updates leave
-            # entries here on healthy PCs, so it never raises the PendingReboot warning on its own.
-            if ($null -ne $pfro -and (Get-ToolkitItemCount @($pfro)) -gt 0) {
-                $pendingFileRenames = (Get-ToolkitItemCount @($pfro))
-            }
-        }
+        $pr = Get-ToolkitPendingReboot
+        foreach ($r in @($pr.Reasons)) { $pendingReasons.Add([string]$r) }
+        $pendingFileRenames = [int]$pr.PendingFileRenameCount
     } catch {}
 
     # Stopped Automatic-start services (excluding DelayedAutoStart, trigger-start and common one-shot services).
@@ -2231,6 +2768,27 @@ function Get-DetailedSystemProfile {
 }
 
 function Read-TimedChoice {
+    # Wrapper: while the menu waits for a key, the shared Toolkit-Activity title and taskbar
+    # show "waiting for input" (same as Read-ToolkitTypedConfirmation), then the running state returns.
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Prompt,
+        [Parameter(Mandatory = $true)]
+        [string]$Choices,
+        [Parameter(Mandatory = $true)]
+        [string]$DefaultChoice,
+        [Parameter(Mandatory = $false)]
+        [int]$TimeoutSeconds = 30
+    )
+    try { Set-ToolkitActivityWaiting -Waiting $true } catch {}
+    try {
+        return (Read-EvdTimedChoiceCore -Prompt $Prompt -Choices $Choices -DefaultChoice $DefaultChoice -TimeoutSeconds $TimeoutSeconds)
+    } finally {
+        try { Set-ToolkitActivityWaiting -Waiting $false } catch {}
+    }
+}
+
+function Read-EvdTimedChoiceCore {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Prompt,
@@ -2934,7 +3492,7 @@ function Invoke-EventTriagePipeline {
     $summaryStats['SecureBootCA2023Error'] = $sbError
 
     # Update & change timeline: the anchor for "it started after an update" troubleshooting
-    $updTimeline = Get-UpdateChangeTimeline -Since $Since -Notes $Notes
+    $updTimeline = Get-ToolkitUpdateTimeline -Since $Since -AllTime:$script:CurrentAllTime -Notes $Notes
     $curOs = $updTimeline.CurrentOs
     $osAge = $(if ($null -ne $curOs.ActiveSince) { ' since ' + $curOs.ActiveSince.ToString('yyyy-MM-dd') + ' (' + [int]((Get-Date) - $curOs.ActiveSince).TotalDays + ' days)' } else { '' })
     Write-Host ('      - Windows version / build               : ' + $curOs.Version + ' (build ' + $curOs.Build + ')' + $osAge) -ForegroundColor White
@@ -3097,287 +3655,9 @@ function Invoke-EventTriagePipeline {
 # CPU clock after a feature update) leave no error in the event log at all. The timeline
 # below gives the technician and the AI report one dated list of everything Windows
 # changed, so a symptom's start date can be matched to the update installed just before.
-# Sources (all read-only):
-#   - HKLM\SYSTEM\Setup\Source OS (Updated on ...) keys + CurrentVersion InstallDate:
-#     every feature update / in-place upgrade with the date it became active
-#   - Windows Update Agent history (Microsoft.Update.Session COM): installs, failures
-#     and uninstalls with exact times (IUpdateHistoryEntry.Date is UTC; converted here)
-#   - Get-HotFix / Win32_QuickFixEngineering: KBs installed outside Windows Update
-#   - Setup log, Microsoft-Windows-Servicing event 2: packages added by DISM / WUSA
-#   - System log, Microsoft-Windows-UserPnp event 20001: driver installs and updates
-function ConvertFrom-UnixInstallDate {
-    param($Value)
-    if ($null -eq $Value) { return $null }
-    $secs = [int64]0
-    if (-not [int64]::TryParse([string]$Value, [ref]$secs) -or $secs -le 0) { return $null }
-    try { return ([datetime]'1970-01-01 00:00:00').AddSeconds($secs).ToLocalTime() } catch { return $null }
-}
-
-function Get-UpdateKind {
-    param([string]$Title)
-    $t = [string]$Title
-    if ($t -match '(?i)Security Intelligence Update|Definition Update for (Microsoft|Windows) Defender|Defender Antivirus|antimalware platform|Windows Security platform') { return 'Defender' }
-    if ($t -match '(?i)Feature update|enablement package') { return 'FeatureUpdate' }
-    if ($t -match '(?i)Servicing Stack') { return 'ServicingStack' }
-    if ($t -match '(?i)\.NET') { return 'DotNet' }
-    if ($t -match '(?i)Cumulative Update Preview|Preview.{0,40}Cumulative') { return 'QualityPreview' }
-    if ($t -match '(?i)Cumulative Update|Security Update for Windows|Monthly Quality Rollup|Out-of-band|Hotpatch') { return 'Quality' }
-    if ($t -match '(?i)Malicious Software Removal') { return 'MSRT' }
-    if ($t -match '(?i)Microsoft Edge|WebView2') { return 'Edge' }
-    if ($t -match '(?i)\bdriver\b|firmware|^[^-]{2,80} - [^-]{2,60} - [0-9][0-9.]+') { return 'Driver' }
-    if ($t -match '(?i)Microsoft (Office|365)|Visual Studio|SQL Server|Visual C\+\+') { return 'MicrosoftProduct' }
-    return 'Other'
-}
-
-function Get-UpdateChangeTimeline {
-    param(
-        [Parameter(Mandatory = $true)]
-        [datetime]$Since,
-        [Parameter(Mandatory = $false)]
-        [AllowEmptyCollection()]
-        [System.Collections.Generic.List[string]]$Notes
-    )
-    $updates = [System.Collections.Generic.List[object]]::new()
-    $features = [System.Collections.Generic.List[object]]::new()
-    $drivers = [System.Collections.Generic.List[object]]::new()
-    $kbSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $resultNames = @{ 0 = 'NotStarted'; 1 = 'InProgress'; 2 = 'Succeeded'; 3 = 'SucceededWithErrors'; 4 = 'Failed'; 5 = 'Aborted' }
-
-    # 1. Feature update / OS upgrade history (one Source OS key per upgrade, plus the current OS)
-    $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-    $current = [PSCustomObject]@{ Version = 'Unknown'; Build = ''; ActiveSince = $null; ProductName = '' }
-    try {
-        $cv = Get-ItemProperty -LiteralPath $cvPath -ErrorAction Stop
-        $ver = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
-        if ([string]::IsNullOrWhiteSpace($ver)) { $ver = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ReleaseId' -DefaultValue 'Unknown') }
-        $bld = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'CurrentBuild' -DefaultValue '')
-        $ubr = Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'UBR' -DefaultValue $null
-        if ($null -ne $ubr) { $bld = $bld + '.' + [string]$ubr }
-        $current = [PSCustomObject]@{
-            Version     = $ver
-            Build       = $bld
-            ActiveSince = (ConvertFrom-UnixInstallDate (Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'InstallDate' -DefaultValue $null))
-            ProductName = (Repair-EvdProductName -Name ([string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ProductName' -DefaultValue '')) -Build $bld)
-        }
-    } catch {
-        if ($null -ne $Notes) { $Notes.Add('CurrentVersion registry read failed: ' + $_.Exception.Message) }
-    }
-    $osRows = [System.Collections.Generic.List[object]]::new()
-    try {
-        foreach ($key in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\Setup' -ErrorAction Stop | Where-Object { $_.PSChildName -like 'Source OS*' })) {
-            $sp = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
-            if ($null -eq $sp) { continue }
-            $sVer = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'DisplayVersion' -DefaultValue '')
-            if ([string]::IsNullOrWhiteSpace($sVer)) { $sVer = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'ReleaseId' -DefaultValue '') }
-            $sBld = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'CurrentBuild' -DefaultValue '')
-            $sUbr = Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'UBR' -DefaultValue $null
-            if ($null -ne $sUbr) { $sBld = $sBld + '.' + [string]$sUbr }
-            $osRows.Add([PSCustomObject]@{
-                ActiveSince = (ConvertFrom-UnixInstallDate (Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'InstallDate' -DefaultValue $null))
-                Version     = $sVer
-                Build       = $sBld
-                ProductName = (Repair-EvdProductName -Name ([string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'ProductName' -DefaultValue '')) -Build $sBld)
-            })
-        }
-    } catch {
-        if ($null -ne $Notes) { $Notes.Add('Feature update history (HKLM\SYSTEM\Setup\Source OS) not readable: ' + $_.Exception.Message) }
-    }
-    $osRows.Add([PSCustomObject]@{ ActiveSince = $current.ActiveSince; Version = $current.Version; Build = $current.Build; ProductName = $current.ProductName })
-    [object[]]$osSorted = @($osRows | Where-Object { $null -ne $_.ActiveSince } | Sort-Object -Property ActiveSince)
-    $prev = $null
-    foreach ($os in $osSorted) {
-        $kind = 'OriginalInstall'
-        if ($null -ne $prev) {
-            $prevMajor = ([string]$prev.Build -split '\.')[0]
-            $curMajor = ([string]$os.Build -split '\.')[0]
-            $kind = $(if ($prevMajor -eq $curMajor -and $prev.Version -eq $os.Version) { 'InPlaceRepairOrReinstall' } else { 'FeatureUpdate' })
-        }
-        $features.Add([PSCustomObject]@{
-            Date        = $os.ActiveSince
-            DateText    = $os.ActiveSince.ToString('yyyy-MM-dd HH:mm')
-            Kind        = $kind
-            FromVersion = $(if ($null -ne $prev) { [string]$prev.Version } else { '' })
-            FromBuild   = $(if ($null -ne $prev) { [string]$prev.Build } else { '' })
-            ToVersion   = [string]$os.Version
-            ToBuild     = [string]$os.Build
-            ProductName = [string]$os.ProductName
-        })
-        $prev = $os
-    }
-
-    # 2. Windows Update Agent history (all results, not only successes)
-    $wuSess = $null
-    $wuSrch = $null
-    $defenderCount = 0
-    $defenderLast = $null
-    try {
-        $wuSess = New-Object -ComObject Microsoft.Update.Session
-        $wuSrch = $wuSess.CreateUpdateSearcher()
-        $wuTot = [int]$wuSrch.GetTotalHistoryCount()
-        $wuFetch = [math]::Min($wuTot, 1000)
-        $wuItems = $(if ($wuFetch -gt 0) { @($wuSrch.QueryHistory(0, $wuFetch)) } else { @() })
-        foreach ($wh in $wuItems) {
-            if ($null -eq $wh) { continue }
-            $title = ([string](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Title' -DefaultValue '')).Trim()
-            if ([string]::IsNullOrWhiteSpace($title)) { continue }
-            $rawDt = Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Date' -DefaultValue $null
-            $dt = $null
-            if ($null -ne $rawDt) {
-                try { $dt = [datetime]::SpecifyKind([datetime]$rawDt, [System.DateTimeKind]::Utc).ToLocalTime() } catch { $dt = $null }
-            }
-            $kind = Get-UpdateKind -Title $title
-            $rc = [int](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'ResultCode' -DefaultValue 0)
-            if ($kind -eq 'Defender' -and $rc -eq 2) {
-                # Daily definition updates would bury everything else; count them instead
-                $defenderCount++
-                if ($null -ne $dt -and ($null -eq $defenderLast -or $dt -gt $defenderLast)) { $defenderLast = $dt }
-                continue
-            }
-            $op = [int](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Operation' -DefaultValue 1)
-            $hr = Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'HResult' -DefaultValue 0
-            $hrText = ''
-            try { if ([int64]$hr -ne 0) { $hrText = '0x' + ([int64]$hr -band [int64]4294967295).ToString('X8') } } catch { $hrText = [string]$hr }
-            $kb = $(if ($title -match '(KB\d{6,8})') { $Matches[1].ToUpperInvariant() } else { '' })
-            $bld = $(if ($title -match '\((\d{5}\.\d{1,6})\)') { $Matches[1] } else { '' })
-            if (-not [string]::IsNullOrEmpty($kb)) { [void]$kbSeen.Add($kb) }
-            $updates.Add([PSCustomObject]@{
-                Date      = $dt
-                DateText  = $(if ($null -ne $dt) { $dt.ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
-                Kind      = $kind
-                KB        = $kb
-                Build     = $bld
-                Operation = $(if ($op -eq 2) { 'Uninstall' } else { 'Install' })
-                Result    = $(if ($resultNames.ContainsKey($rc)) { $resultNames[$rc] } else { [string]$rc })
-                HResult   = $hrText
-                Source    = 'WindowsUpdate'
-                Title     = $title
-            })
-        }
-    } catch {
-        if ($null -ne $Notes) { $Notes.Add('Windows Update history (COM) unavailable: ' + $_.Exception.Message) }
-    } finally {
-        if ($null -ne $wuSrch) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wuSrch) } catch {} }
-        if ($null -ne $wuSess) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wuSess) } catch {} }
-    }
-
-    # 3. KBs installed outside Windows Update (Get-HotFix, CIM fallback); only KBs not already listed
-    [object[]]$hotfixes = @()
-    try {
-        $hotfixes = @(Get-HotFix -ErrorAction Stop)
-    } catch {
-        try { $hotfixes = @(Get-CimInstance -ClassName Win32_QuickFixEngineering -ErrorAction Stop) } catch {
-            if ($null -ne $Notes) { $Notes.Add('Installed hotfix list unavailable: ' + $_.Exception.Message) }
-        }
-    }
-    foreach ($hf in $hotfixes) {
-        $kb = ([string](Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'HotFixID' -DefaultValue '')).Trim().ToUpperInvariant()
-        if ([string]::IsNullOrEmpty($kb) -or -not $kbSeen.Add($kb)) { continue }
-        $dt = $null
-        $raw = $null
-        try { $raw = Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'InstalledOn' -DefaultValue $null } catch { $raw = $null }
-        if ($null -ne $raw -and -not [string]::IsNullOrWhiteSpace([string]$raw)) { try { $dt = [datetime]$raw } catch { $dt = $null } }
-        $desc = [string](Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'Description' -DefaultValue '')
-        $updates.Add([PSCustomObject]@{
-            Date      = $dt
-            DateText  = $(if ($null -ne $dt) { $dt.ToString('yyyy-MM-dd') } else { 'Unknown' })
-            Kind      = $(if ($desc -match '(?i)Security') { 'Quality' } else { 'Other' })
-            KB        = $kb
-            Build     = ''
-            Operation = 'Install'
-            Result    = 'Installed'
-            HResult   = ''
-            Source    = 'HotFix'
-            Title     = ($kb + ' (' + $desc + ')')
-        })
-    }
-
-    # 4. Packages added by DISM / WUSA / other servicing clients (Setup log, event 2), newest 300
-    try {
-        [object[]]$svcEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Setup'; ProviderName = 'Microsoft-Windows-Servicing'; Id = 2 } -MaxEvents 300 -ErrorAction Stop)
-        foreach ($ev in $svcEvents) {
-            $msg = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
-            $kb = ''
-            if ($msg -match '(KB\d{6,8})') { $kb = $Matches[1].ToUpperInvariant() }
-            if ([string]::IsNullOrEmpty($kb)) {
-                foreach ($pv in @(Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Properties' -DefaultValue @())) {
-                    $v = [string](Get-ToolkitSafeProperty -InputObject $pv -PropertyName 'Value' -DefaultValue '')
-                    if ($v -match '^(KB\d{6,8})') { $kb = $Matches[1].ToUpperInvariant(); break }
-                }
-            }
-            if ([string]::IsNullOrEmpty($kb) -or -not $kbSeen.Add($kb)) { continue }
-            $dt = Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue $null
-            $updates.Add([PSCustomObject]@{
-                Date      = $dt
-                DateText  = $(if ($null -ne $dt) { ([datetime]$dt).ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
-                Kind      = 'Package'
-                KB        = $kb
-                Build     = ''
-                Operation = 'Install'
-                Result    = 'Installed'
-                HResult   = ''
-                Source    = 'ServicingLog'
-                Title     = ($kb + ' (package added by a servicing client such as DISM or WUSA)')
-            })
-        }
-    } catch {
-        if ([string]$_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*' -and $null -ne $Notes) { $Notes.Add('Setup log servicing events unavailable: ' + $_.Exception.Message) }
-    }
-
-    # 5. Driver installs / updates (UserPnp 20001); named EventData fields are read from the event XML
-    try {
-        $drvFilter = @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-UserPnp'; Id = 20001 }
-        if (-not $script:CurrentAllTime) { $drvFilter['StartTime'] = $Since }
-        [object[]]$drvEvents = @(Get-WinEvent -FilterHashtable $drvFilter -MaxEvents 500 -ErrorAction Stop)
-        foreach ($ev in $drvEvents) {
-            $data = @{}
-            try {
-                $xml = [xml]$ev.ToXml()
-                foreach ($d in @($xml.Event.EventData.Data)) {
-                    if ($null -ne $d -and $null -ne $d.Attributes['Name']) { $data[[string]$d.Attributes['Name'].Value] = [string]$d.InnerText }
-                }
-            } catch {}
-            $dt = Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue $null
-            $status = $(if ($data.ContainsKey('Status')) { $data['Status'] } else { '' })
-            $drivers.Add([PSCustomObject]@{
-                Date        = $dt
-                DateText    = $(if ($null -ne $dt) { ([datetime]$dt).ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
-                Driver      = $(if ($data.ContainsKey('DriverName')) { $data['DriverName'] } else { '' })
-                Version     = $(if ($data.ContainsKey('DriverVersion')) { $data['DriverVersion'] } else { '' })
-                Provider    = $(if ($data.ContainsKey('DriverProvider')) { $data['DriverProvider'] } else { '' })
-                Device      = $(if ($data.ContainsKey('DeviceInstanceID')) { $data['DeviceInstanceID'] } else { '' })
-                Status      = $status
-                Succeeded   = ([string]::IsNullOrEmpty($status) -or $status -match '^(0|0x0+)$')
-                Message     = (Format-EventMessage -EventRecord $ev -MaxLength 300)
-            })
-        }
-    } catch {
-        if ([string]$_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*' -and $null -ne $Notes) { $Notes.Add('Driver install events (UserPnp 20001) unavailable: ' + $_.Exception.Message) }
-    }
-
-    [object[]]$updSorted = @($updates | Sort-Object -Property @{ Expression = { if ($null -eq $_.Date) { [datetime]::MinValue } else { [datetime]$_.Date } }; Descending = $true })
-    [object[]]$featSorted = @($features | Sort-Object -Property Date -Descending)
-    [object[]]$drvSorted = @($drivers | Sort-Object -Property Date -Descending)
-
-    $lastQuality = $updSorted | Where-Object { $_.Kind -in @('Quality', 'QualityPreview') -and $_.Operation -eq 'Install' -and $_.Result -in @('Succeeded', 'SucceededWithErrors', 'Installed') } | Select-Object -First 1
-    $lastFeature = $featSorted | Where-Object { $_.Kind -eq 'FeatureUpdate' } | Select-Object -First 1
-    $lastFeatureWu = $updSorted | Where-Object { $_.Kind -eq 'FeatureUpdate' -and $_.Result -in @('Succeeded', 'SucceededWithErrors') } | Select-Object -First 1
-    [object[]]$failedInWindow = @($updSorted | Where-Object { $_.Result -in @('Failed', 'Aborted') -and $null -ne $_.Date -and ($script:CurrentAllTime -or [datetime]$_.Date -ge $Since) })
-    [object[]]$uninstalls = @($updSorted | Where-Object { $_.Operation -eq 'Uninstall' })
-
-    return [PSCustomObject]@{
-        CurrentOs          = $current
-        FeatureHistory     = $featSorted
-        Updates            = $updSorted
-        Drivers            = $drvSorted
-        LastQuality        = $lastQuality
-        LastFeature        = $lastFeature
-        LastFeatureWu      = $lastFeatureWu
-        FailedInWindow     = $failedInWindow
-        Uninstalls         = $uninstalls
-        DefenderCount      = $defenderCount
-        DefenderLast       = $defenderLast
-    }
-}
+# The timeline itself is the shared component Toolkit-UpdateHistory (Get-ToolkitUpdateTimeline,
+# embedded above; it started here and moved to Powershell-sub-components- in 1.3.0). Its header
+# lists every read-only source it uses. This module only correlates it with the event triage.
 
 function Get-ChangeCorrelation {
     # Pairs each problem signature that STARTED inside the lookback window with the
@@ -4990,13 +5270,13 @@ function Confirm-EvdExportSpace {
     if ($isSystemDrive) {
         Write-Host '       This is the Windows drive. Filling it can stop updates and make Windows unstable.' -ForegroundColor Yellow
     }
-    $ok = Read-ToolkitTypedConfirmation -Word 'EXPORT' -Prompt ('Write the full .evtx + ZIP export to ' + $drive.Name + ' anyway') -Details @(
+    $ok = Read-ToolkitTypedConfirmation -Word 'CONTINUE' -Prompt ('Write the full .evtx + ZIP export to ' + $drive.Name + ' anyway') -Details @(
         ('Space needed: about ' + $needMb + ' MB; free now: ' + $freeMb + ' MB.'),
         'Anything else skips the .evtx copies and writes the CSV and AI report only (Mode 2).',
         'Tip: copy the script to a USB drive or another disk with more space and run it from there.'
     ) -NonInteractive ($env:EVD_NONINTERACTIVE -eq '1')
     if ($ok) {
-        if ($null -ne $Notes) { $Notes.Add('Low free space on ' + $drive.Name + ' (' + $freeMb + ' MB free, about ' + $needMb + ' MB needed); full export confirmed by typing EXPORT.') }
+        if ($null -ne $Notes) { $Notes.Add('Low free space on ' + $drive.Name + ' (' + $freeMb + ' MB free, about ' + $needMb + ' MB needed); full export confirmed by typing CONTINUE.') }
         return '1'
     }
     Write-Host '[INFO] Switching to Mode 2: CSV + AI report, no .evtx copies.' -ForegroundColor Cyan

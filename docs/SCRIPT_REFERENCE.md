@@ -1,4 +1,4 @@
-# Script reference (v2.6.0)
+# Script reference (v2.7.0)
 
 This page describes how `Invoke-EventViewerDiagnostics.cmd` and
 `Invoke-EventViewerDiagnostics-Compat.cmd` are put together. For what the tool does and
@@ -57,26 +57,28 @@ must not be edited in this repository.
 | --- | --- |
 | `Toolkit-ScrollbackReplay` | No-scroll screen during the run, then the whole session is replayed into normal scrollback so it can be copied |
 | `Toolkit-SessionGuards` | QuickEdit off, idle sleep blocked, both restored at exit; the `[SHIELD]` line |
-| `Toolkit-SafeHelpers` | `Get-ToolkitSafeProperty`, `Get-ToolkitItemCount`, `Invoke-ToolkitNativeCommand`, `Test-ToolkitAdministrator`, `Test-ToolkitInteractiveSession` |
+| `Toolkit-SafeHelpers` | `Get-ToolkitSafeProperty`, `Get-ToolkitItemCount`, `Invoke-ToolkitNativeCommand`, `Test-ToolkitAdministrator`, `Test-ToolkitInteractiveSession`, `Get-ToolkitRegistryItem` (reads the 64-bit registry view even from 32-bit PowerShell) |
 | `Toolkit-OutputDir` | `Resolve-ToolkitWritableDir`: script folder, then `%TEMP%`, then `%PUBLIC%\Documents` |
 | `Toolkit-SecureBootStatus` | `Get-ToolkitSecureBootState`: Secure Boot 2023 certificate status and verdict |
 | `Toolkit-MemoryCheck` | `Test-ToolkitFreeMemory -MinimumMB 512 -RecommendedMB 1024` |
 | `Toolkit-Activity` | Step lines, the live status line, the window title and taskbar progress |
-| `Toolkit-Confirm` | `Read-ToolkitTypedConfirmation` (the `EXPORT` prompt) |
+| `Toolkit-Confirm` | `Read-ToolkitTypedConfirmation` (the `CONTINUE` prompt for a low-space full export) |
+| `Toolkit-UpdateHistory` | `Get-ToolkitUpdateTimeline`, `Get-ToolkitUpdateKind`, `Repair-ToolkitProductName`: the update and change timeline (this tool wrote it first; it moved to the shared repository in 1.3.0) |
+| `Toolkit-PendingReboot` | `Get-ToolkitPendingReboot`: Component-Based Servicing (CBS), Windows Update, `pending.xml` and computer-rename restart signals; pending file renames are only counted |
 
 ### Tool modules
 
 | Module | Functions | Purpose |
 | --- | --- | --- |
-| 1. Run state | `Repair-EvdProductName`, `Get-EvdSecureBootState`, `Enter-EvdStep` | Detail level, lookback mode, step counter; corrects the registry "Windows 10" product name on Windows 11; reads Secure Boot state once per run |
-| 2. Host info and system context | `Get-HostEnvironmentInfo`, `Get-DetailedSystemProfile`, `Read-TimedChoice` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker, pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
+| 1. Run state | `Get-EvdSecureBootState`, `Enter-EvdStep` | Detail level, lookback mode, step counter; reads Secure Boot state once per run |
+| 2. Host info and system context | `Get-HostEnvironmentInfo`, `Get-DetailedSystemProfile`, `Read-TimedChoice`, `Read-EvdTimedChoiceCore` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker, pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
 | 3. Rating, noise filter, safe queries | `Get-EventImportanceRating`, `Test-IsBenignEventNoise`, `Show-TerminalOnlyErrorTranslations`, `Get-LogProviderLookup`, `Select-RegisteredProviders`, `Write-ProviderSkip`, `Invoke-SafeWinEventQuery`, `Get-SafeEventTimestamp`, `Get-SafeEventId`, `Get-SafeProviderName`, `Format-EventMessage`, `Add-TriagedEvent`, `Save-TriageCsv` | Per-provider rating (`5/5 [CRITICAL-P0]` to `2/5 [LOW-P3]`), known-noise filter, provider-scoped `Get-WinEvent` queries with a per-provider fallback |
 | 4. Triage engine | `Invoke-EventTriagePipeline` | The six checks listed in the README |
-| 5. Update and change timeline | `ConvertFrom-UnixInstallDate`, `Get-UpdateKind`, `Get-UpdateChangeTimeline`, `Get-ChangeCorrelation` | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
+| 5. Update and change timeline | `Get-ChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
 | 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
 | 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store, signed drivers, programs, update CSVs |
 | 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16 |
-| 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `EXPORT` confirmation |
+| 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
 ### Main entry
 
@@ -151,4 +153,4 @@ Tool), `Edge`, `MicrosoftProduct`, `Other`. `Source` is `WindowsUpdate`, `HotFix
 | `EVD_DETAIL_LEVEL` | `/Level1`-`/Level3` | Detail prompt default |
 | `EVD_NO_LOG` | `/NoLog` | No transcript |
 | `EVD_ALLOW_SCROLL` | `/AllowScroll` | Keep normal scrollback |
-| `TOOLKIT_CONFIRM` | you | Set to `EXPORT` to pre-approve the low-space full export in a `/NonInteractive` run |
+| `TOOLKIT_CONFIRM` | you | Set to `CONTINUE` to pre-approve the low-space full export in a `/NonInteractive` run |
