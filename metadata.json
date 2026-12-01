@@ -1,5 +1,5 @@
 {
   "name": "Windows Event Viewer & System Diagnostics Toolkit",
-  "description": "Documentation and source inspector for the cross-version Windows 10, Windows 11, and Windows Server 2016-2025 Event Viewer & System Diagnostics Toolkit (v2.5.0).",
+  "description": "Read-only event log diagnostic for Windows 10, Windows 11 and Windows Server 2016-2025. Exports a triage CSV, portable .evtx logs and an AI-ready report that lines up errors with recent updates and driver installs (v2.6.0).",
   "requestFramePermissions": []
 }

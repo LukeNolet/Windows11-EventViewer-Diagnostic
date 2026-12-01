@@ -92,20 +92,31 @@ export function analyzeScript(raw: string): ScriptAnalysis {
   ];
 
   const shortLabels: Record<string, string> = {
-    '1': 'Module 1: Guards',
-    '2': 'Module 2: Environment',
+    '1': 'Module 1: Run State',
+    '2': 'Module 2: System Context',
     '3': 'Module 3: Safe Queries',
     '4': 'Module 4: Triage Engine',
-    '5': 'Module 5: .evtx Exports',
-    '6': 'Module 6: Companion',
-    '7': 'Module 7: AI Report',
-    '8': 'Module 8: ZIP Packaging',
+    '5': 'Module 5: Update Timeline',
+    '6': 'Module 6: .evtx Exports',
+    '7': 'Module 7: Companion',
+    '8': 'Module 8: AI Report',
+    '9': 'Module 9: ZIP Packaging',
   };
 
+  let sawComponent = false;
   for (let i = Math.max(0, markerLine); i < lines.length; i += 1) {
     const line = lines[i];
     const modMatch = line.match(/^#\s*MODULE\s+(\d+)\s*:\s*(.+)$/);
-    if (modMatch) {
+    if (!sawComponent && /^#\s*>>>\s*COMPONENT\s+/.test(line)) {
+      // Shared components are copied verbatim from LukeNolet/Powershell-sub-components-
+      sawComponent = true;
+      anchors.push({
+        id: 'shared-components',
+        label: 'Shared Components (verbatim copies)',
+        shortLabel: 'Shared Components',
+        startLine: i + 1,
+      });
+    } else if (modMatch) {
       const num = modMatch[1];
       const title = toTitleCase(modMatch[2].trim());
       anchors.push({

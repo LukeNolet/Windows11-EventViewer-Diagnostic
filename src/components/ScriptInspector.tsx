@@ -154,7 +154,7 @@ export const ScriptInspector: React.FC<ScriptInspectorProps> = ({
           <div>
             <dt className="text-xs text-slate-500">PowerShell Functions</dt>
             <dd className="mt-1 text-sm font-semibold font-mono tabular-nums text-slate-900">
-              {analysis.functionNames.length} modular helpers
+              {analysis.functionNames.length} PowerShell functions
             </dd>
           </div>
           <div>
