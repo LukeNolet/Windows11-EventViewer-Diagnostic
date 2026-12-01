@@ -3287,7 +3287,7 @@ function Get-LogProviderLookup {
             if (-not [string]::IsNullOrEmpty([string]$name)) { [void]$set.Add([string]$name) }
         }
     } catch {}
-    return $set
+    return ,$set
 }
 
 function Select-RegisteredProviders {
