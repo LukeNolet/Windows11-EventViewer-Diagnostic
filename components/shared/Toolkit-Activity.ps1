@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.1
+# Version   : 1.0.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -45,6 +45,10 @@
 # writes the OEM code page; both are detected. The program is never killed:
 # if the script is stopped with Ctrl+C the program keeps running and a warning
 # says so.
+#
+# 1.0.2: arguments are quoted with the Windows (CommandLineToArgvW) rules, so a
+# value ending in a backslash ("C:\Mount Dir\") no longer swallows its closing
+# quote; an exit code that cannot be read is reported as -1, never as 0.
 #
 # Call Stop-ToolkitActivity in the outermost finally block, BEFORE
 # Exit-ToolkitSessionGuards, so the title and taskbar are restored first.
@@ -336,7 +340,26 @@ function ConvertTo-ToolkitArgumentString {
         $s = [string]$a
         if ($s.Length -eq 0) { $parts.Add('""'); continue }
         if ($s.IndexOfAny([char[]]@(' ', "`t", '"')) -ge 0) {
-            $s = '"' + $s.Replace('"', '\"') + '"'
+            # CommandLineToArgvW / C runtime rules: backslashes are literal unless they
+            # come before a quote. Before an embedded quote they are doubled and the
+            # quote is escaped; before the closing quote they are doubled.
+            $sb = New-Object System.Text.StringBuilder
+            [void]$sb.Append([char]34)
+            $bs = 0
+            foreach ($ch in $s.ToCharArray()) {
+                if ($ch -eq [char]92) { $bs++; continue }
+                if ($ch -eq [char]34) {
+                    [void]$sb.Append([char]92, (2 * $bs) + 1)
+                    [void]$sb.Append([char]34)
+                    $bs = 0
+                    continue
+                }
+                if ($bs -gt 0) { [void]$sb.Append([char]92, $bs); $bs = 0 }
+                [void]$sb.Append($ch)
+            }
+            if ($bs -gt 0) { [void]$sb.Append([char]92, 2 * $bs) }
+            [void]$sb.Append([char]34)
+            $s = $sb.ToString()
         }
         $parts.Add($s)
     }
@@ -534,7 +557,9 @@ function Invoke-ToolkitProcessWithActivity {
         }
 
         $proc.WaitForExit()
-        $exitCode = [int]$proc.ExitCode
+        # Never turn an unreadable exit code into 0 (success): keep -1 instead
+        $ec = $proc.ExitCode
+        if ($null -ne $ec) { $exitCode = [int]$ec }
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }

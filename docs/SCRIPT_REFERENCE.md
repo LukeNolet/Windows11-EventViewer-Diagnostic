@@ -28,7 +28,7 @@ All compatibility handling (Server Core detection, Reliability Monitor on Server
   `Set-StrictMode -Version 2.0`. No PowerShell 7-only syntax.
 - No temporary `.ps1` files: the launcher reads the lines after `#===PS1_START===` and
   runs them with `[ScriptBlock]::Create()`.
-- Native tools (`wevtutil`, `reagentc`, `pnputil`, `manage-bde`, `powercfg`, `tar`) run
+- Native tools (`wevtutil`, `reagentc`, `pnputil`, `powercfg`, `tar`) run
   through `Invoke-ToolkitNativeCommand`, so their error output never stops the script.
 - No `Write-Progress`. Progress is shown with the shared `Toolkit-Activity` component.
 - `reagentc /info` only. `reagentc /getrecoverysettings` is never run, because its output
@@ -71,13 +71,13 @@ must not be edited in this repository.
 | Module | Functions | Purpose |
 | --- | --- | --- |
 | 1. Run state | `Get-EvdSecureBootState`, `Enter-EvdStep` | Detail level, lookback mode, step counter; reads Secure Boot state once per run |
-| 2. Host info and system context | `Get-HostEnvironmentInfo`, `Get-DetailedSystemProfile`, `Read-TimedChoice`, `Read-EvdTimedChoiceCore` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker, pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
+| 2. Host info and system context | `Get-HostEnvironmentInfo`, `Format-EvdBitLockerSummary`, `Get-DetailedSystemProfile`, `Read-TimedChoice`, `Read-EvdTimedChoiceCore` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker (shared `Get-ToolkitBitLockerState`, no `manage-bde` text), pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
 | 3. Rating, noise filter, safe queries | `Get-EventImportanceRating`, `Test-IsBenignEventNoise`, `Show-TerminalOnlyErrorTranslations`, `Get-LogProviderLookup`, `Select-RegisteredProviders`, `Write-ProviderSkip`, `Invoke-SafeWinEventQuery`, `Get-SafeEventTimestamp`, `Get-SafeEventId`, `Get-SafeProviderName`, `Format-EventMessage`, `Add-TriagedEvent`, `Save-TriageCsv` | Per-provider rating (`5/5 [CRITICAL-P0]` to `2/5 [LOW-P3]`), known-noise filter, provider-scoped `Get-WinEvent` queries with a per-provider fallback |
 | 4. Triage engine | `Invoke-EventTriagePipeline` | The six checks listed in the README |
 | 5. Update and change timeline | `Get-ChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
 | 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
-| 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store, signed drivers, programs, update CSVs |
-| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16 |
+| 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
+| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-16; returns the scorecard and suspects, which `Show-EvdRunSummary` prints at the end of the run |
 | 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
 ### Main entry
@@ -87,7 +87,8 @@ must not be edited in this repository.
 3. Edition advisory, then the lookback, detail and export prompts.
 4. For Mode 1, the free-space check (`Confirm-EvdExportSpace`).
 5. `Start-ToolkitActivity` with 10 steps (Mode 1), 8 (Mode 2) or 6 (Mode 3).
-6. Triage, then the exports for the chosen mode.
+6. Triage, then the exports for the chosen mode; Mode 1 and 2 end with the health scorecard in the console.
+7. `finally`: a run stopped by Ctrl+C prints `[CANCELLED]` and exits with 1; then the transcript stops, the guards are restored and the session is replayed.
 7. `finally`: stop the activity indicator, stop the transcript, restore the session
    guards and replay the output, then wait for ENTER or ESC.
 

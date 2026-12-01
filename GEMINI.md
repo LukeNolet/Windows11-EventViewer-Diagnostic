@@ -68,6 +68,13 @@ site root, so the PDF exists only once.
    both `.cmd` headers, `package.json`, `metadata.json`, `index.html`, the README badge,
    and a new `CHANGELOG.md` entry. Then run `node tools/sync-launcher.mjs --sums`.
 
+9. README.md documents every feature, prompt, console output, report section, output
+   file and exit code. Nothing the tool does may be undocumented: a change that adds or
+   changes behaviour updates README.md (and the guide) in the same pull request.
+10. The end-of-run console scorecard (`Show-EvdRunSummary`) prints the `Scorecard` and
+    `Suspects` that `Write-UnifiedAiDiagnosticReport` returns, so it always matches
+    SECTION 0. Never build a second scorecard.
+
 ## The [AI_INSTRUCTIONS] block in the report
 
 The report's instructions are a here-string inside `Write-UnifiedAiDiagnosticReport`.

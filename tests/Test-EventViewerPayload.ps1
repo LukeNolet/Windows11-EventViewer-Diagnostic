@@ -6,6 +6,8 @@
 #   - update title classification (Get-ToolkitUpdateKind, shared Toolkit-UpdateHistory)
 #   - change correlation (Get-ChangeCorrelation)
 #   - the AI report: quick facts, instructions and all 17 sections are written
+#   - the end-of-run scorecard, old crash dumps (info only), the BitLocker summary line
+#     and the CSV encoding (Excel needs a BOM, PowerShell 7 must ask for utf8BOM)
 # Usage: powershell -NoProfile -File tests\Test-EventViewerPayload.ps1
 # ============================================================================
 param(
@@ -97,10 +99,43 @@ try {
     Assert-True ($r.WarnFlags -ge 1) 'failed update raises a warning flag'
     $nonAscii = @($report.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count
     Assert-True ($nonAscii -eq 0) 'report text is plain ASCII'
+    Assert-True ((Get-ToolkitItemCount $r.Scorecard) -eq 11) 'report result carries the 11 scorecard lines for the console summary'
+    Assert-True ($null -ne $r.Suspects) 'report result carries the suspects list'
+    Show-EvdRunSummary -AiResult $r -TriagedCount 6
+    Assert-True $true 'end-of-run scorecard prints without error'
+
+    # An old crash dump is listed but does not raise a flag; a dump inside the window does
+    $oldDump = [PSCustomObject]@{ DumpType = 'Minidump'; Name = 'old.dmp'; FullPath = 'C:\Windows\Minidump\old.dmp'; SizeMB = 1; CreationTime = $now.AddDays(-200).ToString('yyyy-MM-dd HH:mm:ss'); LastWriteTime = $now.AddDays(-200).ToString('yyyy-MM-dd HH:mm:ss') }
+    $comp.DumpRows = @($oldDump)
+    $r2 = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    Assert-True ($r2.WarnFlags -eq $r.WarnFlags -and (@($r2.Scorecard)[1] -like '*[INFO]*older dump*')) ('old dump is information only: ' + @($r2.Scorecard)[1])
+    $newDump = [PSCustomObject]@{ DumpType = 'Minidump'; Name = 'new.dmp'; FullPath = 'C:\Windows\Minidump\new.dmp'; SizeMB = 1; CreationTime = $now.AddDays(-1).ToString('yyyy-MM-dd HH:mm:ss'); LastWriteTime = $now.AddDays(-1).ToString('yyyy-MM-dd HH:mm:ss') }
+    $comp.DumpRows = @($newDump, $oldDump)
+    $r3 = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    Assert-True ($r3.WarnFlags -eq ($r.WarnFlags + 1) -and (@($r3.Scorecard)[1] -like '*[WARN]*1 dump file(s) in window (+1 older)*')) ('dump inside the window warns: ' + @($r3.Scorecard)[1])
 } catch {
     Assert-True $false ('report generation threw: ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
 } finally {
     if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force }
+}
+
+# 4. BitLocker summary line (shared Toolkit-BitLockerStatus result, no manage-bde text)
+$bl = [PSCustomObject]@{ MountPoint = 'C:'; Found = $true; ProtectionOn = $false; Protection = 'Suspended'; ConversionStatus = 'FullyEncrypted'; EncryptionPercent = 100; SuspendCount = 1; KeyProtectors = @('TPM', 'RecoveryPassword'); HasRecoveryPassword = $true; HasPreBootPin = $false; RequiresBootInput = $false; Source = 'Win32_EncryptableVolume'; Error = '' }
+$blText = Format-EvdBitLockerSummary -State $bl
+Assert-True ($blText -like 'C: Protection=Suspended | FullyEncrypted 100% | KeyProtectors=TPM, RecoveryPassword | ResumesAfter=1 restart(s)*') ('BitLocker summary: ' + $blText)
+$blText = Format-EvdBitLockerSummary -State ([PSCustomObject]@{ Found = $false; Error = 'Access denied' })
+Assert-True ($blText -like 'Unknown*Access denied*') ('BitLocker summary when not readable: ' + $blText)
+
+# 5. CSV encoding: Excel needs a UTF-8 BOM
+$csvPath = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_' + [Guid]::NewGuid().ToString('N') + '.csv')
+try {
+    $one = [System.Collections.Generic.List[object]]::new()
+    $one.Add([PSCustomObject]@{ Category = 'T'; Message = ('Fehler ' + [char]0x00FC + 'ber') })
+    Save-TriageCsv -Events $one -Path $csvPath
+    $b = [System.IO.File]::ReadAllBytes($csvPath)
+    Assert-True ($b.Length -gt 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) ('triage CSV starts with a UTF-8 BOM (encoding ' + $script:EvdCsvEncoding + ')')
+} finally {
+    if (Test-Path -LiteralPath $csvPath) { Remove-Item -LiteralPath $csvPath -Force }
 }
 
 Write-Host ''

@@ -5,15 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
-## [Unreleased]
+## [2.7.1] - 2026-12-01
+
+Ultra-deep recheck of the whole payload and the shared parts.
 
 ### Added
+- **The health scorecard is printed at the end of the run** (Mode 1 and 2): overall
+  health, the 11 areas of SECTION 0 and the top suspects. Before, the console only
+  showed the overall health line and the scorecard was only inside the report.
+- README: new sections "What you see in the console", "How events are rated" and "The
+  report and the health scorecard" (every section 0-16), output folder fallback, CSV
+  encoding and the full exit-code list. The guide and GEMINI.md describe the scorecard;
+  GEMINI.md rule 9: nothing the tool does may be undocumented.
+- Tests: console scorecard, crash dumps inside and outside the window, BitLocker summary
+  line and the CSV byte order mark.
+
+### Fixed
+- **BitLocker on non-English Windows**: the status was read by matching the English
+  `manage-bde` text `Protection Status:`, so on other languages SECTION 1 and scorecard
+  area 10 said "Unknown / Not Installed". The tool now uses the shared
+  `Toolkit-BitLockerStatus` component (Win32_EncryptableVolume) and shows protection,
+  encryption percent, key protectors and a pending restart count for a suspension.
+- **Driver store on non-English Windows**: `pnputil /enum-drivers` labels are translated,
+  so SECTION 13 showed 0 packages with an `[OK]`. `Get-WindowsDriver -Online` is used
+  first; when only translated pnputil output is available the console and notes say so.
+- **Old crash dumps no longer raise a warning**: any `.dmp` file on disk, even one from
+  months ago, set scorecard area 2 to `[WARN]` and the banner to ATTENTION NEEDED. Only
+  dumps written inside the lookback window warn now; older ones are `[INFO]`.
+- **CSV files under PowerShell 7 had no byte order mark** (`-Encoding UTF8` means no BOM
+  there), so Excel garbled accented and non-Latin event text. CSVs use `utf8BOM` on
+  PowerShell 7.
+- **Ctrl+C** ended the run silently with exit code 0 in the summary line; it now prints
+  `[CANCELLED]`, the activity line says cancelled, and the exit code is 1.
+
+### Changed
+- Shared components from Powershell-sub-components 1.3.5: `Toolkit-Activity` 1.0.2,
+  `Toolkit-SessionGuards` 1.0.1, `Toolkit-OutputDir` 1.0.1 (USB drive root), the launcher
+  block (UTF-8 crash replay, Ctrl+C exit code 1, Constrained Language Mode message), and
+  the new `Toolkit-BitLockerStatus` 1.1.1.
+
+### Added (drift check, merged after 2.7.0)
 - `tools/check-shared-drift.mjs` from Powershell-sub-components 1.3.4, run by the
   updated `verify-toolkit.yml`: CI checks out the shared repository and fails if any
   shared component, the launcher block, a check script, the workflow or
   `.gitattributes` differs from it.
 
-### Changed
+### Changed (merged after 2.7.0)
 - `.gitattributes` replaced with the shared copy (adds the language-bar comment).
 
 ## [2.7.0] - 2026-12-01

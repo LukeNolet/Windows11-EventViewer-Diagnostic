@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.7.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.7.1-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -59,7 +59,9 @@ run time.
      retained history.
    - Detail level: Level 3 (most detail), **Level 2** (default) or Level 1 (summary).
    - Export mode: **[1] full bundle** (default), [2] CSV and report, [3] console only.
-4. Read the console summary. The report opens in Notepad when the run finishes.
+4. Read the health scorecard printed at the end (overall health, 11 areas and the top
+   suspects; see [The report and the health scorecard](#the-report-and-the-health-scorecard)).
+   The full report opens in Notepad when the run finishes.
 
 While it runs, each stage prints a step line such as
 `[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)`, a status line
@@ -92,7 +94,10 @@ Invoke-EventViewerDiagnostics.cmd /AllTime /Level3 /NoLog
 ### Exit codes
 
 `0` finished (findings are in the report), `1` error, not elevated, PowerShell older
-than 5.1 or cancelled, `2` blocked because the Windows Event Log service is not running.
+than 5.1, PowerShell in Constrained Language Mode, or cancelled (including Ctrl+C), `2`
+blocked because the Windows Event Log service is not running. If UAC elevation is
+needed, the first window exits with `0` after starting the elevated copy; the elevated
+window reports the real result.
 
 ## What it checks
 
@@ -127,6 +132,101 @@ It then lists the problem signatures that first appeared within 72 hours after a
 and compares the daily error rate before and after each recent update. These are leads
 to check, not proof of cause.
 
+## What you see in the console
+
+In order, a run shows:
+
+1. A `[SHIELD]` line: the console host (Windows Terminal or Console Host), whether
+   QuickEdit is off (a stray click cannot pause the run), whether sleep is blocked, and
+   whether the no-scroll screen is on. All of these are restored at the end.
+2. The edition banner, the transcript path (`logs\Invoke-EventViewerDiagnostics_<date_time>.log`
+   unless `/NoLog`) and, if you run the edition meant for another Windows version, an
+   `[INFO]` advisory (the run continues and gives the same results).
+3. A free-memory line (`[PASS]`, `[WARN]` or `[INFO]`; it never stops the run).
+4. The three prompts. ENTER takes the default, other keys are ignored, and each prompt
+   picks its default after 30 seconds. While a prompt waits, the window title and the
+   taskbar button show `WAITING FOR INPUT`.
+5. For Mode 1, a free-space check. If the export would leave less than 2 GB (or 5% of
+   the drive) free, you type `CONTINUE` to go on; anything else switches to Mode 2.
+6. One numbered step line per stage, for example
+   `[06:35:18] Step 8 of 10: Writing the AI diagnostic report (17 sections)`, with a live
+   status line under it, and the findings of each check (`[PASS]`, `[WARN]`, `[ALERT]`,
+   `[SKIP]` when the event provider does not exist on this Windows, `[BLOCKED]`).
+   Detail Level 1, 2 or 3 sets how many events each check prints and how long each
+   message may be.
+7. A Terminal-Only Error Reference: plain-English meanings of the event IDs and error
+   codes that were found (for example `0x800F0922`). It is not written to the CSV.
+8. `[CHANGE]` lines for problems that started within 72 hours after an update or driver
+   install (time match only).
+9. For Mode 1 and 2, the companion data lines and then the **health scorecard**: the
+   overall health line, the same 11 areas as SECTION 0 of the report, the top suspects
+   and the number of triaged CSV rows per priority. Mode 3 has no report, so it ends
+   after the checks without a scorecard.
+10. Where the report, CSV and ZIP were saved. The report opens in Notepad (not on Server
+    Core and not in `/NonInteractive` runs).
+
+While it runs, the window title shows a heartbeat such as
+`[/ RUNNING 03:12 8/10 70%] Event Viewer Diagnostic - Writing the AI diagnostic report`,
+and in Windows Terminal the tab and taskbar show progress. At the end the normal screen
+comes back and the whole session is printed again so you can scroll up and copy it; the
+window then waits for ENTER or ESC. If PowerShell is closed or crashes during the run,
+the launcher still prints the captured output. Ctrl+C stops the run, prints
+`[CANCELLED]` and exits with code `1`; an unzipped `EventViewer_Diagnostics_<date_time>`
+folder may be left behind.
+
+### How events are rated
+
+Each event gets a priority. Event IDs are matched together with their provider.
+
+| Priority | Examples |
+| --- | --- |
+| `[CRITICAL-P0]` 5/5 | Kernel-Power 41, EventLog 6008, BugCheck 1001, WHEA-Logger 18, disk 7/51/129/153, NTFS 55/98, Eventlog 1102, TPM-WMI 1801, any Critical-level event, BitLocker events |
+| `[HIGH-P1]` 4/5 | Application Error 1000, Application Hang 1002, WER 1001, service failures 7000/7001/7023/7031/7034, WHEA corrected errors, display and network driver errors |
+| `[MEDIUM-P2]` 3/5 | Other errors and warnings, planned restarts (1074) |
+| `[LOW-P3]` 2/5 | Everything else |
+
+Known background noise is counted (SECTION 2) but not listed as a finding: DCOM 10016,
+DeviceSetupManager 131/200/201/202 warnings, Software Protection (SPP) warnings and
+Time-Service 129/134 warnings.
+
+## The report and the health scorecard
+
+`AI_Noteworthy_Events_Report.txt` (Mode 1 and 2) is plain ASCII text:
+
+- A header with the **overall health**: `HEALTHY`, `ATTENTION NEEDED (n Warning)` or
+  `CRITICAL ISSUES FOUND (n Critical, n Warning)`.
+- `[QUICK FACTS]`: Windows version and how long it has been installed, last feature and
+  quality update, update problems, uptime, Fast Startup, power plan, pending restart,
+  linked changes and the top 3 suspects.
+- `[AI_INSTRUCTIONS]`: how an AI assistant should read the report (see below).
+- SECTION 0 to 16:
+
+| Section | Content |
+| --- | --- |
+| 0 | **Health scorecard** with 11 areas, each `[OK]`, `[INFO]`, `[WARN]` or `[CRITICAL]`: hardware (WHEA), crashes and dumps, disk / SMART / free space, app crashes, Windows Update and Setup, Secure Boot 2023 and TPM, devices in error, general error volume, pending restart and failed automatic services, BitLocker, updates and changes. Then the numbered **top root-cause suspects**. |
+| 1 | System snapshot: edition, Windows build, PowerShell, uptime, model and SKU, BIOS, CPU and a CPU clock sample, power plan, Fast Startup, RAM, BitLocker (protection, encryption, key protectors), pending restart and its reasons, fixed drives with free space, GPUs and driver versions, stopped automatic services |
+| 2 | Event counts by priority and severity, noise suppressed, per-check statistics |
+| 3 | Top recurring error providers in System and Application |
+| 4 | Event signatures (provider + ID) with counts, rating and first and last time |
+| 5 | Every triaged event, newest first |
+| 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency) |
+| 7 | Devices in error or degraded state |
+| 8 | Crash dump files (names, sizes, dates; not the dumps) |
+| 9 | Secure Boot 2023 certificate values and `reagentc /info` |
+| 10 | Reliability Monitor records |
+| 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs, 11-D driver installs, 11-E change correlation and daily error rates before and after each update |
+| 12 | CBS.log `[SR]` and dism.log lines with errors or repairs |
+| 13 | Third-party driver packages in the driver store |
+| 14 | Devices and the driver version each one uses |
+| 15 | Installed programs with install dates |
+| 16 | `.evtx` export results and every collection note or warning from the run |
+
+A scorecard area turns `[WARN]` or `[CRITICAL]` only on real evidence inside the
+lookback window. For example, crash dump files older than the window are listed in
+SECTION 8 and shown as `[INFO]`, and a Secure Boot 2023 update that has not started yet
+is `[INFO]` (Windows Update applies it). The same scorecard and suspects are printed in
+the console at the end of the run.
+
 ## Output
 
 Mode 1 writes `EventViewer_Diagnostics_<date_time>.zip` and a copy of the report next to
@@ -148,11 +248,15 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 | `companion\secure_boot_servicing.csv` | Secure Boot 2023 certificate status and verdict |
 | `companion\winre_status.txt` | `reagentc /info` (Windows Recovery Environment status only) |
 | `companion\cbs_sr_tail.txt`, `companion\dism_log_tail.txt` | Recent Component-Based Servicing (CBS) and DISM log errors |
-| `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Driver store and in-use driver versions |
+| `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Third-party driver packages (`Get-WindowsDriver -Online`, `pnputil /enum-drivers` as fallback) and in-use driver versions |
 | `companion\installed_programs.csv` | Installed programs from the Uninstall registry keys |
 
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
-copies. Mode 3 writes nothing.
+copies. Mode 3 writes nothing (except the transcript in `logs\`, unless `/NoLog`).
+
+Files go next to the script. If that folder is read-only, they go to `%TEMP%`, then
+`%PUBLIC%\Documents`, and a `[WARN]` line says where. CSV files are UTF-8 with a byte
+order mark, so Excel shows accented and non-Latin event text correctly.
 
 ### Using the report with an AI assistant
 
@@ -167,7 +271,7 @@ Learn, Microsoft Support and the PC maker's support pages as sources.
 Each `.cmd` file is a short batch launcher followed by an embedded PowerShell script
 after the line `#===PS1_START===`. The launcher is the shared LAUNCHER v1 block, and the
 console guards, running indicator, typed confirmation, memory check, output folder
-helper, safe helpers, Secure Boot check, update timeline and pending-restart check are
+helper, safe helpers, Secure Boot check, BitLocker check, update timeline and pending-restart check are
 verbatim copies of the shared components in
 [LukeNolet/Powershell-sub-components-](https://github.com/LukeNolet/Powershell-sub-components-).
 The copies live in [`components/shared/`](components/shared/) and are pasted into both
@@ -190,8 +294,9 @@ Every pull request runs:
 - `node tools/sync-components.mjs --check`: the copies pasted into both `.cmd` files
   match `components/shared/`.
 - `node tools/check-editions.mjs`: the Main and Compat payloads are identical.
-- `tests/Test-EventViewerPayload.ps1`: update classification, change correlation and a
-  full report built from sample data, on Windows PowerShell 5.1 (64-bit and 32-bit),
+- `tests/Test-EventViewerPayload.ps1`: update classification, change correlation, a
+  full report built from sample data, the console scorecard, crash dumps inside and
+  outside the window, the BitLocker summary line and the CSV byte order mark, on Windows PowerShell 5.1 (64-bit and 32-bit),
   PowerShell 7 on Windows and PowerShell 7 on Linux.
 - `tools/Test-ToolkitLaunchers.ps1`: `/?` help and payload parsing on Windows.
 - `npm test`, `npm run lint` and `npm run build` for the documentation viewer in `src/`.
@@ -227,6 +332,10 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Command prompt (Cmd. exe) command-line string limitation](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation) - Microsoft Learn: batch line length limit.
 - [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: supported PowerShell versions.
 - [Registry Redirector](https://learn.microsoft.com/en-us/windows/win32/winprog64/registry-redirector) - Microsoft Learn: a 32-bit process sees `HKLM\Software` through `Wow6432Node`, so the Windows version and pending-restart keys are read from the 64-bit view.
+- [Get-WindowsDriver](https://learn.microsoft.com/en-us/powershell/module/dism/get-windowsdriver) - Microsoft Learn: third-party driver packages in SECTION 13 (without `-All` only third-party drivers are listed).
+- [GetProtectionStatus method of the Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/getprotectionstatus-win32-encryptablevolume) - Microsoft Learn: BitLocker protection status in SECTION 1 (shared Toolkit-BitLockerStatus).
+- [Export-Csv](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/export-csv) - Microsoft Learn: `utf8BOM` encoding for CSV files under PowerShell 7.
+- [about_Language_Modes](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes) - Microsoft Learn: the launcher stops with a plain message in Constrained Language Mode.
 - [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
 
 ## License
