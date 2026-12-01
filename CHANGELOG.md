@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.9.0] - 2026-12-01
+
+Old errors are matched to the updates, drivers and programs that most likely fixed them.
+
+### Added
+- **`AfterLastSeen:` line in SECTION 4** for every QUIET or HISTORICAL signature: the
+  Windows updates, driver installs and program installs or updates recorded after it
+  last occurred, closest first, with a program whose name appears in the event text
+  listed first and marked `[named in event text]`. Says so when nothing changed. New
+  helpers `Get-EvdChangeList` and `Get-EvdChangesAfter`; Defender definition updates,
+  MSRT, Edge and failed updates are left out.
+- **AI instructions rule 2, "Resolved by a later change"**: before any fix for an old
+  item the AI reads `AfterLastSeen:` and cross-checks SECTION 11-B, 11-D, 15 and 11-E.
+  A related change with no recurrence since is reported as "likely resolved by <change>
+  on <date>", any later change as "probably resolved by later updates", and no fix is
+  suggested. The instructions explain that program dates are date-only, set by the
+  installer, and miss Store apps. The ignore list names the change that most likely
+  resolved each historical item.
+- README source: Windows Installer Properties for the Uninstall Registry Key.
+- Tests for the change list, name matching and the new report line.
+
+### Changed
+- `Get-ChangeCorrelation` builds its change list with `Get-EvdChangeList` (same changes
+  as before, no programs).
+
 ## [2.8.0] - 2026-12-01
 
 The AI no longer recommends repairs for problems that have already stopped.

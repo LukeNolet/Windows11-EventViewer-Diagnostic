@@ -75,6 +75,7 @@ must not be edited in this repository.
 | 3. Rating, noise filter, safe queries | `Get-EventImportanceRating`, `Test-IsBenignEventNoise`, `Show-TerminalOnlyErrorTranslations`, `Get-LogProviderLookup`, `Select-RegisteredProviders`, `Write-ProviderSkip`, `Invoke-SafeWinEventQuery`, `Get-SafeEventTimestamp`, `Get-SafeEventId`, `Get-SafeProviderName`, `Format-EventMessage`, `Add-TriagedEvent`, `Save-TriageCsv` | Per-provider rating (`5/5 [CRITICAL-P0]` to `2/5 [LOW-P3]`), known-noise filter, provider-scoped `Get-WinEvent` queries with a per-provider fallback |
 | 4. Triage engine | `Invoke-EventTriagePipeline` | The six checks listed in the README |
 | 5. Update and change timeline | `Get-ChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
+| 5A. Change list | `Get-EvdChangeList`, `Get-EvdChangesAfter` | One dated list of Windows versions, successful updates, driver installs and (for the report) programs with an install date; the changes after a signature stopped, with programs named in the event text first. `Get-ChangeCorrelation` uses the same list without programs |
 | 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
 | 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
 | 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures and SECTION 12 log lines |
@@ -100,12 +101,12 @@ must not be edited in this repository.
 | Part | Content | Time filter tag |
 | --- | --- | --- |
 | `[QUICK FACTS]` | Windows version and build, last feature and quality update, update problems, uptime and power settings, changes linked to new problems, top 3 suspects | |
-| `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, current or historical (recency labels and the repair gate for SFC, DISM, CHKDSK and resets), evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
+| `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, current or historical (recency labels, resolved by a later update / driver / program change, and the repair gate for SFC, DISM, CHKDSK and resets), evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
 | SECTION 0 | Scorecard (11 areas) and top suspects | Whole window |
 | SECTION 1 | System context: model, SKU, BIOS, CPU and clock sample, power plan, Fast Startup, RAM, disks, GPU, BitLocker, pending restart, services | NO |
 | SECTION 2 | Event counts, severity, filtered noise | Whole window |
 | SECTION 3 | Top error providers | Whole window |
-| SECTION 4 | Deduplicated event signatures, each with a `Recency:` line (`Get-EvdRecency`) | YES |
+| SECTION 4 | Deduplicated event signatures, each with a `Recency:` line (`Get-EvdRecency`); QUIET and HISTORICAL ones also get `AfterLastSeen:`, the updates, drivers and programs recorded after they stopped (`Get-EvdChangeList`, `Get-EvdChangesAfter`) | YES |
 | SECTION 5 | Event timeline, newest first | YES |
 | SECTION 6 | Storage and SMART counters | NO |
 | SECTION 7 | Devices in error | NO |

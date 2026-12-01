@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.8.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.9.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -215,7 +215,7 @@ Time-Service 129/134 warnings.
 | 1 | System snapshot: edition, Windows build, PowerShell, uptime, model and SKU, BIOS, CPU and a CPU clock sample, power plan, Fast Startup, RAM, BitLocker (protection, encryption, key protectors), pending restart and its reasons, fixed drives with free space, GPUs and driver versions, stopped automatic services |
 | 2 | Event counts by priority and severity, noise suppressed, per-check statistics |
 | 3 | Top recurring error providers in System and Application |
-| 4 | Event signatures (provider + ID) with counts, rating, first and last time and a `Recency:` line (see [Current or historical](#current-or-historical-recency-labels)) |
+| 4 | Event signatures (provider + ID) with counts, rating, first and last time and a `Recency:` line; signatures that have stopped also get an `AfterLastSeen:` line (see [Current or historical](#current-or-historical-recency-labels)) |
 | 5 | Every triaged event, newest first |
 | 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency) |
 | 7 | Devices in error or degraded state |
@@ -257,6 +257,30 @@ Recency: Status=HISTORICAL | LastSeen=2026-10-02 14:10 (60d ago) | Pattern=one-o
 | `Pattern` | `one-off` (1 entry), `single day` (several on one day) or `recurring on N days` |
 | `ActiveDays` | Number of different days with an entry |
 | `SinceLastBoot` | Entries after the last boot (`unknown` if the boot time could not be read). With Fast Startup on, only Restart resets the boot time. |
+
+Every `QUIET` or `HISTORICAL` signature also gets an `AfterLastSeen:` line: the changes
+the PC recorded **after** that signature last occurred, so an old error can be matched to
+the update, driver or program change that most likely fixed it:
+
+```
+AfterLastSeen  : 3 change(s) since it stopped: 2026-10-04 Program Contoso Photo Studio 5.1 installed or updated (+1.4d) [named in event text]; 2026-10-08 2026-10 Cumulative Update for Windows 11 ... (KB...) (+5.2d); ...
+```
+
+- Changes counted: Windows feature updates, successful quality, preview, .NET, servicing
+  stack and driver updates from the update history, successful driver installs, and
+  programs whose `InstallDate` is known (SECTION 15). Failed updates, MSRT, Edge and the
+  daily Microsoft Defender definition updates are left out.
+- A program counts from the same day it was last seen, because its date has no time. For
+  Windows Installer programs `InstallDate` is the last time the product was serviced
+  (patched or repaired), otherwise the install date; other installers may never change
+  it, and Microsoft Store apps are not listed.
+- `[named in event text]` marks a program whose name word (4 or more letters, not a
+  vendor or generic word such as Microsoft, Windows, Intel or Driver) appears in the
+  event text, for example `photostudio.exe` for Contoso Photo Studio. These are listed
+  first, then the changes closest to when the signature stopped, up to 4; the rest are
+  counted and found in SECTION 11 and 15.
+- `no update, driver or program change recorded since it stopped` means the cause went
+  away without a recorded change, or it was a one-off.
 
 The thresholds (2 and 7 days) are guidance for the AI, not a verdict. The scorecard in
 SECTION 0 and the counts in SECTION 2 and 3 still cover the whole lookback window, so the
@@ -308,8 +332,17 @@ recommending fixes for problems that have already stopped:
   and one-off findings go to the ignore list as "past, not recurring" unless they match
   the symptom in time or live data (SMART, devices in error, Secure Boot, drivers) shows
   the fault is still there.
-- Errors that stopped after an update, a driver install, a restart or a repair are
-  reported as most likely fixed by it.
+- **Resolved by a later change:** before any fix for a `QUIET` or `HISTORICAL` item, the
+  assistant reads its `AfterLastSeen:` line and cross-checks SECTION 11 (updates and
+  drivers), 15 (programs) and 11-E (error rate before and after each update). A related
+  change after it stopped (an update for that Windows component, a newer driver for
+  that device, a new version of the app, best of all one `[named in event text]`) with
+  no recurrence since is reported as "likely resolved by <change> on <date>". Any later
+  change without a clear link is reported as "probably resolved by later updates". In
+  both cases no fix is suggested. An error that is still `ONGOING` after the newest
+  update or driver for its component was not fixed by it.
+- Program dates are treated with care: they are date-only, set by the installer, and
+  Store apps are missing, so a missing program change is not proof that nothing changed.
 - CBS.log keeps the `[SR]` lines of every earlier System File Checker (SFC) run.
   `Repairing` is also logged when a file is only checked, and `Repaired file` means that
   run fixed it. Only `Cannot repair member file` lines from the newest run may show
@@ -320,7 +353,8 @@ recommending fixes for problems that have already stopped:
   repair. Otherwise the answer says "No repair needed" and at most offers a read-only
   check: `sfc /verifyonly` or `DISM /Online /Cleanup-Image /CheckHealth`.
 - The verdict lists current findings only and says "no action needed" when nothing is
-  ongoing; each finding shows its status and last-seen date.
+  ongoing; each finding shows its status and last-seen date. The ignore list gives each
+  historical item its last-seen date and the change that most likely resolved it.
 
 ## How the scripts are built
 
@@ -396,6 +430,7 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Repair a Windows Image](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/repair-a-windows-image?view=windows-11) - Microsoft Learn: DISM `/CheckHealth`, `/ScanHealth` and `/RestoreHealth`, used in the repair gate of the AI instructions.
 - [Analyze log file entries that SFC.exe generates](https://learn.microsoft.com/en-us/troubleshoot/windows-client/installing-updates-features-roles/analyze-sfc-program-log-file-entries) - Microsoft Learn: `[SR]` lines from every SFC run stay in CBS.log, `Repairing` is also logged when a file is only verified, and the `Repaired file` / `Cannot repair member file` outcomes (SECTION 12).
 - [CBS.log file contains entries that some files aren't repaired after you successfully run the SFC utility](https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/cbs-log-file-record-entries-not-repaired-run-sfc) - Microsoft Learn: `Cannot repair member file` can be logged for an unprotected file while SFC reports success.
+- [Windows Installer Properties for the Uninstall Registry Key](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key) - Microsoft Learn: `InstallDate` is the last time the product was serviced (patch or repair), otherwise the install date; used for program changes in `AfterLastSeen:`.
 - [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
 
 ## License

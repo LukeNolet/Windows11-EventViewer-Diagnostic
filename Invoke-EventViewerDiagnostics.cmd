@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Main - 25H2 & Newer)
 :: File    : Invoke-EventViewerDiagnostics.cmd
-:: Version : 2.8.0
+:: Version : 2.9.0
 :: Target  : Windows 11 25H2 and Newer (OS Build 26200+)
 :: Note    : For Windows 11 24H2 & older, Windows 10, or Windows Server
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
@@ -13,7 +13,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
-set "TOOL_VERSION=2.8.0"
+set "TOOL_VERSION=2.9.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -3925,6 +3925,101 @@ function Invoke-EventTriagePipeline {
 # embedded above; it started here and moved to Powershell-sub-components- in 1.3.0). Its header
 # lists every read-only source it uses. This module only correlates it with the event triage.
 
+# ============================================================================
+# MODULE 5A: CHANGE LIST (UPDATES, DRIVERS, PROGRAMS) AND "CHANGED SINCE IT STOPPED"
+# ============================================================================
+# Get-EvdChangeList : one dated list of the changes this PC recorded: Windows
+#                     versions, successful updates (not MSRT / Edge / Other),
+#                     successful driver installs and, with -Programs, programs
+#                     whose Uninstall-key InstallDate is known (install or last
+#                     update, when the installer records it; date only).
+#                     -SkipDefender leaves out the daily Defender definitions.
+function Get-EvdChangeList {
+    param(
+        [Parameter(Mandatory = $false)]
+        $Timeline = $null,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$Programs = @(),
+        [switch]$SkipDefender
+    )
+    $changes = [System.Collections.Generic.List[object]]::new()
+    if ($null -ne $Timeline) {
+        foreach ($f in @(Get-ToolkitSafeProperty -InputObject $Timeline -PropertyName 'FeatureHistory' -DefaultValue @())) {
+            if ($null -eq $f -or $null -eq $f.Date -or $f.Kind -eq 'OriginalInstall') { continue }
+            $changes.Add([PSCustomObject]@{ Date = [datetime]$f.Date; DateOnly = $false; Kind = $f.Kind; Name = ''; Label = ('Windows ' + $f.ToVersion + ' (build ' + $f.ToBuild + ')' + $(if ($f.FromVersion) { ' from ' + $f.FromVersion } else { '' })) })
+        }
+        foreach ($u in @(Get-ToolkitSafeProperty -InputObject $Timeline -PropertyName 'Updates' -DefaultValue @())) {
+            if ($null -eq $u -or $null -eq $u.Date) { continue }
+            if ($u.Kind -in @('MSRT', 'Edge', 'Other') -or $u.Result -in @('Failed', 'Aborted', 'NotStarted', 'InProgress')) { continue }
+            if ($SkipDefender -and $u.Kind -eq 'Defender') { continue }
+            $lbl = $(if ($u.KB) { $u.KB + ' ' } else { '' }) + $u.Kind + $(if ($u.Operation -eq 'Uninstall') { ' (uninstalled)' } else { '' })
+            if ($u.Source -eq 'WindowsUpdate') { $lbl = $u.Title }
+            $changes.Add([PSCustomObject]@{ Date = [datetime]$u.Date; DateOnly = $false; Kind = $u.Kind; Name = ''; Label = $lbl })
+        }
+        foreach ($d in @(Get-ToolkitSafeProperty -InputObject $Timeline -PropertyName 'Drivers' -DefaultValue @())) {
+            if ($null -eq $d -or $null -eq $d.Date -or -not $d.Succeeded) { continue }
+            $changes.Add([PSCustomObject]@{ Date = [datetime]$d.Date; DateOnly = $false; Kind = 'DriverInstall'; Name = [string]$d.Device; Label = ('Driver ' + $d.Driver + $(if ($d.Version) { ' ' + $d.Version } else { '' }) + $(if ($d.Provider) { ' (' + $d.Provider + ')' } else { '' })) })
+        }
+    }
+    foreach ($pr in @($Programs)) {
+        if ($null -eq $pr) { continue }
+        $pd = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact(([string]$pr.InstallDate).Trim(), 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$pd)) { continue }
+        $changes.Add([PSCustomObject]@{ Date = $pd; DateOnly = $true; Kind = 'Program'; Name = [string]$pr.Name; Label = ('Program ' + $pr.Name + $(if ($pr.Version) { ' ' + $pr.Version } else { '' }) + ' installed or updated') })
+    }
+    return @($changes.ToArray() | Sort-Object -Property Date)
+}
+
+# Get-EvdChangesAfter: the changes recorded after a signature was last seen (a
+# date-only program change counts from the same day). A program whose name word
+# (4+ letters, not a vendor or generic word) appears in the event text is marked
+# NamedInEvent, the strongest hint that the change fixed it. Time order is still
+# only a lead, not proof.
+function Get-EvdChangesAfter {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$Changes = @(),
+        [Parameter(Mandatory = $true)]
+        [datetime]$LastSeen,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$EventText = @(),
+        [Parameter(Mandatory = $false)]
+        [int]$MaxShown = 4
+    )
+    $stop = @('microsoft', 'windows', 'update', 'updates', 'driver', 'drivers', 'runtime', 'redistributable', 'service', 'services', 'system', 'software', 'corporation', 'tools', 'tool', 'package', 'edition', 'version', 'intel', 'nvidia', 'realtek', 'program', 'application', 'components', 'framework', 'library', 'support', 'client', 'helper')
+    $text = (@($EventText) -join ' ').ToLowerInvariant()
+    $after = [System.Collections.Generic.List[object]]::new()
+    foreach ($c in @($Changes)) {
+        if ($null -eq $c) { continue }
+        $isAfter = $(if ($c.DateOnly) { ([datetime]$c.Date).Date -ge $LastSeen.Date } else { [datetime]$c.Date -gt $LastSeen })
+        if (-not $isAfter) { continue }
+        $named = $false
+        if ($c.Kind -eq 'Program' -and $text.Length -gt 0) {
+            foreach ($w in @(([string]$c.Name).ToLowerInvariant() -split '[^a-z0-9]+')) {
+                if ($w.Length -ge 4 -and $w -notmatch '^\d+$' -and $stop -notcontains $w -and $text -match ('\b' + [regex]::Escape($w))) { $named = $true; break }
+            }
+        }
+        $after.Add([PSCustomObject]@{ Change = $c; NamedInEvent = $named; DaysAfter = [math]::Round([math]::Max([double]0, [double]([datetime]$c.Date - $LastSeen).TotalDays), 1) })
+    }
+    # Named matches first, then the changes closest to when it stopped
+    [object[]]$shown = @($after | Sort-Object -Property @{ Expression = 'NamedInEvent'; Descending = $true }, @{ Expression = 'DaysAfter'; Descending = $false } | Select-Object -First $MaxShown)
+    $parts = @($shown | ForEach-Object {
+        ([datetime]$_.Change.Date).ToString('yyyy-MM-dd') + ' ' + $_.Change.Label + ' (+' + $_.DaysAfter + 'd)' + $(if ($_.NamedInEvent) { ' [named in event text]' } else { '' })
+    })
+    $total = Get-ToolkitItemCount $after
+    $label = $(if ($total -eq 0) { 'AfterLastSeen  : no update, driver or program change recorded since it stopped' }
+               else { 'AfterLastSeen  : ' + $total + ' change(s) since it stopped: ' + ($parts -join '; ') + $(if ($total -gt $MaxShown) { '; +' + ($total - $MaxShown) + ' more in SECTION 11 / 15' } else { '' }) })
+    return [PSCustomObject]@{
+        Count      = $total
+        NamedCount = Get-ToolkitItemCount @($after | Where-Object { $_.NamedInEvent })
+        Items      = @($after.ToArray())
+        Label      = $label
+    }
+}
+
 function Get-ChangeCorrelation {
     # Pairs each problem signature that STARTED inside the lookback window with the
     # updates / driver installs made in the 72 hours before its first occurrence, and
@@ -3938,22 +4033,7 @@ function Get-ChangeCorrelation {
         [Parameter(Mandatory = $true)]
         [datetime]$Since
     )
-    $changes = [System.Collections.Generic.List[object]]::new()
-    foreach ($f in @($Timeline.FeatureHistory)) {
-        if ($null -eq $f -or $null -eq $f.Date -or $f.Kind -eq 'OriginalInstall') { continue }
-        $changes.Add([PSCustomObject]@{ Date = [datetime]$f.Date; Kind = $f.Kind; Label = ('Windows ' + $f.ToVersion + ' (build ' + $f.ToBuild + ')' + $(if ($f.FromVersion) { ' from ' + $f.FromVersion } else { '' })) })
-    }
-    foreach ($u in @($Timeline.Updates)) {
-        if ($null -eq $u -or $null -eq $u.Date) { continue }
-        if ($u.Kind -in @('MSRT', 'Edge', 'Other') -or $u.Result -in @('Failed', 'Aborted', 'NotStarted', 'InProgress')) { continue }
-        $lbl = $(if ($u.KB) { $u.KB + ' ' } else { '' }) + $u.Kind + $(if ($u.Operation -eq 'Uninstall') { ' (uninstalled)' } else { '' })
-        if ($u.Source -eq 'WindowsUpdate') { $lbl = $u.Title }
-        $changes.Add([PSCustomObject]@{ Date = [datetime]$u.Date; Kind = $u.Kind; Label = $lbl })
-    }
-    foreach ($d in @($Timeline.Drivers)) {
-        if ($null -eq $d -or $null -eq $d.Date -or -not $d.Succeeded) { continue }
-        $changes.Add([PSCustomObject]@{ Date = [datetime]$d.Date; Kind = 'DriverInstall'; Label = ('Driver ' + $d.Driver + $(if ($d.Version) { ' ' + $d.Version } else { '' }) + $(if ($d.Provider) { ' (' + $d.Provider + ')' } else { '' })) })
-    }
+    [object[]]$changes = @(Get-EvdChangeList -Timeline $Timeline)
 
     # Parse event times once
     $parsed = [System.Collections.Generic.List[object]]::new()
@@ -4933,6 +5013,7 @@ function Write-UnifiedAiDiagnosticReport {
     $lbSum = $(if ($script:CurrentAllTime) { 'All Time (entire retained log history)' } else { ($LookbackHours.ToString() + ' hours (since ' + $Since.ToString('yyyy-MM-dd HH:mm:ss') + ')') })
     $triagedEventCount = Get-ToolkitItemCount $evList
     $reportNow = Get-Date
+    [object[]]$reportChanges = @(Get-EvdChangeList -Timeline (Get-ToolkitSafeProperty -InputObject $Triage -PropertyName 'UpdateTimeline' -DefaultValue $null) -Programs @($CompanionData.InstalledPrograms) -SkipDefender)
 
     $aiSb = New-Object System.Text.StringBuilder
     [void]$aiSb.AppendLine('================================================================================')
@@ -5005,8 +5086,24 @@ brief and evidence-based. Write for a technician who will act on your answer.
    - HISTORICAL, QUIET or one-off findings go in the Ignore list (7E) as "past,
      not recurring", unless they match the user's symptom in time or live data
      (SECTION 6, 7, 9, 13, 14) shows the fault is still there.
-   - Errors that stopped after an update, driver install, restart or repair were
-     most likely fixed by it. Say so instead of repeating the fix.
+   - RESOLVED BY A LATER CHANGE: for every QUIET or HISTORICAL signature, SECTION 4
+     prints "AfterLastSeen:", the Windows updates, driver installs and program
+     installs / updates recorded AFTER it last occurred. Check these before any fix:
+       a. A related change after it stopped (a cumulative or feature update for that
+          Windows component, a newer driver for that device, a new version of the
+          app; "[named in event text]" is the strongest match) and no recurrence
+          since: report "likely resolved by <change> on <date>". No fix.
+       b. Any update, driver or app change after it stopped and no recurrence since,
+          but no clear link: report "not seen since <date>; probably resolved by
+          later updates". No fix.
+       c. "no ... change recorded since it stopped": a one-off or a cause that went
+          away; a fix only if it matches the user's symptom.
+     Cross-check dates in SECTION 11-B (updates), 11-D (drivers), 15 (programs) and
+     11-E (error rate before vs after each update). An error that is still ONGOING
+     after the newest update or driver for its component was NOT fixed by it.
+   - Program dates (SECTION 15) are date-only and come from the installer; many
+     installers update them on upgrade, some never do, and Microsoft Store apps are
+     not listed. A missing program change is not proof that nothing changed.
    - A PC that was off or rarely used can look quiet. SinceLastBoot=0 after days of
      normal use is the stronger sign that a problem has stopped.
    - SECTION 0, 2 and 3 counts cover the whole export window, so a high count or a
@@ -5082,7 +5179,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
        the KB or release health page to check and its rollback option.
    (D) Drivers and software worth updating (PC maker's page first).
    (E) Ignore list: items that are normal, already resolved, or historical / not
-       recurring (with their last-seen date).
+       recurring, each with its last-seen date and the later update, driver or
+       program change that most likely resolved it (rule 2).
 
 8. SAFETY
    - Label every command [READ-ONLY] or [CHANGES SYSTEM]. Give read-only checks
@@ -5281,6 +5379,11 @@ brief and evidence-based. Write for a technician who will act on your answer.
             [void]$aiSb.AppendLine('TimeSpan       : Latest=' + $gTs1 + ' | Earliest=' + $gTs2)
             $sigRec = Get-EvdRecency -Times @($grpItems | ForEach-Object { [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'TimeCreated' -DefaultValue '') }) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
             [void]$aiSb.AppendLine($sigRec.Label)
+            if ($sigRec.Status -in @('QUIET', 'HISTORICAL')) {
+                $sigText = @($grpItems | Select-Object -First 20 | ForEach-Object { [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'Message' -DefaultValue '') }) + @($gPrv)
+                $sigAfter = Get-EvdChangesAfter -Changes $reportChanges -LastSeen $sigRec.LastSeen -EventText $sigText
+                [void]$aiSb.AppendLine($sigAfter.Label)
+            }
             [void]$aiSb.AppendLine('Timestamps     : ' + $tsJoin)
 
             # Emit up to 3 distinct variant sample messages so distinct crashing apps/services are never hidden

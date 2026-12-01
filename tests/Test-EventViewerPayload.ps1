@@ -8,6 +8,7 @@
 #   - the AI report: quick facts, instructions and all 17 sections are written
 #   - recency labels (Get-EvdRecency, Get-EvdLogLineTimes): ONGOING / RECENT / QUIET /
 #     HISTORICAL in SECTION 4 and SECTION 12, and the repair gate in the instructions
+#   - changes after a signature stopped (Get-EvdChangeList, Get-EvdChangesAfter)
 #   - the end-of-run scorecard, old crash dumps (info only), the BitLocker summary line
 #     and the CSV encoding (Excel needs a BOM, PowerShell 7 must ask for utf8BOM)
 # Usage: powershell -NoProfile -File tests\Test-EventViewerPayload.ps1
@@ -96,6 +97,21 @@ Assert-True ($rec.Status -eq 'UNKNOWN') 'no timestamps gives UNKNOWN'
 [object[]]$lt = @(Get-EvdLogLineTimes -Lines @('2026-04-01 10:22:33, Info CSI 00000008 [SR] Repairing 1 components', 'no stamp here', '', '2026-04-02 08:00:00, Error DISM failed'))
 Assert-True ((Get-ToolkitItemCount $lt) -eq 2 -and ([datetime]$lt[1]).Day -eq 2) 'CBS / DISM line timestamps are parsed and undated lines skipped'
 
+# 2c. Changes after a signature stopped: updates, drivers and programs, name match in the event text
+$progs = @(
+    [PSCustomObject]@{ Name = 'Contoso Photo Studio'; Version = '5.1'; Publisher = 'Contoso'; InstallDate = $now.AddDays(-2).ToString('yyyy-MM-dd') },
+    [PSCustomObject]@{ Name = 'Fabrikam Notes'; Version = '1.0'; Publisher = 'Fabrikam'; InstallDate = $now.AddDays(-300).ToString('yyyy-MM-dd') },
+    [PSCustomObject]@{ Name = 'No Date App'; Version = '1.0'; Publisher = 'X'; InstallDate = '' }
+)
+[object[]]$chg = @(Get-EvdChangeList -Timeline $timeline -Programs $progs -SkipDefender)
+Assert-True ((Get-ToolkitItemCount @($chg | Where-Object { $_.Kind -eq 'Program' })) -eq 2) 'programs with an install date join the change list, undated ones are skipped'
+Assert-True ((Get-ToolkitItemCount @($chg | Where-Object { $_.Label -like '*KB5000001*' })) -eq 0) 'failed updates are not counted as changes'
+$aft = Get-EvdChangesAfter -Changes $chg -LastSeen $now.AddDays(-5) -EventText @('Faulting application name: photostudio.exe, Contoso module')
+Assert-True ($aft.Count -eq 3 -and $aft.NamedCount -eq 1) ('update, driver and program after it stopped are listed: ' + $aft.Label)
+Assert-True ($aft.Label -like 'AfterLastSeen  : 3 change(s) since it stopped: *Contoso Photo Studio*[named in event text]*') 'the program named in the event text is listed first and marked'
+$aft = Get-EvdChangesAfter -Changes $chg -LastSeen $now.AddHours(-1) -EventText @('x')
+Assert-True ($aft.Count -eq 0 -and $aft.Label -like '*no update, driver or program change recorded since it stopped') ('nothing after it stopped: ' + $aft.Label)
+
 # 3. Full AI report from made-up data
 $script:DetailLevel = 2
 $script:CurrentAllTime = $false
@@ -116,6 +132,9 @@ try {
     Assert-True ($report.Contains('2. CURRENT OR HISTORICAL?') -and $report.Contains('REPAIR GATE')) 'instructions tell the AI to weigh recency before recommending repairs'
     Assert-True ($report -match 'EventID=4101 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=ONGOING') 'recurring recent signature is labelled ONGOING in SECTION 4'
     Assert-True ($report -match 'EventID=7 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=HISTORICAL') 'old disk signature is labelled HISTORICAL in SECTION 4'
+    Assert-True ($report -match 'Recency: Status=HISTORICAL[^\r\n]*\r?\nAfterLastSeen  : 2 change\(s\) since it stopped: [^\r\n]*KB5099999') 'old disk signature lists the update and driver installed after it stopped'
+    Assert-True ($report.Contains('RESOLVED BY A LATER CHANGE')) 'instructions tell the AI to check later updates, drivers and programs before any fix'
+    Assert-True (-not ($report -match 'Recency: Status=ONGOING[^\r\n]*\r?\nAfterLastSeen')) 'ongoing signatures get no AfterLastSeen line'
     Assert-True ($report.Contains('KB5000001')) 'failed update is listed'
     Assert-True ($r.WarnFlags -ge 1) 'failed update raises a warning flag'
     $nonAscii = @($report.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count

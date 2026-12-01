@@ -166,7 +166,10 @@ turning off Secure Boot, BitLocker, Microsoft Defender or Windows Update as a fi
 <p>Logs keep weeks of history, so each signature and the CBS / DISM lines carry a recency label: <b>ONGOING</b> or <b>RECENT</b>
 (seen in the last 2 days), <b>QUIET</b> (2-7 days) or <b>HISTORICAL</b> (over 7 days), with the last-seen date, the pattern and the
 count since the last boot. The assistant treats old and one-off entries as history, and recommends SFC, DISM, CHKDSK, reinstalls or a
-reset only for ongoing or recent evidence that points at that repair; otherwise it says no repair is needed.</p>
+reset only for ongoing or recent evidence that points at that repair; otherwise it says no repair is needed.
+Signatures that have stopped also list the updates, drivers and programs installed or updated <b>after</b> they last occurred
+(<code>AfterLastSeen:</code>), so the assistant can say which later change most likely resolved an old error instead of
+suggesting a fix.</p>
 
 <h3>Rolling back a change</h3>
 <ul>
