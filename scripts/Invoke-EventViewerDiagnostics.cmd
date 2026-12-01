@@ -968,6 +968,21 @@ function Select-RegisteredProviders {
     return @($matched.ToArray())
 }
 
+function Write-ProviderSkip {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$What,
+        [Parameter(Mandatory = $true)]
+        [string]$LogName,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    # A check whose event provider is not registered was not run, so it must never print [PASS]
+    Write-Host ('[SKIP] ' + $What + ': provider not registered in the ' + $LogName + ' log on this host (check not run).') -ForegroundColor DarkGray
+    if ($null -ne $Notes) { $Notes.Add($What + ' check skipped: provider not registered in the ' + $LogName + ' log.') }
+}
+
 function Invoke-SafeWinEventQuery {
     param(
         [Parameter(Mandatory = $true)]
@@ -1222,6 +1237,8 @@ function Invoke-EventTriagePipeline {
             $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Yellow
         }
+    } elseif ((Get-ItemCount $kpProviders) -eq 0 -and (Get-ItemCount $bcProviders) -eq 0 -and (Get-ItemCount $elProviders) -eq 0) {
+        Write-ProviderSkip -What 'Kernel-Power / BugCheck / EventLog 6008' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero Kernel-Power (41), BugCheck (1001), or Dirty Shutdown (6008) events.' -ForegroundColor Green
     }
@@ -1253,6 +1270,8 @@ function Invoke-EventTriagePipeline {
             $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] WHEA ID ' + $eid + ': ' + $msg) -ForegroundColor Yellow
         }
+    } elseif ((Get-ItemCount $wheaProviders) -eq 0) {
+        Write-ProviderSkip -What 'WHEA-Logger hardware faults' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero WHEA-Logger hardware fault events.' -ForegroundColor Green
     }
@@ -1300,6 +1319,8 @@ function Invoke-EventTriagePipeline {
             $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Gray
         }
+    } elseif ((Get-ItemCount $diskProviders) -eq 0) {
+        Write-ProviderSkip -What 'Disk / NTFS / storage controller events' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero disk, NTFS, or storage controller warnings/errors.' -ForegroundColor Green
     }

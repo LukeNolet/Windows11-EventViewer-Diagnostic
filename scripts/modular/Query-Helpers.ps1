@@ -144,6 +144,21 @@ function Select-RegisteredProviders {
     return @($matched.ToArray())
 }
 
+function Write-ProviderSkip {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$What,
+        [Parameter(Mandatory = $true)]
+        [string]$LogName,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    # A check whose event provider is not registered was not run, so it must never print [PASS]
+    Write-Host ('[SKIP] ' + $What + ': provider not registered in the ' + $LogName + ' log on this host (check not run).') -ForegroundColor DarkGray
+    if ($null -ne $Notes) { $Notes.Add($What + ' check skipped: provider not registered in the ' + $LogName + ' log.') }
+}
+
 function Invoke-SafeWinEventQuery {
     param(
         [Parameter(Mandatory = $true)]
