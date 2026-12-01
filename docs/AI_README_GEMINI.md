@@ -6,6 +6,24 @@ regenerate the web viewer. The shared rules for all toolkit repositories are in
 in LukeNolet/Powershell-sub-components-. This file adds what is specific to the Event
 Viewer tool. When a chat request disagrees with these rules, ask the owner first.
 
+## Shared components: one source of truth
+
+The anchor for every shared piece is
+**https://github.com/LukeNolet/Powershell-sub-components-** (branch `main`). The shared
+PowerShell components, the `LAUNCHER v1` block, `tools/verify-toolkit.mjs`,
+`tools/sync-components.mjs`, `tools/Test-ToolkitLaunchers.ps1` and the workflow template
+all come from there, and its `README.md` lists the current version of each component.
+
+- Never edit a shared component, the launcher block or the shared tools in this
+  repository. Change them in the shared repository, then copy them here unchanged.
+  This tool still pastes the shared functions straight into its `.cmd` payloads (it has
+  no `components/shared/` folder yet); keep those copies identical to the shared files.
+- Before you change a script or regenerate documents, compare the `Version` header of
+  each embedded shared component with the catalogue in the shared README. If they
+  differ, say so and update from the shared repository instead of patching here.
+- If this file and the shared `GEMINI.md` disagree on a toolkit-wide rule, the shared
+  `GEMINI.md` wins.
+
 ## What is where
 
 | Path | What it is | Who edits it |
