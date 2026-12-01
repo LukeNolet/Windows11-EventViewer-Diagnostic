@@ -36,3 +36,7 @@ jobs:
         if: always()
         shell: cmd
         run: pwsh.exe -NoProfile -ExecutionPolicy Bypass -File tools\Test-ToolkitLaunchers.ps1
+      - name: Launcher help, payload and .ps1 parse (32-bit Windows PowerShell 5.1 and 32-bit cmd.exe)
+        if: always()
+        shell: cmd
+        run: '%SystemRoot%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\Test-ToolkitLaunchers.ps1'

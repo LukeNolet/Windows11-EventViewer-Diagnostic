@@ -171,12 +171,10 @@ function renderInline(
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
-      const isInternalScriptsReadme = href === 'scripts/README.md';
+      const isInternalScriptsReadme = href === 'docs/SCRIPT_REFERENCE.md' || href === 'SCRIPT_REFERENCE.md';
       const isInternalScript =
         href === 'Invoke-EventViewerDiagnostics.cmd' ||
-        href === 'Invoke-EventViewerDiagnostics-Compat.cmd' ||
-        href === 'scripts/Invoke-EventViewerDiagnostics.cmd' ||
-        href === 'scripts/Invoke-EventViewerDiagnostics-Compat.cmd';
+        href === 'Invoke-EventViewerDiagnostics-Compat.cmd';
 
       const isInternalChangelog = href === 'CHANGELOG.md';
       const isInternalLicense = href === 'LICENSE';
