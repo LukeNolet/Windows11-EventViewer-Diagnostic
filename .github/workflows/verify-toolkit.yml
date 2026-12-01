@@ -1,0 +1,37 @@
+# Shared PR check for Luke's Windows toolkit repos.
+# Source of truth: github.com/LukeNolet/Powershell-sub-components- tools/workflow-template/verify-toolkit.yml
+# Copy to .github/workflows/verify-toolkit.yml in each tool repo.
+name: Verify toolkit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Static checks (ASCII, CRLF, launcher block, versions, forbidden patterns)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node tools/verify-toolkit.mjs
+
+  windows:
+    name: Windows checks (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Launcher help, payload and .ps1 parse
+        shell: ${{ matrix.shell }}
+        run: ./tools/Test-ToolkitLaunchers.ps1

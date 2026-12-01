@@ -9,104 +9,158 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
 :: Runtime : PowerShell 7.x (pwsh.exe) Auto-Detect -> Windows PowerShell 5.1 Fallback
 ::           Set-StrictMode -Version 2.0 | Pass /ForcePS5 for Windows PowerShell 5.1
+:: Help    : Invoke-EventViewerDiagnostics.cmd /?
 :: ============================================================================
-
+:: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
+set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
+set "TOOL_VERSION=2.5.0"
+set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
+set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
+set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
+set "TOOL_UAC_DEFAULT=Y"
+set "TOOL_SWITCHES=AllTime Level1 Level2 Level3"
+set "TOOL_ALLOW_POSITIONAL=0"
+set "TOOL_PS5_ONLY=0"
+set "TOOL_DEFAULT_EXIT=0"
+:: >>> LAUNCHER v1 - shared toolkit launcher. Do not edit by hand.
+:: Source: github.com/LukeNolet/Powershell-sub-components- launcher/launcher-block.cmd
+:: Sync  : node tools/sync-launcher.mjs <file.cmd>   Check: node tools/verify-toolkit.mjs
 :: ----------------------------------------------------------------------------
-:: 0. CAPTURE SCRIPT PATHS & CLI FLAGS SAFELY (DELAYED EXPANSION DISABLED)
+:: Inputs (set above this block): TOOL_NAME TOOL_VERSION TOOL_TITLE
+::   TOOL_ADMIN_REASON TOOL_ADMIN_REASON2 TOOL_UAC_DEFAULT(Y/N) TOOL_SWITCHES
+::   TOOL_ALLOW_POSITIONAL(0/1) TOOL_PS5_ONLY(0/1) TOOL_DEFAULT_EXIT(0/1)
+:: Exit codes: 0 OK or warnings only | 1 script error, not admin, cancelled
+::             2 blocked or critical finding | 3+ tool-specific (see README)
 :: ----------------------------------------------------------------------------
-set "EVD_VERSION=2.5.0"
-set "EVD_EDITION=Main-25H2Plus"
 set "SCRIPT_PATH=%~f0"
 set "SCRIPT_DIR=%~dp0"
-set "TOOLKIT_PAUSED_FLAG=%TEMP%\evd_paused_%RANDOM%_%RANDOM%.tmp"
-if exist "%TOOLKIT_PAUSED_FLAG%" del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
-
 set "SYS_DIR=%SystemRoot%\System32"
-if defined PROCESSOR_ARCHITEW6432 set "SYS_DIR=%SystemRoot%\Sysnative"
-
+if defined PROCESSOR_ARCHITEW6432 if exist "%SystemRoot%\Sysnative\cmd.exe" set "SYS_DIR=%SystemRoot%\Sysnative"
 set "PS5_EXE=%SYS_DIR%\WindowsPowerShell\v1.0\powershell.exe"
-set "PS_EXE="
-set "PS_ENGINE=WindowsPowerShell5.1"
-set "FORCE_PS5=0"
-set "EVD_NONINTERACTIVE=0"
-set "EVD_SKIP_WT=0"
-set "EVD_NO_LOG=0"
-set "EVD_ALLOW_SCROLL=0"
-set "EVD_NO_SCROLL=0"
-set "EVD_ALL_TIME=0"
-set "EVD_DETAIL_LEVEL="
+set "PF64=%ProgramFiles%"
+if defined ProgramW6432 set "PF64=%ProgramW6432%"
+if not defined TOOL_UAC_DEFAULT set "TOOL_UAC_DEFAULT=Y"
+if not defined TOOL_DEFAULT_EXIT set "TOOL_DEFAULT_EXIT=0"
+set "TOOLKIT_LAUNCHER_VERSION=1"
+set "TOOLKIT_FORCE_PS5=0"
+set "TOOLKIT_NONINTERACTIVE=0"
+set "TOOLKIT_SKIP_WT_PROMPT=0"
+set "TOOLKIT_NO_LOG=0"
+set "TOOLKIT_ALLOW_SCROLL=0"
+set "TOOLKIT_TOOL_ARGS="
+set "TOOLKIT_POSITIONAL1="
+set "TOOLKIT_POSITIONAL_REST="
+for %%S in (%TOOL_SWITCHES%) do set "TOOLKIT_SW_%%S="
+set "TOOLKIT_PAUSED_FLAG=%TEMP%\tk_paused_%RANDOM%%RANDOM%_%RANDOM%.tmp"
+set "TOOLKIT_REPLAY_FILE=%TEMP%\tk_replay_%RANDOM%%RANDOM%_%RANDOM%.txt"
+if exist "%TOOLKIT_PAUSED_FLAG%" del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
+if exist "%TOOLKIT_REPLAY_FILE%" del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
 
-:PARSE_ARGS
-if "%~1"=="" goto ARGS_DONE
-if /I "%~1"=="/ForcePS5" set "FORCE_PS5=1"
-if /I "%~1"=="-ForcePS5" set "FORCE_PS5=1"
-if /I "%~1"=="/NonInteractive" set "EVD_NONINTERACTIVE=1"
-if /I "%~1"=="-NonInteractive" set "EVD_NONINTERACTIVE=1"
-if /I "%~1"=="/NoWT" set "EVD_SKIP_WT=1"
-if /I "%~1"=="-NoWT" set "EVD_SKIP_WT=1"
-if /I "%~1"=="/NoLog" set "EVD_NO_LOG=1"
-if /I "%~1"=="-NoLog" set "EVD_NO_LOG=1"
-if /I "%~1"=="/AllowScroll" set "EVD_ALLOW_SCROLL=1"
-if /I "%~1"=="-AllowScroll" set "EVD_ALLOW_SCROLL=1"
-if /I "%~1"=="/NoScroll" set "EVD_NO_SCROLL=1"
-if /I "%~1"=="-NoScroll" set "EVD_NO_SCROLL=1"
-if /I "%~1"=="/AllTime" set "EVD_ALL_TIME=1"
-if /I "%~1"=="-AllTime" set "EVD_ALL_TIME=1"
-if /I "%~1"=="/Level1" set "EVD_DETAIL_LEVEL=1"
-if /I "%~1"=="-Level1" set "EVD_DETAIL_LEVEL=1"
-if /I "%~1"=="/Level2" set "EVD_DETAIL_LEVEL=2"
-if /I "%~1"=="-Level2" set "EVD_DETAIL_LEVEL=2"
-if /I "%~1"=="/Level3" set "EVD_DETAIL_LEVEL=3"
-if /I "%~1"=="-Level3" set "EVD_DETAIL_LEVEL=3"
+:TK_PARSE
+if "%~1"=="" goto TK_PARSE_DONE
+set "TK_ARG=%~1"
+if /I "%~1"=="/?" goto TK_HELP
+if /I "%~1"=="-?" goto TK_HELP
+if /I "%~1"=="/Help" goto TK_HELP
+if /I "%~1"=="-Help" goto TK_HELP
+if /I "%~1"=="/ForcePS5" (set "TOOLKIT_FORCE_PS5=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-ForcePS5" (set "TOOLKIT_FORCE_PS5=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoScroll" (shift & goto TK_PARSE)
+if /I "%~1"=="-NoScroll" (shift & goto TK_PARSE)
+set "TK_HIT="
+for %%S in (%TOOL_SWITCHES%) do if /I "%~1"=="/%%S" set "TK_HIT=%%S"
+for %%S in (%TOOL_SWITCHES%) do if /I "%~1"=="-%%S" set "TK_HIT=%%S"
+if defined TK_HIT set "TOOLKIT_SW_%TK_HIT%=1"
+if defined TK_HIT set "TOOLKIT_TOOL_ARGS=%TOOLKIT_TOOL_ARGS% /%TK_HIT%"
+if defined TK_HIT (shift & goto TK_PARSE)
+if "%TK_ARG:~0,1%"=="/" goto TK_UNKNOWN
+if "%TK_ARG:~0,1%"=="-" goto TK_UNKNOWN
+if not "%TOOL_ALLOW_POSITIONAL%"=="1" goto TK_UNKNOWN
+set "TOOLKIT_POSITIONAL1=%~f1"
 shift
-goto PARSE_ARGS
-:ARGS_DONE
+:TK_POS_LOOP
+if "%~1"=="" goto TK_PARSE_DONE
+set "TOOLKIT_POSITIONAL_REST=%TOOLKIT_POSITIONAL_REST% %1"
+shift
+goto TK_POS_LOOP
+:TK_UNKNOWN
+echo [WARN] Unknown argument ignored: %1   ^(run with /? for the list^)
+shift
+goto TK_PARSE
 
-if "%FORCE_PS5%"=="0" (
-    if exist "%ProgramFiles%\PowerShell\7\pwsh.exe" (
-        set "PS_EXE=%ProgramFiles%\PowerShell\7\pwsh.exe"
-        set "PS_ENGINE=PowerShell7"
-    )
-)
-if not defined PS_EXE (
-    set "PS_EXE=%PS5_EXE%"
-    set "PS_ENGINE=WindowsPowerShell5.1"
-)
+:TK_HELP
+echo %TOOL_NAME% v%TOOL_VERSION%
+echo.
+echo Usage: "%~nx0" [standard switches] [tool switches]
+echo.
+echo Standard switches (all toolkit scripts):
+echo   /ForcePS5        Use Windows PowerShell 5.1 even if PowerShell 7 is installed
+echo   /NonInteractive  No prompts or pauses; abort instead of asking for UAC
+echo   /NoWT            Stay in this console; do not reopen in Windows Terminal
+echo   /NoLog           Do not write a log file
+echo   /AllowScroll     Keep normal scrollback during the run (no-scroll screen off)
+echo(  /?               Show this help
+echo.
+if defined TOOL_SWITCHES echo Tool switches: %TOOL_SWITCHES%  (prefix each with /)
+if defined TOOL_SWITCHES echo.
+echo Exit codes: 0 OK or warnings only, 1 error / not admin / cancelled,
+echo             2 blocked or critical finding, 3+ tool-specific (see README).
+exit /b 0
 
-:: Lock PATH and CWD to System32 to prevent untrusted CWD/PATH binary hijacking
+:TK_PARSE_DONE
+set "TK_ARG="
+set "TK_HIT="
+set "PS_EXE=%PS5_EXE%"
+set "TOOLKIT_PS_ENGINE=WindowsPowerShell5.1"
+if "%TOOL_PS5_ONLY%"=="1" set "TOOLKIT_FORCE_PS5=1"
+if not "%TOOLKIT_FORCE_PS5%"=="1" if exist "%PF64%\PowerShell\7\pwsh.exe" set "TOOLKIT_PS_ENGINE=PowerShell7"
+if "%TOOLKIT_PS_ENGINE%"=="PowerShell7" set "PS_EXE=%PF64%\PowerShell\7\pwsh.exe"
+set "TK_FWD="
+if "%TOOLKIT_FORCE_PS5%"=="1" set "TK_FWD=%TK_FWD% /ForcePS5"
+if "%TOOLKIT_NO_LOG%"=="1" set "TK_FWD=%TK_FWD% /NoLog"
+if "%TOOLKIT_ALLOW_SCROLL%"=="1" set "TK_FWD=%TK_FWD% /AllowScroll"
+set "TK_FWD=%TK_FWD%%TOOLKIT_TOOL_ARGS%"
+
+:: Lock PATH and working directory to System32 (no CWD / PATH binary hijacking)
 set "PATH=%SYS_DIR%;%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0"
 cd /d "%SystemRoot%\System32" >nul 2>&1
 
-if not exist "%PS_EXE%" (
-    echo [ERROR] PowerShell executable not found at: %PS_EXE%
-    if /I not "%EVD_NONINTERACTIVE%"=="1" pause
-    exit /b 9009
+if not exist "%PS5_EXE%" (
+    echo [ERROR] Windows PowerShell was not found at: %PS5_EXE%
+    if not "%TOOLKIT_NONINTERACTIVE%"=="1" pause
+    exit /b 1
 )
 
-:: ----------------------------------------------------------------------------
-:: 1. ADMINISTRATOR PRIVILEGE CHECK (INDEPENDENT OF LANMANSERVER SERVICE)
-:: ----------------------------------------------------------------------------
+:: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
 set "IS_ADMIN=0"
 "%SYS_DIR%\fltmc.exe" >nul 2>&1
 if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
-if "%IS_ADMIN%"=="1" goto ADMIN_OK
-
-"%SYS_DIR%\whoami.exe" /groups 2>nul | "%SYS_DIR%\findstr.exe" /C:"S-1-5-16-12288" >nul 2>&1
+if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
+"%SYS_DIR%\whoami.exe" /groups 2>nul | "%SYS_DIR%\findstr.exe" /C:"S-1-16-12288" /C:"S-1-16-16384" >nul 2>&1
 if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
-if "%IS_ADMIN%"=="1" goto ADMIN_OK
+if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
 
 echo [WARNING] This script was NOT launched as Administrator.
-echo           Administrator privileges are required to export Event Viewer
-echo           .evtx logs via wevtutil, inspect Kernel-Power / BugCheck / WHEA
-echo           events, query storage reliability counters, Windows RE status,
-echo           Secure Boot 2023 servicing state, PnP errors, crash dumps,
-echo           driver store / BitLocker status, and CBS.log / dism.log.
+if defined TOOL_ADMIN_REASON echo           %TOOL_ADMIN_REASON%
+if defined TOOL_ADMIN_REASON2 echo           %TOOL_ADMIN_REASON2%
 echo.
-if /I "%EVD_NONINTERACTIVE%"=="1" (
+if "%TOOLKIT_NONINTERACTIVE%"=="1" (
     echo [ABORTED] Non-interactive session lacks Administrator privileges.
     exit /b 1
 )
-"%SYS_DIR%\choice.exe" /C YN /T 60 /D Y /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to Yes in 60s): "
+if /I "%TOOL_UAC_DEFAULT%"=="N" (
+    "%SYS_DIR%\choice.exe" /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to No in 60s): "
+) else (
+    "%SYS_DIR%\choice.exe" /C YN /T 60 /D Y /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to Yes in 60s): "
+)
 if not "%ERRORLEVEL%"=="1" (
     echo.
     echo [ABORTED] Elevation declined or timed out. Right-click the script and
@@ -114,19 +168,12 @@ if not "%ERRORLEVEL%"=="1" (
     pause
     exit /b 1
 )
-set "ELEV_ARGS="
-if "%FORCE_PS5%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /ForcePS5"
-if "%EVD_NO_LOG%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /NoLog"
-if "%EVD_SKIP_WT%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /NoWT"
-if "%EVD_ALLOW_SCROLL%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /AllowScroll"
-if "%EVD_NO_SCROLL%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /NoScroll"
-if "%EVD_ALL_TIME%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /AllTime"
-if "%EVD_DETAIL_LEVEL%"=="1" set "ELEV_ARGS=%ELEV_ARGS% /Level1"
-if "%EVD_DETAIL_LEVEL%"=="2" set "ELEV_ARGS=%ELEV_ARGS% /Level2"
-if "%EVD_DETAIL_LEVEL%"=="3" set "ELEV_ARGS=%ELEV_ARGS% /Level3"
-:: Elevate signed System32\cmd.exe /c call (avoids MOTW warning & uses zero temp files)
-"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
-  "Set-StrictMode -Version 2.0; try { if (-not [Environment]::UserInteractive) { exit 2 }; $cmd = Join-Path ($env:SystemRoot + '\System32') 'cmd.exe'; $arg = '/c call ' + [char]34 + $env:SCRIPT_PATH + [char]34 + $env:ELEV_ARGS; Start-Process -FilePath $cmd -ArgumentList $arg -WorkingDirectory ($env:SystemRoot + '\System32') -Verb RunAs; exit 0 } catch { exit 1 }"
+:: Inline elevation of signed System32\cmd.exe: no temp files, args passed via env
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
+  "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "try { Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
 if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
     pause
@@ -134,62 +181,86 @@ if not "%ERRORLEVEL%"=="0" (
 )
 exit /b 0
 
-:ADMIN_OK
-
-:: ----------------------------------------------------------------------------
-:: 2. AUTOMATIC WINDOWS TERMINAL HANDOFF ($env:WT_SESSION, /NoWT TO OPT OUT)
-:: ----------------------------------------------------------------------------
-if defined WT_SESSION goto WT_CHECK_DONE
-if /I "%EVD_SKIP_WT%"=="1" goto WT_CHECK_DONE
-if /I "%EVD_NONINTERACTIVE%"=="1" goto WT_CHECK_DONE
-:: Skip WT handoff if script path contains ';' (wt.exe command delimiter)
-if not "%SCRIPT_PATH:;=%"=="%SCRIPT_PATH%" goto WT_CHECK_DONE
-
-set "WT_EXE="
-if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
-if not defined WT_EXE if exist "%ProgramFiles%\Windows Terminal\wt.exe" set "WT_EXE=%ProgramFiles%\Windows Terminal\wt.exe"
-if not defined WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
-if not defined WT_EXE goto WT_CHECK_DONE
-
-set "WT_EXTRA=/NoWT"
-if "%FORCE_PS5%"=="1" set "WT_EXTRA=%WT_EXTRA% /ForcePS5"
-if "%EVD_NO_LOG%"=="1" set "WT_EXTRA=%WT_EXTRA% /NoLog"
-if "%EVD_ALLOW_SCROLL%"=="1" set "WT_EXTRA=%WT_EXTRA% /AllowScroll"
-if "%EVD_NO_SCROLL%"=="1" set "WT_EXTRA=%WT_EXTRA% /NoScroll"
-if "%EVD_ALL_TIME%"=="1" set "WT_EXTRA=%WT_EXTRA% /AllTime"
-if "%EVD_DETAIL_LEVEL%"=="1" set "WT_EXTRA=%WT_EXTRA% /Level1"
-if "%EVD_DETAIL_LEVEL%"=="2" set "WT_EXTRA=%WT_EXTRA% /Level2"
-if "%EVD_DETAIL_LEVEL%"=="3" set "WT_EXTRA=%WT_EXTRA% /Level3"
-set "WT_TITLE=Windows Event Viewer Diagnostics (25H2+)"
-echo [INFO] Launching elevated session in Windows Terminal (pass /NoWT to stay in conhost)...
-:: Always target System32\cmd.exe (never Sysnative) inside 64-bit wt.exe with '--' delimiter
-start "" "%WT_EXE%" -w new new-tab --title "%WT_TITLE%" -d "%SystemRoot%\System32" -- "%SystemRoot%\System32\cmd.exe" /c call "%SCRIPT_PATH%" %WT_EXTRA%
+:TK_ADMIN_OK
+:: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
+if defined WT_SESSION goto TK_WT_DONE
+if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_DONE
+if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_DONE
+set "TK_WT_EXE="
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE goto TK_WT_DONE
+:: Always System32\cmd.exe inside 64-bit wt.exe, '--' separator, refuse wt/cmd metacharacters
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; $tt = [string]$env:TOOL_TITLE; $rest = [string]$env:TK_FWD + ' ' + [string]$env:TOOLKIT_POSITIONAL1 + [string]$env:TOOLKIT_POSITIONAL_REST;" ^
+  "if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp -match '[;\x5E&|<>\x25!\x22]' -or $rest -match '[;\x5E&|<>\x25!]' -or $tt -match '[;\x22]') { exit 2 }; $q = [char]34;" ^
+  "$a = ' /NoWT' + $env:TK_FWD; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $a += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "if ([string]::IsNullOrWhiteSpace($tt)) { $tt = 'Toolkit' }; $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "$argStr = '-w new new-tab --title ' + $q + $tt + $q + ' -- ' + $q + $cmdExe + $q + ' /d /c call ' + $q + $sp + $q + $a;" ^
+  "try { Start-Process -FilePath $env:TK_WT_EXE -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory) -ErrorAction Stop } catch { exit 3 }" >nul 2>&1
 if "%ERRORLEVEL%"=="0" exit /b 0
-echo [INFO] Unable to launch Windows Terminal; continuing in current console host.
+echo [INFO] Unable to launch Windows Terminal; continuing in the current console.
 
-:WT_CHECK_DONE
-
-title Windows Event Viewer ^& System Diagnostics Toolkit [25H2+] (v%EVD_VERSION% - %PS_ENGINE%)
-
-:: ----------------------------------------------------------------------------
-:: 3. IN-MEMORY POWERSHELL PAYLOAD LOADER (ZERO TEMP FILES)
-:: ----------------------------------------------------------------------------
+:TK_WT_DONE
+:: 3. TOOL ADAPTER (maps TOOLKIT_* to the payload's own names), then the payload
+call :TOOL_ADAPTER
+if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$p=$env:SCRIPT_PATH;$lines=[System.IO.File]::ReadAllLines($p,[System.Text.Encoding]::ASCII);$m='#'+'===PS1_START===';$idx=[Array]::IndexOf($lines,$m);if($idx -lt 0){Write-Error 'Embedded payload marker not found.';exit 99};$code=($lines[($idx+1)..($lines.Length-1)] -join [Environment]::NewLine);& ([ScriptBlock]::Create($code))"
+  "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
+  "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
+  "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
+  "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
+  "exit [int]$env:TOOL_DEFAULT_EXIT"
 set "PS_EXIT=%ERRORLEVEL%"
+
+:: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
+:: (crash or forced exit). Leave the alternate buffer, then replay the output
+:: into the normal buffer so it can be scrolled and copied.
+if not exist "%TOOLKIT_REPLAY_FILE%" goto TK_REPLAY_DONE
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { [Console]::Write([string][char]27 + '[?1049l') } catch {}"
+echo.
+echo [INFO] The run ended before the screen was restored. Its output is repeated
+echo        below so you can scroll back and copy it.
+echo ----------------------------------------------------------------------------
+type "%TOOLKIT_REPLAY_FILE%"
+echo ----------------------------------------------------------------------------
+del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
+:TK_REPLAY_DONE
 
 if not "%PS_EXIT%"=="0" (
     echo.
-    echo [WARN] Diagnostic toolkit exited with code %PS_EXIT%.
+    echo [WARN] Script exited with code %PS_EXIT%.
 )
 if exist "%TOOLKIT_PAUSED_FLAG%" (
     del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
-) else if /I not "%EVD_NONINTERACTIVE%"=="1" (
-    echo.
-    echo Press any key to close this window...
-    pause >nul
+) else (
+    if not "%TOOLKIT_NONINTERACTIVE%"=="1" (
+        echo.
+        echo Press any key to close this window...
+        pause >nul
+    )
 )
 exit /b %PS_EXIT%
+:: <<< LAUNCHER v1
+
+:TOOL_ADAPTER
+:: Map the shared TOOLKIT_* variables to the names this payload reads.
+set "EVD_VERSION=%TOOL_VERSION%"
+set "EVD_EDITION=Main-25H2Plus"
+set "PS_ENGINE=%TOOLKIT_PS_ENGINE%"
+set "FORCE_PS5=%TOOLKIT_FORCE_PS5%"
+set "EVD_NONINTERACTIVE=%TOOLKIT_NONINTERACTIVE%"
+set "EVD_SKIP_WT=%TOOLKIT_SKIP_WT_PROMPT%"
+set "EVD_NO_LOG=%TOOLKIT_NO_LOG%"
+set "EVD_ALLOW_SCROLL=%TOOLKIT_ALLOW_SCROLL%"
+set "EVD_ALL_TIME=0"
+if "%TOOLKIT_SW_AllTime%"=="1" set "EVD_ALL_TIME=1"
+set "EVD_DETAIL_LEVEL="
+if "%TOOLKIT_SW_Level1%"=="1" set "EVD_DETAIL_LEVEL=1"
+if "%TOOLKIT_SW_Level2%"=="1" set "EVD_DETAIL_LEVEL=2"
+if "%TOOLKIT_SW_Level3%"=="1" set "EVD_DETAIL_LEVEL=3"
+goto :eof
 
 #===PS1_START===
 Set-StrictMode -Version 2.0

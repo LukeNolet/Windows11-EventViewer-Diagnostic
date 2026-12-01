@@ -44,9 +44,12 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.ok(raw.includes('winre_status.txt'), `${label}: must export WinRE /info status only`);
   assert.ok(raw.includes('& $choiceExe') && raw.includes('| Out-Host'), `${label}: Read-TimedChoice must pipe choice.exe to Out-Host`);
   assert.ok(!raw.includes('.ps1'), `${label}: must never create temporary .ps1 files`);
-  assert.ok(raw.includes("'/c call ' + [char]34 + $env:SCRIPT_PATH"), `${label}: UAC elevation must run signed System32 cmd.exe /c call to avoid MOTW warnings`);
-  assert.ok(raw.includes('-- "%SystemRoot%\\System32\\cmd.exe" /c call "%SCRIPT_PATH%" %WT_EXTRA%'), `${label}: WT handoff must use -- delimiter and System32 cmd.exe /c call (never Sysnative)`);
-  assert.ok(raw.includes('if not "%SCRIPT_PATH:;=%"=="%SCRIPT_PATH%" goto WT_CHECK_DONE'), `${label}: WT handoff must guard against semicolon path delimiter splitting`);
+  assert.ok(raw.includes(':: >>> LAUNCHER v1') && raw.includes(':: <<< LAUNCHER v1'), `${label}: must carry the shared LAUNCHER v1 block`);
+  assert.ok(raw.includes("Join-Path ([Environment]::SystemDirectory) 'cmd.exe'") && raw.includes('-Verb RunAs'), `${label}: UAC elevation must run signed System32 cmd.exe to avoid MOTW warnings`);
+  assert.ok(raw.includes("' -- ' + $q + $cmdExe + $q + ' /d /c call '"), `${label}: WT handoff must use -- delimiter and System32 cmd.exe /c call (never Sysnative)`);
+  assert.ok(raw.includes("$sp -match '[;\\x5E&|<>\\x25!\\x22]'"), `${label}: WT handoff must refuse semicolons and cmd metacharacters in the script path`);
+  assert.ok(raw.includes('S-1-16-12288') && !raw.includes('S-1-5-16-12288'), `${label}: admin fallback must use the High integrity SID S-1-16-12288`);
+  assert.ok(raw.includes('ProgramW6432'), `${label}: pwsh lookup must use ProgramW6432`);
   assert.ok(raw.includes('ENABLE_VIRTUAL_TERMINAL_PROCESSING') && raw.includes('STD_OUTPUT_HANDLE'), `${label}: Enter-SessionGuards must enable and restore VT output processing for universal No-Scroll default`);
   assert.ok(raw.includes('[BUNDLE 1/4]') && raw.includes('[BUNDLE 2/4]') && raw.includes('[BUNDLE 3/4]') && raw.includes('[BUNDLE 4/4]'), `${label}: Bundle progress steps must be consistently numbered 1/4 through 4/4`);
   assert.ok(raw.includes('GetByteCount($aiReportText)'), `${label}: AI dossier ReportBytes must measure UTF-8 bytes via GetByteCount`);
@@ -63,7 +66,7 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.ok(raw.includes('UEFICA2023Status') && raw.includes('NotStarted') && raw.includes('PendingReboot'), `${label}: must check official Microsoft Learn Secure Boot 2023 status values`);
   assert.ok(raw.includes('/AllowScroll') && raw.includes('/NoScroll') && raw.includes('[?1049h'), `${label}: must support universal No-Scroll default with /AllowScroll opt-out`);
   assert.ok(raw.includes('[SHIELD]') && raw.includes('TOOLKIT_PAUSED_FLAG'), `${label}: must display [SHIELD] status banner and use key-flushed ENTER exit pause`);
-  assert.ok(raw.includes('/AllTime') && raw.includes('/Level3'), `${label}: must support /AllTime and /Level1-3 CLI switches`);
+  assert.ok(raw.includes('TOOL_SWITCHES=AllTime Level1 Level2 Level3'), `${label}: must support /AllTime and /Level1-3 CLI switches`);
 
   for (const forbidden of FORBIDDEN_APIS) {
     assert.ok(

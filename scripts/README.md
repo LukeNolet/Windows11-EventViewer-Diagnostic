@@ -25,8 +25,8 @@ This directory contains two standalone, pure-ASCII CRLF polyglot diagnostic scri
 Each standalone `.cmd` file contains a 4-stage CMD bootstrap layer and **8 embedded PowerShell modules (31 modular helper functions per script)** plus the Main Entrypoint:
 
 ### CMD Bootstrap Layer (Lines above `#===PS1_START===`)
-* **Stage 0 — Path, Runtime & CLI Flag Bootstrap:** Captures `%~f0` and `%~dp0` with `DisableDelayedExpansion` (preventing `!` path corruption), resolves `%SystemRoot%\Sysnative` under 32-bit WOW64, initializes `TOOLKIT_PAUSED_FLAG`, sets `EVD_VERSION=2.5.0` / `EVD_EDITION`, parses all 10 switches (`/ForcePS5`, `/NonInteractive`, `/NoWT`, `/NoLog`, `/AllowScroll`, `/NoScroll`, `/AllTime`, `/Level1`, `/Level2`, `/Level3`), auto-detects `%ProgramFiles%\PowerShell\7\pwsh.exe` with Windows PowerShell 5.0/5.1 fallback, and locks `PATH` and `CWD` to `System32`.
-* **Stage 1 — Service-Independent Admin Check & Signed Zero-Temp UAC Prompt:** Uses `fltmc.exe` and `whoami.exe /groups` (`S-1-5-16-12288`) instead of `net session`. Prompts `[Y/N]` (60s timeout, default `Yes`), uses flat `goto` control flow to prevent CMD parenthesized `%ERRORLEVEL%` expansion bugs, checks `[Environment]::UserInteractive`, and elevates signed `System32\cmd.exe /c call "%SCRIPT_PATH%"` preserving all active CLI switches without temp files or MOTW popups.
+* **Stage 0 — Path, Runtime & CLI Flag Bootstrap:** Captures `%~f0` and `%~dp0` with `DisableDelayedExpansion` (preventing `!` path corruption), resolves `%SystemRoot%\Sysnative` under 32-bit WOW64, initializes `TOOLKIT_PAUSED_FLAG`, sets `EVD_VERSION=2.5.0` / `EVD_EDITION`, parses all 10 switches (`/ForcePS5`, `/NonInteractive`, `/NoWT`, `/NoLog`, `/AllowScroll`, `/NoScroll`, `/AllTime`, `/Level1`, `/Level2`, `/Level3`), auto-detects `%ProgramW6432%\PowerShell\7\pwsh.exe` with Windows PowerShell 5.0/5.1 fallback, and locks `PATH` and `CWD` to `System32`.
+* **Stage 1 — Service-Independent Admin Check & Signed Zero-Temp UAC Prompt:** Uses `fltmc.exe` and `whoami.exe /groups` (`S-1-16-12288`) instead of `net session`. Prompts `[Y/N]` (60s timeout, default `Yes`), uses flat `goto` control flow to prevent CMD parenthesized `%ERRORLEVEL%` expansion bugs, checks `[Environment]::UserInteractive`, and elevates signed `System32\cmd.exe /c call "%SCRIPT_PATH%"` preserving all active CLI switches without temp files or MOTW popups.
 * **Stage 2 — Automatic Windows Terminal Handoff:** Checks `$env:WT_SESSION`, guards against `;` in `%SCRIPT_PATH%` (`wt.exe` command delimiter), and checks trusted `wt.exe` install paths (`%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`, `%ProgramFiles%\Windows Terminal\wt.exe`, `%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe`); when interactive without `/NoWT`, launches a dedicated elevated window directly via built-in `start "" "%WT_EXE%" -w new new-tab --title ... -d "%SystemRoot%\System32" -- "%SystemRoot%\System32\cmd.exe" /c call "%SCRIPT_PATH%" /NoWT` (always targeting 64-bit `System32\cmd.exe`, never `Sysnative`, and avoiding nested `cmd.exe /c` quote-stripping).
 * **Stage 3 — In-Memory Payload Loader:** Reads lines after `#===PS1_START===` without writing temporary files, propagates the PowerShell exit code, and skips the fallback `pause` when PowerShell already completed its key-flushed `ENTER` pause (`TOOLKIT_PAUSED_FLAG`).
 
@@ -140,7 +140,7 @@ Every CSV file is written in UTF-8 without PowerShell type headers (`-NoTypeInfo
 
 ## CLI Flags, Environment Variables & Exit Codes
 
-All 10 CLI flags accept either `/` or `-` prefixes and are automatically preserved across UAC elevation and Windows Terminal relaunches.
+All 10 CLI flags accept either `/` or `-` prefixes and are automatically preserved across UAC elevation and Windows Terminal relaunches. `/?` prints the list. They are parsed by the shared launcher block, which sets `TOOLKIT_*` variables; the `:TOOL_ADAPTER` section maps them to the `EVD_*` names below.
 
 | Flag / Variable | Effect |
 | :--- | :--- |
@@ -158,5 +158,4 @@ All 10 CLI flags accept either `/` or `-` prefixes and are automatically preserv
 | `0` | Diagnostic run completed (or elevated / Windows Terminal child instance launched successfully). |
 | `1` | Missing Administrator privileges, UAC declined/timed out/unavailable, or unhandled runtime error. |
 | `2` | Windows Event Log service (`EventLog`) is not running. |
-| `99` | Embedded `#===PS1_START===` payload marker could not be located. |
-| `9009` | Target PowerShell executable (`pwsh.exe` / `powershell.exe`) was not found. |
+| `99`, `9009` | No longer used. A missing `#===PS1_START===` marker or a missing PowerShell executable now exits `1` (shared launcher). |

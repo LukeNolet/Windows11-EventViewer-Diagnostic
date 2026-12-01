@@ -38,7 +38,7 @@ For a module-by-module breakdown of both scripts (8 PowerShell modules, 31 funct
 * **Security-First Design (Signed Zero-Temp UAC Elevation & Zero WinRE Wi-Fi Exposure):**
   * Locks `PATH` and `CWD` to `System32` / `Sysnative`, elevates via signed `System32\cmd.exe /c call "%SCRIPT_PATH%"` (eliminating Mark-of-the-Web "Open File - Security Warning" popups with **zero temporary `.ps1` files** written anywhere), and executes the embedded PowerShell payload in memory via `#===PS1_START===` + `[ScriptBlock]::Create(...)`.
   * Queries **`reagentc.exe /info` only** (`winre_status.txt`). Never executes `reagentc.exe /getrecoverysettings` so WinRE Wi-Fi credentials are never read or exported.
-* **Service-Independent Admin Detection & Prompted UAC Elevation:** Checks elevation via `fltmc.exe` and `whoami.exe /groups` (`S-1-5-16-12288`) instead of `net session` (which fails when `LanmanServer` is disabled). Prompts `[Y/N]` (60-second timeout, default `Yes`), forwards all 10 CLI switches across elevation, and relaunches 64-bit elevated via `%SystemRoot%\Sysnative`.
+* **Service-Independent Admin Detection & Prompted UAC Elevation:** Checks elevation via `fltmc.exe` and `whoami.exe /groups` (`S-1-16-12288`) instead of `net session` (which fails when `LanmanServer` is disabled). Prompts `[Y/N]` (60-second timeout, default `Yes`), forwards all 10 CLI switches across elevation, and relaunches 64-bit elevated via `%SystemRoot%\Sysnative`.
 * **Session-Only Safety Guards (`[SHIELD]`, `try/finally`, Zero System Edits):**
   * **Sleep Guard:** Win32 `SetThreadExecutionState` (`0x80000001` -> `0x80000000`) prevents idle sleep during collection without modifying power plans or the registry.
   * **QuickEdit Guard:** Win32 `SetConsoleMode` clears `ENABLE_QUICK_EDIT_MODE` (`0x0040`) with `ENABLE_EXTENDED_FLAGS` (`0x0080`) using explicit unsigned `[uint32]` bitmasks so accidental clicks never pause exports, restoring the original mode on exit.
@@ -107,8 +107,8 @@ Invoke-EventViewerDiagnostics.cmd /NoWT /NoScroll
 
 | Diagnostic Subsystem | Primary Layer | Fallback Layer(s) | Script Coverage & Trigger |
 | :--- | :--- | :--- | :--- |
-| **PowerShell Runtime** | PowerShell 7.x (`%ProgramFiles%\PowerShell\7\pwsh.exe`) | Windows PowerShell 5.0/5.1 (`System32\WindowsPowerShell\v1.0\powershell.exe` or `/ForcePS5`) | **Both** — zero PS 7-only syntax so both runtimes execute the identical script cleanly. |
-| **Administrator Check** | `fltmc.exe` (64-bit `Sysnative`) | `whoami.exe /groups` (`S-1-5-16-12288`) -> `WindowsBuiltInRole::Administrator` | **Both** — hosts where `fltmc.exe` is restricted or `LanmanServer` is disabled. |
+| **PowerShell Runtime** | PowerShell 7.x (`%ProgramW6432%\PowerShell\7\pwsh.exe`) | Windows PowerShell 5.0/5.1 (`System32\WindowsPowerShell\v1.0\powershell.exe` or `/ForcePS5`) | **Both** — zero PS 7-only syntax so both runtimes execute the identical script cleanly. |
+| **Administrator Check** | `fltmc.exe` (64-bit `Sysnative`) | `whoami.exe /groups` (`S-1-16-12288`) -> `WindowsBuiltInRole::Administrator` | **Both** — hosts where `fltmc.exe` is restricted or `LanmanServer` is disabled. |
 | **Console & Progress UI** | Windows Terminal (`wt.exe -w new`) + `OSC 9;4` | Classic `conhost.exe` (zero ANSI/OSC escape sequences) + Server Core GUI guard | **Both** — Win10 without Windows Terminal, Server Core, or SSH/WinRM sessions. |
 | **Session Win32 Guards** | Win32 `SetThreadExecutionState` & `SetConsoleMode` (`Add-Type` C#) | Graceful no-op continuation | **Both** — hosts where `Add-Type` C# compilation is restricted (WDAC / Constrained Language). |
 | **Native CLI Stderr Safety** | `Invoke-NativeCommand` (`ErrorActionPreference = 'Continue'` scope) | Captures exact exit code & merged output safely | **Both** — prevents PS 5.0/5.1 terminating `NativeCommandError` on `wevtutil`, `reagentc`, or `tar.exe`. |
@@ -128,7 +128,7 @@ Invoke-EventViewerDiagnostics.cmd /NoWT /NoScroll
 
 | Stage / Module | Target Logs, Cmdlets & Files | Timeout / Default | Behavior |
 | :--- | :--- | :--- | :--- |
-| **Bootstrap 0–1: Elevation** | `fltmc.exe`, `whoami /groups` (`S-1-5-16-12288`), `%SystemRoot%\Sysnative` | `60s` / `Yes` | Locks `CWD`/`PATH` to `System32`; parses all 10 CLI switches; elevates via signed `System32\cmd.exe /c call` with zero temp files; aborts cleanly (`exit 1`) if declined. |
+| **Bootstrap 0–1: Elevation** | `fltmc.exe`, `whoami /groups` (`S-1-16-12288`), `%SystemRoot%\Sysnative` | `60s` / `Yes` | Locks `CWD`/`PATH` to `System32`; parses all 10 CLI switches; elevates via signed `System32\cmd.exe /c call` with zero temp files; aborts cleanly (`exit 1`) if declined. |
 | **Bootstrap 2: Terminal Handoff** | `$env:WT_SESSION`, `wt.exe -w new --`, `System32\cmd.exe /c call` | Automatic (`/NoWT` opt-out) | Auto-launches a dedicated elevated Windows Terminal window when interactive outside WT using built-in `start`, explicit `--` delimiter, `-d System32`, 64-bit `System32\cmd.exe` (never `Sysnative`), and `;`-path safety. |
 | **Prompt 1: Lookback Window** | `24h`, `72h`, `168h`, `336h`, `720h`, `All Time` | `30s` / `336h` (14d) | Sets `$since` (or `[datetime]::MinValue` for All Time / `/AllTime`) across triage queries and Reliability Records. |
 | **Prompt 2: Detail Level** | `Level 3` (Verbose), `Level 2` (Medium), `Level 1` (Summary) | `30s` / `Level 2` | Controls console detail and AI dossier truncation caps (`/Level1`, `/Level2`, `/Level3`). |
@@ -151,7 +151,7 @@ Invoke-EventViewerDiagnostics.cmd /NoWT /NoScroll
 ```mermaid
 flowchart TD
     A["Select Script: Main (25H2+) or Compat (24H2 & Older / Server)"] --> B["Parse 10 CLI Flags, Auto-Detect pwsh 7 / PS 5.x & Lock PATH/CWD"]
-    B --> C{"Is Admin?<br/>(fltmc / whoami S-1-5-16-12288)"}
+    B --> C{"Is Admin?<br/>(fltmc / whoami S-1-16-12288)"}
     C -- "No" --> D["Prompt: Elevate via UAC? [Y/N]<br/>(60s timeout, default Yes)"]
     D -- "N / NonInteractive" --> Z1["Abort Cleanly (Exit 1)"]
     D -- "Y / Timeout" --> E["Signed System32\cmd.exe /c call -Verb RunAs<br/>(Zero Temp Files, Zero MOTW, Forwards All Flags)"]
@@ -176,6 +176,42 @@ flowchart TD
 ```
 
 ---
+
+## Shared launcher, switches and exit codes
+
+The `.cmd` launcher part of both scripts is the shared **LAUNCHER v1** block from
+[Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-/tree/main/launcher),
+the same in every toolkit repo. Run any script with `/?` to list its switches.
+
+| Switch | Effect |
+| :--- | :--- |
+| `/ForcePS5` | Use Windows PowerShell 5.1 even if PowerShell 7 is installed |
+| `/NonInteractive` | No prompts or pauses; exits with code `1` instead of asking for UAC |
+| `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
+| `/NoLog` | Do not write a log file |
+| `/AllowScroll` | Keep normal scrollback during the run (the no-scroll screen is the default) |
+| `/?` | Show usage and exit |
+
+Tool switches for this tool: `/AllTime`, `/Level1`, `/Level2`, `/Level3`.
+
+Switches accept `/` or `-` and are forwarded through UAC and the Windows Terminal handoff.
+Unknown switches print a warning instead of being ignored silently. UAC defaults to
+**Yes** after 60 seconds.
+
+Standard exit codes: `0` OK or warnings only, `1` script error / not admin / UAC
+declined / payload marker missing / PowerShell not found, `2` blocked or critical
+finding, `3` and up tool-specific. Event Viewer uses `2` when the Windows Event Log service is not running.
+
+If the run ends while the no-scroll screen is active (for example PowerShell is
+killed), the launcher restores the normal screen and prints the captured output so it
+can still be scrolled and copied.
+
+Every pull request runs `.github/workflows/verify-toolkit.yml`: `tools/verify-toolkit.mjs`
+(ASCII and CRLF, launcher block identical to `tools/launcher-block.cmd`, versions in
+agreement, known-bad patterns) and `tools/Test-ToolkitLaunchers.ps1` on Windows
+(`/?` smoke test, every payload and `.ps1` parsed with PowerShell 5.1 and 7). To pick
+up a new launcher version, copy `launcher/launcher-block.cmd` from the sub-components
+repo to `tools/` and run `node tools/sync-launcher.mjs`.
 
 ## Official Microsoft Learn Documentation References
 
