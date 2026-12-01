@@ -1,0 +1,5245 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+:: ============================================================================
+:: Windows Event Viewer & System Diagnostics Toolkit (Compat - 24H2 & Older)
+:: File    : Invoke-EventViewerDiagnostics-Compat.cmd
+:: Version : 2.6.0
+:: Target  : Windows 10 (1507-22H2), Windows 11 (21H2-24H2 & LTSC 2024),
+::           Windows Server 2016-2025 Desktop Experience & Server Core
+::           (OS Build <= 26100)
+:: Note    : For Windows 11 25H2 and newer (Build 26200+), use
+::           Invoke-EventViewerDiagnostics.cmd
+:: Runtime : PowerShell 7.x (pwsh.exe) Auto-Detect -> Windows PowerShell 5.0/5.1
+::           Set-StrictMode -Version 2.0 | Pass /ForcePS5 for Windows PowerShell 5.x
+:: Help    : Invoke-EventViewerDiagnostics-Compat.cmd /?
+:: ============================================================================
+:: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
+set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Compat, 24H2 and older"
+set "TOOL_VERSION=2.6.0"
+set "TOOL_TITLE=Windows Event Viewer Diagnostics (Compat <=24H2)"
+set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
+set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
+set "TOOL_UAC_DEFAULT=Y"
+set "TOOL_SWITCHES=AllTime Level1 Level2 Level3"
+set "TOOL_ALLOW_POSITIONAL=0"
+set "TOOL_PS5_ONLY=0"
+set "TOOL_DEFAULT_EXIT=0"
+:: >>> LAUNCHER v1 - shared toolkit launcher. Do not edit by hand.
+:: Source: github.com/LukeNolet/Powershell-sub-components- launcher/launcher-block.cmd
+:: Sync  : node tools/sync-launcher.mjs <file.cmd>   Check: node tools/verify-toolkit.mjs
+:: ----------------------------------------------------------------------------
+:: Inputs (set above this block): TOOL_NAME TOOL_VERSION TOOL_TITLE
+::   TOOL_ADMIN_REASON TOOL_ADMIN_REASON2 TOOL_UAC_DEFAULT(Y/N) TOOL_SWITCHES
+::   TOOL_ALLOW_POSITIONAL(0/1) TOOL_PS5_ONLY(0/1) TOOL_DEFAULT_EXIT(0/1)
+:: Exit codes: 0 OK or warnings only | 1 script error, not admin, cancelled
+::             2 blocked or critical finding | 3+ tool-specific (see README)
+:: ----------------------------------------------------------------------------
+set "SCRIPT_PATH=%~f0"
+set "SCRIPT_DIR=%~dp0"
+set "SYS_DIR=%SystemRoot%\System32"
+if defined PROCESSOR_ARCHITEW6432 if exist "%SystemRoot%\Sysnative\cmd.exe" set "SYS_DIR=%SystemRoot%\Sysnative"
+set "PS5_EXE=%SYS_DIR%\WindowsPowerShell\v1.0\powershell.exe"
+set "PF64=%ProgramFiles%"
+if defined ProgramW6432 set "PF64=%ProgramW6432%"
+if not defined TOOL_UAC_DEFAULT set "TOOL_UAC_DEFAULT=Y"
+if not defined TOOL_DEFAULT_EXIT set "TOOL_DEFAULT_EXIT=0"
+set "TOOLKIT_LAUNCHER_VERSION=1"
+set "TOOLKIT_FORCE_PS5=0"
+set "TOOLKIT_NONINTERACTIVE=0"
+set "TOOLKIT_SKIP_WT_PROMPT=0"
+set "TOOLKIT_NO_LOG=0"
+set "TOOLKIT_ALLOW_SCROLL=0"
+set "TOOLKIT_TOOL_ARGS="
+set "TOOLKIT_POSITIONAL1="
+set "TOOLKIT_POSITIONAL_REST="
+for %%S in (%TOOL_SWITCHES%) do set "TOOLKIT_SW_%%S="
+set "TOOLKIT_PAUSED_FLAG=%TEMP%\tk_paused_%RANDOM%%RANDOM%_%RANDOM%.tmp"
+set "TOOLKIT_REPLAY_FILE=%TEMP%\tk_replay_%RANDOM%%RANDOM%_%RANDOM%.txt"
+if exist "%TOOLKIT_PAUSED_FLAG%" del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
+if exist "%TOOLKIT_REPLAY_FILE%" del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
+
+:TK_PARSE
+if "%~1"=="" goto TK_PARSE_DONE
+set "TK_ARG=%~1"
+if /I "%~1"=="/?" goto TK_HELP
+if /I "%~1"=="-?" goto TK_HELP
+if /I "%~1"=="/Help" goto TK_HELP
+if /I "%~1"=="-Help" goto TK_HELP
+if /I "%~1"=="/ForcePS5" (set "TOOLKIT_FORCE_PS5=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-ForcePS5" (set "TOOLKIT_FORCE_PS5=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoScroll" (shift & goto TK_PARSE)
+if /I "%~1"=="-NoScroll" (shift & goto TK_PARSE)
+set "TK_HIT="
+for %%S in (%TOOL_SWITCHES%) do if /I "%~1"=="/%%S" set "TK_HIT=%%S"
+for %%S in (%TOOL_SWITCHES%) do if /I "%~1"=="-%%S" set "TK_HIT=%%S"
+if defined TK_HIT set "TOOLKIT_SW_%TK_HIT%=1"
+if defined TK_HIT set "TOOLKIT_TOOL_ARGS=%TOOLKIT_TOOL_ARGS% /%TK_HIT%"
+if defined TK_HIT (shift & goto TK_PARSE)
+if "%TK_ARG:~0,1%"=="/" goto TK_UNKNOWN
+if "%TK_ARG:~0,1%"=="-" goto TK_UNKNOWN
+if not "%TOOL_ALLOW_POSITIONAL%"=="1" goto TK_UNKNOWN
+set "TOOLKIT_POSITIONAL1=%~f1"
+shift
+:TK_POS_LOOP
+if "%~1"=="" goto TK_PARSE_DONE
+set "TOOLKIT_POSITIONAL_REST=%TOOLKIT_POSITIONAL_REST% %1"
+shift
+goto TK_POS_LOOP
+:TK_UNKNOWN
+echo [WARN] Unknown argument ignored: %1   ^(run with /? for the list^)
+shift
+goto TK_PARSE
+
+:TK_HELP
+echo %TOOL_NAME% v%TOOL_VERSION%
+echo.
+echo Usage: "%~nx0" [standard switches] [tool switches]
+echo.
+echo Standard switches (all toolkit scripts):
+echo   /ForcePS5        Use Windows PowerShell 5.1 even if PowerShell 7 is installed
+echo   /NonInteractive  No prompts or pauses; abort instead of asking for UAC
+echo   /NoWT            Stay in this console; do not reopen in Windows Terminal
+echo   /NoLog           Do not write a log file
+echo   /AllowScroll     Keep normal scrollback during the run (no-scroll screen off)
+echo(  /?               Show this help
+echo.
+if defined TOOL_SWITCHES echo Tool switches: %TOOL_SWITCHES%  (prefix each with /)
+if defined TOOL_SWITCHES echo.
+echo Exit codes: 0 OK or warnings only, 1 error / not admin / cancelled,
+echo             2 blocked or critical finding, 3+ tool-specific (see README).
+exit /b 0
+
+:TK_PARSE_DONE
+set "TK_ARG="
+set "TK_HIT="
+set "PS_EXE=%PS5_EXE%"
+set "TOOLKIT_PS_ENGINE=WindowsPowerShell5.1"
+if "%TOOL_PS5_ONLY%"=="1" set "TOOLKIT_FORCE_PS5=1"
+if not "%TOOLKIT_FORCE_PS5%"=="1" if exist "%PF64%\PowerShell\7\pwsh.exe" set "TOOLKIT_PS_ENGINE=PowerShell7"
+if "%TOOLKIT_PS_ENGINE%"=="PowerShell7" set "PS_EXE=%PF64%\PowerShell\7\pwsh.exe"
+set "TK_FWD="
+if "%TOOLKIT_FORCE_PS5%"=="1" set "TK_FWD=%TK_FWD% /ForcePS5"
+if "%TOOLKIT_NO_LOG%"=="1" set "TK_FWD=%TK_FWD% /NoLog"
+if "%TOOLKIT_ALLOW_SCROLL%"=="1" set "TK_FWD=%TK_FWD% /AllowScroll"
+set "TK_FWD=%TK_FWD%%TOOLKIT_TOOL_ARGS%"
+
+:: Lock PATH and working directory to System32 (no CWD / PATH binary hijacking)
+set "PATH=%SYS_DIR%;%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+cd /d "%SystemRoot%\System32" >nul 2>&1
+
+if not exist "%PS5_EXE%" (
+    echo [ERROR] Windows PowerShell was not found at: %PS5_EXE%
+    if not "%TOOLKIT_NONINTERACTIVE%"=="1" pause
+    exit /b 1
+)
+
+:: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
+set "IS_ADMIN=0"
+"%SYS_DIR%\fltmc.exe" >nul 2>&1
+if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
+"%SYS_DIR%\whoami.exe" /groups 2>nul | "%SYS_DIR%\findstr.exe" /C:"S-1-16-12288" /C:"S-1-16-16384" >nul 2>&1
+if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
+
+echo [WARNING] This script was NOT launched as Administrator.
+if defined TOOL_ADMIN_REASON echo           %TOOL_ADMIN_REASON%
+if defined TOOL_ADMIN_REASON2 echo           %TOOL_ADMIN_REASON2%
+echo.
+if "%TOOLKIT_NONINTERACTIVE%"=="1" (
+    echo [ABORTED] Non-interactive session lacks Administrator privileges.
+    exit /b 1
+)
+if /I "%TOOL_UAC_DEFAULT%"=="N" (
+    "%SYS_DIR%\choice.exe" /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to No in 60s): "
+) else (
+    "%SYS_DIR%\choice.exe" /C YN /T 60 /D Y /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to Yes in 60s): "
+)
+if not "%ERRORLEVEL%"=="1" (
+    echo.
+    echo [ABORTED] Elevation declined or timed out. Right-click the script and
+    echo           select "Run as administrator" ^(or launch from an elevated prompt^).
+    pause
+    exit /b 1
+)
+:: Inline elevation of signed System32\cmd.exe: no temp files, args passed via env
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
+  "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "try { Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
+    pause
+    exit /b 1
+)
+exit /b 0
+
+:TK_ADMIN_OK
+:: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
+if defined WT_SESSION goto TK_WT_DONE
+if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_DONE
+if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_DONE
+set "TK_WT_EXE="
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE goto TK_WT_DONE
+:: Always System32\cmd.exe inside 64-bit wt.exe, '--' separator, refuse wt/cmd metacharacters
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; $tt = [string]$env:TOOL_TITLE; $rest = [string]$env:TK_FWD + ' ' + [string]$env:TOOLKIT_POSITIONAL1 + [string]$env:TOOLKIT_POSITIONAL_REST;" ^
+  "if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp -match '[;\x5E&|<>\x25!\x22]' -or $rest -match '[;\x5E&|<>\x25!]' -or $tt -match '[;\x22]') { exit 2 }; $q = [char]34;" ^
+  "$a = ' /NoWT' + $env:TK_FWD; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $a += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "if ([string]::IsNullOrWhiteSpace($tt)) { $tt = 'Toolkit' }; $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "$argStr = '-w new new-tab --title ' + $q + $tt + $q + ' -- ' + $q + $cmdExe + $q + ' /d /c call ' + $q + $sp + $q + $a;" ^
+  "try { Start-Process -FilePath $env:TK_WT_EXE -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory) -ErrorAction Stop } catch { exit 3 }" >nul 2>&1
+if "%ERRORLEVEL%"=="0" exit /b 0
+echo [INFO] Unable to launch Windows Terminal; continuing in the current console.
+
+:TK_WT_DONE
+:: 3. TOOL ADAPTER (maps TOOLKIT_* to the payload's own names), then the payload
+call :TOOL_ADAPTER
+if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
+  "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
+  "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
+  "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
+  "exit [int]$env:TOOL_DEFAULT_EXIT"
+set "PS_EXIT=%ERRORLEVEL%"
+
+:: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
+:: (crash or forced exit). Leave the alternate buffer, then replay the output
+:: into the normal buffer so it can be scrolled and copied.
+if not exist "%TOOLKIT_REPLAY_FILE%" goto TK_REPLAY_DONE
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { [Console]::Write([string][char]27 + '[?1049l') } catch {}"
+echo.
+echo [INFO] The run ended before the screen was restored. Its output is repeated
+echo        below so you can scroll back and copy it.
+echo ----------------------------------------------------------------------------
+type "%TOOLKIT_REPLAY_FILE%"
+echo ----------------------------------------------------------------------------
+del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
+:TK_REPLAY_DONE
+
+if not "%PS_EXIT%"=="0" (
+    echo.
+    echo [WARN] Script exited with code %PS_EXIT%.
+)
+if exist "%TOOLKIT_PAUSED_FLAG%" (
+    del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
+) else (
+    if not "%TOOLKIT_NONINTERACTIVE%"=="1" (
+        echo.
+        echo Press any key to close this window...
+        pause >nul
+    )
+)
+exit /b %PS_EXIT%
+:: <<< LAUNCHER v1
+
+:TOOL_ADAPTER
+:: Map the shared TOOLKIT_* variables to the names this payload reads.
+set "EVD_VERSION=%TOOL_VERSION%"
+set "EVD_EDITION=Compat-24H2AndOlder"
+set "PS_ENGINE=%TOOLKIT_PS_ENGINE%"
+set "FORCE_PS5=%TOOLKIT_FORCE_PS5%"
+set "EVD_NONINTERACTIVE=%TOOLKIT_NONINTERACTIVE%"
+set "EVD_SKIP_WT=%TOOLKIT_SKIP_WT_PROMPT%"
+set "EVD_NO_LOG=%TOOLKIT_NO_LOG%"
+set "EVD_ALLOW_SCROLL=%TOOLKIT_ALLOW_SCROLL%"
+set "EVD_ALL_TIME=0"
+if "%TOOLKIT_SW_AllTime%"=="1" set "EVD_ALL_TIME=1"
+set "EVD_DETAIL_LEVEL="
+if "%TOOLKIT_SW_Level1%"=="1" set "EVD_DETAIL_LEVEL=1"
+if "%TOOLKIT_SW_Level2%"=="1" set "EVD_DETAIL_LEVEL=2"
+if "%TOOLKIT_SW_Level3%"=="1" set "EVD_DETAIL_LEVEL=3"
+goto :eof
+
+#===PS1_START===
+Set-StrictMode -Version 2.0
+$global:ProgressPreference = 'SilentlyContinue'
+$VerbosePreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
+
+# >>> COMPONENT Toolkit-ScrollbackReplay (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-ScrollbackReplay.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-ScrollbackReplay
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (self-contained)
+# Purpose   : Run the tool inside the VT alternate screen buffer ("no-scroll",
+#             so the window never scrolls into empty black space), then at
+#             finish / error / Ctrl+C return to the normal buffer and REPLAY
+#             everything that was printed, so the operator can scroll back and
+#             copy/paste the full session text.
+#
+# How it works
+#   1. Enter-ToolkitAltBuffer switches to the alternate buffer and turns on
+#      capture. While capture is on, the Write-Host proxy below records every
+#      Write-Host call (text, colors, -NoNewline) in memory and, when the
+#      launcher provides $env:TOOLKIT_REPLAY_FILE, appends the plain text to
+#      that file as a crash-safe copy.
+#   2. Exit-ToolkitAltBuffer switches back to the normal buffer and re-prints
+#      the captured output (with its colors) between two banner lines, then
+#      deletes TOOLKIT_REPLAY_FILE. Call it from the outermost finally block.
+#   3. Wait-ToolkitExitKey shows the close prompt in the normal buffer, after
+#      QuickEdit has been restored, so text can be selected and copied.
+#   4. Launcher contract (crash safety): if PowerShell dies before step 2,
+#      TOOLKIT_REPLAY_FILE still exists. The .cmd launcher then emits
+#      ESC[?1049l, types the file and pauses. See launcher/ in this repo.
+#
+# Recommended finally-block order
+#   Stop-Transcript (if used) -> restore console input mode (QuickEdit) ->
+#   Exit-ToolkitAltBuffer -> Wait-ToolkitExitKey -> other cleanup.
+#
+# Notes
+#   - Only Write-Host output is captured. Output written with
+#     [Console]::Write, native tools printing straight to the console, and
+#     prompt text typed by choice.exe / Read-Host are not captured.
+#   - The proxy is transparent: it forwards the exact bound parameters to
+#     Microsoft.PowerShell.Utility\Write-Host, so Start-Transcript still
+#     records the output as before.
+#   - Capture is capped (default 20000 records); the oldest records are
+#     dropped first and the replay banner says how many were dropped.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitCaptureEnabled  = $false
+$script:ToolkitCaptureMax      = 20000
+$script:ToolkitCaptureDropped  = 0
+$script:ToolkitCaptureBuffer   = New-Object System.Collections.Generic.List[object]
+$script:ToolkitAltBufferActive = $false
+$script:ToolkitReplayFileOk    = $false
+if ($null -eq (Get-Variable -Name ToolkitActivityLineVisible -Scope Script -ErrorAction SilentlyContinue)) {
+    $script:ToolkitActivityLineVisible = $false
+}
+
+function Write-Host {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false, Position = 0, ValueFromPipeline = $true)]
+        [AllowNull()]
+        [object]$Object,
+        [Parameter(Mandatory = $false)]
+        [switch]$NoNewline,
+        [Parameter(Mandatory = $false)]
+        [object]$Separator,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$ForegroundColor,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$BackgroundColor
+    )
+    process {
+        # A live status line from Toolkit-Activity is erased first so normal
+        # output never lands on top of it.
+        if ($script:ToolkitActivityLineVisible) {
+            try { Clear-ToolkitActivityStatus } catch {}
+        }
+        if ($script:ToolkitCaptureEnabled) {
+            try { Add-ToolkitCaptureRecord -BoundParameters $PSBoundParameters } catch {}
+        }
+        Microsoft.PowerShell.Utility\Write-Host @PSBoundParameters
+    }
+}
+
+function Add-ToolkitCaptureRecord {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Collections.IDictionary]$BoundParameters
+    )
+    $text = ''
+    if ($BoundParameters.Contains('Object') -and $null -ne $BoundParameters['Object']) {
+        $obj = $BoundParameters['Object']
+        if (($obj -is [System.Collections.IEnumerable]) -and -not ($obj -is [string])) {
+            $sep = ' '
+            if ($BoundParameters.Contains('Separator') -and $null -ne $BoundParameters['Separator']) {
+                $sep = [string]$BoundParameters['Separator']
+            }
+            $parts = New-Object System.Collections.Generic.List[string]
+            foreach ($item in $obj) { $parts.Add([string]$item) }
+            $text = ($parts.ToArray() -join $sep)
+        } else {
+            $text = [string]$obj
+        }
+    }
+    $noNl = $false
+    if ($BoundParameters.Contains('NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
+    $fg = ''
+    if ($BoundParameters.Contains('ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
+    $bg = ''
+    if ($BoundParameters.Contains('BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
+
+    if ($script:ToolkitCaptureBuffer.Count -ge $script:ToolkitCaptureMax) {
+        $script:ToolkitCaptureBuffer.RemoveAt(0)
+        $script:ToolkitCaptureDropped++
+    }
+    $script:ToolkitCaptureBuffer.Add([PSCustomObject]@{
+        Text      = $text
+        NoNewline = $noNl
+        Fg        = $fg
+        Bg        = $bg
+    })
+
+    if ($script:ToolkitReplayFileOk) {
+        try {
+            $line = $text
+            if (-not $noNl) { $line = $line + [Environment]::NewLine }
+            [System.IO.File]::AppendAllText($env:TOOLKIT_REPLAY_FILE, $line, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+}
+
+function Enter-ToolkitAltBuffer {
+    if ($script:ToolkitAltBufferActive) { return $true }
+    try {
+        $esc = [char]27
+        [Console]::Write(($esc + '[?1049h' + $esc + '[2J' + $esc + '[H'))
+    } catch {
+        return $false
+    }
+    $script:ToolkitAltBufferActive = $true
+    $script:ToolkitCaptureBuffer.Clear()
+    $script:ToolkitCaptureDropped = 0
+    $script:ToolkitReplayFileOk = $false
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            [System.IO.File]::WriteAllText($env:TOOLKIT_REPLAY_FILE, '', (New-Object System.Text.UTF8Encoding($false)))
+            $script:ToolkitReplayFileOk = $true
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+    $script:ToolkitCaptureEnabled = $true
+    return $true
+}
+
+function Invoke-ToolkitCaptureReplay {
+    $count = $script:ToolkitCaptureBuffer.Count
+    if ($count -eq 0) { return }
+    $rule = '----------------------------------------------------------------------------'
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' SESSION OUTPUT (scrollback restored - scroll up, select and copy as needed)' -ForegroundColor DarkGray
+    if ($script:ToolkitCaptureDropped -gt 0) {
+        Microsoft.PowerShell.Utility\Write-Host (' Note: the first ' + $script:ToolkitCaptureDropped + ' line(s) were dropped from this replay; see the log file for the full text.') -ForegroundColor DarkGray
+    }
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    foreach ($rec in $script:ToolkitCaptureBuffer) {
+        $p = @{ Object = $rec.Text }
+        if ($rec.NoNewline) { $p['NoNewline'] = $true }
+        if (-not [string]::IsNullOrEmpty($rec.Fg)) { $p['ForegroundColor'] = $rec.Fg }
+        if (-not [string]::IsNullOrEmpty($rec.Bg)) { $p['BackgroundColor'] = $rec.Bg }
+        try {
+            Microsoft.PowerShell.Utility\Write-Host @p
+        } catch {
+            try { [Console]::WriteLine($rec.Text) } catch {}
+        }
+    }
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' END OF SESSION OUTPUT' -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+}
+
+function Exit-ToolkitAltBuffer {
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
+    )
+    if (-not $script:ToolkitAltBufferActive) { return }
+    $script:ToolkitCaptureEnabled = $false
+    try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+    $script:ToolkitAltBufferActive = $false
+    if (-not $NoReplay) {
+        try { Invoke-ToolkitCaptureReplay } catch {}
+    }
+    $script:ToolkitCaptureBuffer.Clear()
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            if (Test-Path -LiteralPath $env:TOOLKIT_REPLAY_FILE) {
+                Remove-Item -LiteralPath $env:TOOLKIT_REPLAY_FILE -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    $script:ToolkitReplayFileOk = $false
+}
+
+function Wait-ToolkitExitKey {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$PausedFlagPath = '',
+        [Parameter(Mandatory = $false)]
+        [string]$Message = 'Press ENTER or ESC to close this window...'
+    )
+    $prevCtrlC = $false
+    $ctrlCSet = $false
+    try {
+        Microsoft.PowerShell.Utility\Write-Host ''
+        Microsoft.PowerShell.Utility\Write-Host '============================================================================' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host 'Tip: select text with the mouse and press Ctrl+C or ENTER to copy it.' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host $Message -ForegroundColor White -NoNewline
+        try {
+            $prevCtrlC = [Console]::TreatControlCAsInput
+            [Console]::TreatControlCAsInput = $true
+            $ctrlCSet = $true
+        } catch {}
+        Start-Sleep -Milliseconds 250
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+        while ($true) {
+            $k = [Console]::ReadKey($true)
+            if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
+        }
+        Microsoft.PowerShell.Utility\Write-Host ''
+    } catch {
+        try { [void](Read-Host '') } catch {}
+    } finally {
+        if ($ctrlCSet) {
+            try { [Console]::TreatControlCAsInput = $prevCtrlC } catch {}
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PausedFlagPath)) {
+        try { [System.IO.File]::WriteAllText($PausedFlagPath, '1', [System.Text.Encoding]::ASCII) } catch {}
+    }
+}
+# <<< COMPONENT Toolkit-ScrollbackReplay
+
+# >>> COMPONENT Toolkit-SessionGuards (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-SessionGuards.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-SessionGuards
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: console/Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer)
+# Purpose   : Session-only console and power guards. Nothing is written to the
+#             registry or the power plan; everything is restored on exit.
+#               - QuickEdit off while running (a stray click can't pause the run)
+#               - Idle sleep blocked while running (SetThreadExecutionState)
+#               - VT processing enabled on conhost.exe so escape codes work
+#               - No-scroll alternate buffer (default on, -AllowScroll to skip)
+#               - Windows Terminal taskbar progress (OSC 9;4)
+#             Exit-ToolkitSessionGuards restores QuickEdit FIRST, then leaves
+#             the alternate buffer and replays the session output, so the
+#             operator can scroll back and select/copy text immediately.
+# Source    : Merged from Windows11-EventViewer-Diagnostic v2.5.0
+#             (Session-Guards.ps1) and Windows11-AuditMode-Sysprep v3.1.0
+#             (Repair-ConsoleProgress.ps1).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitGuardWin32Loaded      = $false
+$script:ToolkitGuardInputHandle      = [IntPtr]::Zero
+$script:ToolkitGuardInputMode        = [uint32]0
+$script:ToolkitGuardInputModeSaved   = $false
+$script:ToolkitGuardOutputHandle     = [IntPtr]::Zero
+$script:ToolkitGuardOutputMode       = [uint32]0
+$script:ToolkitGuardOutputModeSaved  = $false
+$script:ToolkitGuardSleepActive      = $false
+$script:ToolkitGuardIsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+
+function Initialize-ToolkitGuardInterop {
+    if ($script:ToolkitGuardWin32Loaded) { return }
+    if ($null -ne ('ToolkitConsoleGuard' -as [type])) {
+        $script:ToolkitGuardWin32Loaded = $true
+        return
+    }
+    $csCode = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ToolkitConsoleGuard {
+    public const int STD_INPUT_HANDLE = -10;
+    public const int STD_OUTPUT_HANDLE = -11;
+    public const uint ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
+    public const uint ENABLE_QUICK_EDIT_MODE = 0x0040;
+    public const uint ENABLE_EXTENDED_FLAGS = 0x0080;
+    public const uint ES_CONTINUOUS = 0x80000000;
+    public const uint ES_SYSTEM_REQUIRED = 0x00000001;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint SetThreadExecutionState(uint esFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+}
+'@
+    try {
+        Add-Type -TypeDefinition $csCode -Language CSharp -ErrorAction Stop
+        $script:ToolkitGuardWin32Loaded = $true
+    } catch {
+        $script:ToolkitGuardWin32Loaded = $false
+    }
+}
+
+function Set-ToolkitTaskbarProgress {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 4)]
+        [int]$State,
+        [Parameter(Mandatory = $false)]
+        [int]$Percent = 0
+    )
+    if (-not $script:ToolkitGuardIsWindowsTerminal) { return }
+    $p = [Math]::Max(0, [Math]::Min(100, $Percent))
+    try {
+        [Console]::Write(('{0}]9;4;{1};{2}{3}' -f [char]27, $State, $p, [char]7))
+    } catch {}
+}
+
+function Enter-ToolkitSessionGuards {
+    param(
+        [Parameter(Mandatory = $false)]
+        [bool]$AllowScroll = $false,
+        [Parameter(Mandatory = $false)]
+        [bool]$NonInteractive = $false
+    )
+    Initialize-ToolkitGuardInterop
+    $invalidHandle = New-Object System.IntPtr(-1)
+    $quickEditOff = $false
+    $vtReady = $script:ToolkitGuardIsWindowsTerminal
+
+    if ($script:ToolkitGuardWin32Loaded) {
+        # 1. Idle sleep guard
+        try {
+            $flags = [uint32]([ToolkitConsoleGuard]::ES_CONTINUOUS -bor [ToolkitConsoleGuard]::ES_SYSTEM_REQUIRED)
+            $script:ToolkitGuardSleepActive = ([ToolkitConsoleGuard]::SetThreadExecutionState($flags) -ne 0)
+        } catch {
+            $script:ToolkitGuardSleepActive = $false
+        }
+
+        # 2. QuickEdit off (original input mode saved for exact restore)
+        try {
+            $hIn = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_INPUT_HANDLE)
+            $mode = [uint32]0
+            if ($hIn -ne [IntPtr]::Zero -and $hIn -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hIn, [ref]$mode)) {
+                $script:ToolkitGuardInputHandle = $hIn
+                $script:ToolkitGuardInputMode = $mode
+                $clearMask = [uint32]([uint32]::MaxValue -bxor [ToolkitConsoleGuard]::ENABLE_QUICK_EDIT_MODE)
+                $newMode = [uint32](([uint32]$mode -band $clearMask) -bor [ToolkitConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+                if ([ToolkitConsoleGuard]::SetConsoleMode($hIn, $newMode)) {
+                    $script:ToolkitGuardInputModeSaved = $true
+                    $quickEditOff = $true
+                }
+            }
+        } catch {}
+
+        # 3. VT processing on conhost.exe so the alternate buffer escape codes work
+        if (-not $vtReady) {
+            try {
+                $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
+                $outMode = [uint32]0
+                $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
+                if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
+                    if (([uint32]$outMode -band $vtBit) -ne 0) {
+                        $vtReady = $true
+                    } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
+                        $script:ToolkitGuardOutputHandle = $hOut
+                        $script:ToolkitGuardOutputMode = $outMode
+                        $script:ToolkitGuardOutputModeSaved = $true
+                        $vtReady = $true
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    # 4. No-scroll alternate buffer (interactive, VT-capable, not redirected, no /AllowScroll)
+    $noScroll = $false
+    $interactiveOut = $false
+    try {
+        $interactiveOut = (-not $NonInteractive) -and [Environment]::UserInteractive -and (-not [Console]::IsOutputRedirected)
+    } catch {
+        $interactiveOut = $false
+    }
+    if ((-not $AllowScroll) -and $interactiveOut -and $vtReady) {
+        $noScroll = Enter-ToolkitAltBuffer
+    }
+
+    return [PSCustomObject]@{
+        Host         = $(if ($script:ToolkitGuardIsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
+        QuickEditOff = $quickEditOff
+        SleepGuard   = $script:ToolkitGuardSleepActive
+        NoScroll     = $noScroll
+        VtReady      = $vtReady
+    }
+}
+
+function Exit-ToolkitSessionGuards {
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
+    )
+    Set-ToolkitTaskbarProgress -State 0 -Percent 0
+
+    # Restore QuickEdit before the replay so the operator can select text at once
+    if ($script:ToolkitGuardWin32Loaded -and $script:ToolkitGuardInputModeSaved) {
+        try {
+            $restoreMode = [uint32]([uint32]$script:ToolkitGuardInputMode -bor [ToolkitConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+            [void][ToolkitConsoleGuard]::SetConsoleMode($script:ToolkitGuardInputHandle, $restoreMode)
+        } catch {}
+        $script:ToolkitGuardInputModeSaved = $false
+    }
+
+    # Leave the alternate buffer (needs VT still on) and replay the session output
+    if ($NoReplay) {
+        Exit-ToolkitAltBuffer -NoReplay
+    } else {
+        Exit-ToolkitAltBuffer
+    }
+
+    if ($script:ToolkitGuardWin32Loaded -and $script:ToolkitGuardOutputModeSaved) {
+        try { [void][ToolkitConsoleGuard]::SetConsoleMode($script:ToolkitGuardOutputHandle, $script:ToolkitGuardOutputMode) } catch {}
+        $script:ToolkitGuardOutputModeSaved = $false
+    }
+
+    if ($script:ToolkitGuardWin32Loaded -and $script:ToolkitGuardSleepActive) {
+        try { [void][ToolkitConsoleGuard]::SetThreadExecutionState([ToolkitConsoleGuard]::ES_CONTINUOUS) } catch {}
+        $script:ToolkitGuardSleepActive = $false
+    }
+}
+# <<< COMPONENT Toolkit-SessionGuards
+
+# >>> COMPONENT Toolkit-SafeHelpers (verbatim copy of LukeNolet/Powershell-sub-components-/components/core/Toolkit-SafeHelpers.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-SafeHelpers
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Small StrictMode-safe building blocks used by every tool.
+#               Get-ToolkitSafeProperty     - read a property without throwing
+#               Get-ToolkitItemCount        - count $null / scalar / array safely
+#               Invoke-ToolkitNativeCommand - run an .exe, capture stdout+stderr
+#                                             and the exit code without PS 5.1
+#                                             NativeCommandError under
+#                                             ErrorActionPreference = Stop
+#               Test-ToolkitAdministrator   - elevated token check
+#               Test-ToolkitInteractiveSession - safe to prompt the user?
+#               Get-ToolkitRegValue         - read one registry value or a default
+# Source    : Windows11-EventViewer-Diagnostic v2.5.0 (Common-Helpers.ps1),
+#             and Audit Mode v3.1.0 (Get-RegVal), renamed with the Toolkit-
+#             prefix. Behaviour is unchanged.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitSafeProperty {
+    param(
+        [Parameter(Mandatory = $false)]
+        $InputObject,
+        [Parameter(Mandatory = $true)]
+        [string]$PropertyName,
+        [Parameter(Mandatory = $false)]
+        $DefaultValue = $null
+    )
+    if ($null -eq $InputObject) { return $DefaultValue }
+    $prop = $InputObject.PSObject.Properties[$PropertyName]
+    if ($null -eq $prop) { return $DefaultValue }
+    if ($null -eq $prop.Value) { return $DefaultValue }
+    return $prop.Value
+}
+
+function Get-ToolkitItemCount {
+    param(
+        [Parameter(Mandatory = $false)]
+        $Items
+    )
+    if ($null -eq $Items) { return 0 }
+    if ($Items -is [System.Array]) { return $Items.Count }
+    if ($Items -is [System.Collections.ICollection]) { return $Items.Count }
+    return 1
+}
+
+function Invoke-ToolkitNativeCommand {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [Parameter(Mandatory = $false)]
+        [string[]]$Arguments = @()
+    )
+    $prevEap = $ErrorActionPreference
+    $lines = New-Object System.Collections.Generic.List[string]
+    $code = -1
+    try {
+        $ErrorActionPreference = 'Continue'
+        $rawOut = @(& $FilePath @Arguments 2>&1)
+        $code = $LASTEXITCODE
+        foreach ($item in $rawOut) {
+            if ($null -ne $item) {
+                $lines.Add([string]$item)
+            }
+        }
+    } catch {
+        $lines.Add($_.Exception.Message)
+        if ($code -eq 0 -or $code -eq -1) { $code = 1 }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    return [PSCustomObject]@{
+        ExitCode = $code
+        Output   = @($lines.ToArray())
+    }
+}
+
+function Test-ToolkitAdministrator {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($id)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        return $false
+    }
+}
+
+function Test-ToolkitInteractiveSession {
+    if ($env:TOOLKIT_NONINTERACTIVE -eq '1') { return $false }
+    try {
+        if (-not [Environment]::UserInteractive) { return $false }
+        if ([Console]::IsInputRedirected) { return $false }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-ToolkitRegValue {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $false)]
+        $DefaultValue = $null
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return $DefaultValue }
+    try {
+        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
+        return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
+    } catch {
+        return $DefaultValue
+    }
+}
+# <<< COMPONENT Toolkit-SafeHelpers
+
+# >>> COMPONENT Toolkit-OutputDir (verbatim copy of LukeNolet/Powershell-sub-components-/components/io/Toolkit-OutputDir.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-OutputDir
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Pick the first writable folder for reports/bundles: the preferred
+#             folder (normally the script folder), then %TEMP%, then
+#             %PUBLIC%\Documents. Each candidate is proven writable with a
+#             probe file. A redirect is announced with Write-Host and added to
+#             the optional notes list. Throws when nothing is writable.
+# Source    : Windows11-EventViewer-Diagnostic v2.5.0 (Resolve-WritableOutputDir),
+#             renamed with the Toolkit- prefix. Behaviour is unchanged.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Resolve-ToolkitWritableDir {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PreferredDir,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $pubDocs = $(if (-not [string]::IsNullOrWhiteSpace($env:PUBLIC)) { Join-Path $env:PUBLIC 'Documents' } else { '' })
+    $candidates = @($PreferredDir, $env:TEMP, $pubDocs)
+    foreach ($dir in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+        $cleanDir = $dir.TrimEnd('\')
+        if (-not (Test-Path -LiteralPath $cleanDir)) { continue }
+        $probe = Join-Path $cleanDir ('.tk_write_test_' + [Guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            [System.IO.File]::WriteAllText($probe, 'ok', [System.Text.Encoding]::ASCII)
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            if ($cleanDir -ne $PreferredDir.TrimEnd('\')) {
+                if ($null -ne $Notes) { $Notes.Add("Preferred folder was not writable; output redirected to: $cleanDir") }
+                Write-Host ('[WARN] Preferred folder is not writable; saving output to: ' + $cleanDir) -ForegroundColor Yellow
+            }
+            return $cleanDir
+        } catch {
+            continue
+        }
+    }
+    throw 'No writable output directory was found (tested preferred folder, %TEMP%, and %PUBLIC%\Documents).'
+}
+# <<< COMPONENT Toolkit-OutputDir
+
+# >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-SecureBootStatus
+# Version   : 1.0.1
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (read-only registry access)
+# Purpose   : One shared, read-only interpretation of the Windows UEFI CA 2023
+#             (Secure Boot certificate) servicing state, so every tool reports
+#             the same verdict. Matches the logic of
+#             Windows11-SecureBoot2023-Audit-Enroll v3.1.0 (Check-SecureBoot2023):
+#               UEFICA2023Status  Updated                -> OK
+#                                 InProgress / PendingReboot -> Staged (info)
+#                                 NotStarted / not set   -> NotStarted (info:
+#                                                           Windows services it
+#                                                           automatically)
+#               WindowsUEFICA2023Capable 0 / 1 / 2       -> informational
+#               UEFICA2023Error   non-zero               -> Attention
+#               UEFICA2023Status  Failed                 -> Attention (1.0.1)
+#               UEFISecureBootEnabled 0                  -> Attention
+#             Only a disabled Secure Boot or a recorded servicing error is
+#             "needs attention". A PC that simply has not received the 2023
+#             certificates yet is NOT a fault (earlier Event Viewer builds
+#             flagged it, which produced false "ATTENTION NEEDED" banners).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitSecureBootState {
+    $result = [ordered]@{
+        Enabled        = 'Unknown'
+        Status         = ''
+        Capable        = ''
+        ErrorCode      = ''
+        ErrorEvent     = ''
+        Verdict        = 'Unknown'
+        NeedsAttention = $false
+        Summary        = ''
+        ReadError      = ''
+    }
+    try {
+        $statePath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State'
+        if (Test-Path -LiteralPath $statePath) {
+            $st = Get-ItemProperty -LiteralPath $statePath -ErrorAction Stop
+            $p = $st.PSObject.Properties['UEFISecureBootEnabled']
+            if ($null -ne $p -and $null -ne $p.Value) { $result.Enabled = [string]$p.Value }
+        } else {
+            $result.Enabled = 'NotSupported'
+        }
+        $svcPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
+        if (Test-Path -LiteralPath $svcPath) {
+            $sv = Get-ItemProperty -LiteralPath $svcPath -ErrorAction Stop
+            foreach ($pair in @(@('Status', 'UEFICA2023Status'), @('Capable', 'WindowsUEFICA2023Capable'), @('ErrorCode', 'UEFICA2023Error'), @('ErrorEvent', 'UEFICA2023ErrorEvent'))) {
+                $p = $sv.PSObject.Properties[$pair[1]]
+                if ($null -ne $p -and $null -ne $p.Value) { $result[$pair[0]] = [string]$p.Value }
+            }
+        }
+    } catch {
+        $result.ReadError = $_.Exception.Message
+    }
+
+    $errInt = [int64]0
+    $hasErr = $false
+    if (-not [string]::IsNullOrWhiteSpace($result.ErrorCode)) {
+        if ([int64]::TryParse($result.ErrorCode, [ref]$errInt)) { $hasErr = ($errInt -ne 0) } else { $hasErr = $true }
+    }
+
+    if ($result.Enabled -eq '0') {
+        $result.Verdict = 'SecureBootDisabled'
+        $result.NeedsAttention = $true
+        $result.Summary = 'Secure Boot is disabled in firmware.'
+    } elseif ($hasErr -or $result.Status -eq 'Failed') {
+        $result.Verdict = 'ServicingError'
+        $result.NeedsAttention = $true
+        if ($hasErr) {
+            $result.Summary = 'Secure Boot 2023 certificate servicing recorded error ' + $result.ErrorCode + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        } else {
+            $result.Summary = 'Secure Boot 2023 certificate servicing reported status Failed' + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        }
+    } elseif ($result.Status -eq 'Updated') {
+        $result.Verdict = 'Updated'
+        $result.Summary = 'Windows UEFI CA 2023 certificates are applied.'
+    } elseif ($result.Status -eq 'InProgress' -or $result.Status -eq 'PendingReboot') {
+        $result.Verdict = 'Staged'
+        $result.Summary = 'Secure Boot 2023 certificate update is staged (' + $result.Status + '); it completes over the next reboot(s).'
+    } elseif ($result.Enabled -eq 'NotSupported') {
+        $result.Verdict = 'NotSupported'
+        $result.Summary = 'Secure Boot state key not present (legacy BIOS or unsupported VM).'
+    } else {
+        $result.Verdict = 'NotStarted'
+        $result.Summary = 'Secure Boot 2023 certificate update has not started yet; Windows Update services it automatically.'
+    }
+    return [PSCustomObject]$result
+}
+# <<< COMPONENT Toolkit-SecureBootStatus
+
+# >>> COMPONENT Toolkit-MemoryCheck (verbatim copy of LukeNolet/Powershell-sub-components-/components/system/Toolkit-MemoryCheck.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-MemoryCheck
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (read-only)
+# Purpose   : Free-RAM check before a tool starts heavy work. It WARNS and
+#             returns an object; it never blocks or exits. The caller decides
+#             what to do with the result.
+#               Get-ToolkitMemoryStatus - available / total physical memory and
+#                                         available commit, in MB
+#               Test-ToolkitFreeMemory  - compare with a minimum (and optional
+#                                         recommended) value and print one line
+#
+# Data source: Win32_OperatingSystem (FreePhysicalMemory = memory available to
+# programs, which includes the standby cache; TotalVisibleMemorySize; and
+# FreeVirtualMemory = commit still available). Values are reported by WMI in
+# KB. Fallbacks: Get-WmiObject (Windows PowerShell 5.1) and
+# Microsoft.VisualBasic.Devices.ComputerInfo.
+#
+# Thresholds are per tool. The values in README.md are toolkit guidance from
+# testing, not Microsoft-published requirements (Windows 11 itself requires
+# 4 GB of installed RAM).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitMemoryStatus {
+    [CmdletBinding()]
+    param()
+    $result = [ordered]@{
+        FreeMB        = -1
+        TotalMB       = -1
+        FreePercent   = -1
+        CommitFreeMB  = -1
+        Source        = ''
+        Error         = ''
+    }
+
+    $os = $null
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop
+        $result.Source = 'Win32_OperatingSystem (CIM)'
+    } catch {
+        $result.Error = $_.Exception.Message
+        if (Get-Command -Name Get-WmiObject -ErrorAction SilentlyContinue) {
+            try {
+                $os = Get-WmiObject -Class Win32_OperatingSystem -ErrorAction Stop
+                $result.Source = 'Win32_OperatingSystem (WMI)'
+                $result.Error = ''
+            } catch {
+                $result.Error = $_.Exception.Message
+            }
+        }
+    }
+
+    if ($null -ne $os) {
+        try {
+            $result.FreeMB  = [int64][Math]::Floor([double]$os.FreePhysicalMemory / 1024)
+            $result.TotalMB = [int64][Math]::Floor([double]$os.TotalVisibleMemorySize / 1024)
+            $p = $os.PSObject.Properties['FreeVirtualMemory']
+            if ($null -ne $p -and $null -ne $p.Value) {
+                $result.CommitFreeMB = [int64][Math]::Floor([double]$p.Value / 1024)
+            }
+        } catch {
+            $result.Error = $_.Exception.Message
+            $result.FreeMB = -1
+        }
+    }
+
+    if ($result.FreeMB -lt 0 -or $result.TotalMB -le 0) {
+        try {
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+            $result.FreeMB  = [int64][Math]::Floor([double]$ci.AvailablePhysicalMemory / 1MB)
+            $result.TotalMB = [int64][Math]::Floor([double]$ci.TotalPhysicalMemory / 1MB)
+            $result.Source  = 'Microsoft.VisualBasic.Devices.ComputerInfo'
+            $result.Error   = ''
+        } catch {
+            if ([string]::IsNullOrEmpty($result.Error)) { $result.Error = $_.Exception.Message }
+        }
+    }
+
+    if ($result.FreeMB -ge 0 -and $result.TotalMB -gt 0) {
+        $result.FreePercent = [int][Math]::Round(100.0 * $result.FreeMB / $result.TotalMB)
+    }
+    return [PSCustomObject]$result
+}
+
+function Test-ToolkitFreeMemory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(64, 1048576)]
+        [int]$MinimumMB,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 1048576)]
+        [int]$RecommendedMB = 0,
+
+        [Parameter(Mandatory = $false)]
+        [string]$Purpose = 'this tool',
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Quiet
+    )
+    $st = Get-ToolkitMemoryStatus
+    $rec = [Math]::Max($RecommendedMB, $MinimumMB)
+
+    $level = 'OK'
+    $met = $true
+    $msg = ''
+    if ($st.FreeMB -lt 0) {
+        $level = 'Unknown'
+        $why = ([string]$st.Error -split "`r?`n")[0]
+        $msg = 'Free memory could not be read (' + $why + '); continuing without the memory check.'
+    } elseif ($st.TotalMB -lt $MinimumMB) {
+        $level = 'BelowMinimum'
+        $met = $false
+        $msg = 'This PC has ' + $st.TotalMB + ' MB of RAM in total, less than the ' + $MinimumMB + ' MB that ' + $Purpose + ' needs. It may run very slowly or fail.'
+    } elseif ($st.FreeMB -lt $MinimumMB) {
+        $level = 'BelowMinimum'
+        $met = $false
+        $msg = 'Only ' + $st.FreeMB + ' MB of ' + $st.TotalMB + ' MB RAM is free; ' + $Purpose + ' needs at least ' + $MinimumMB + ' MB. Close other programs (browsers, games, virtual machines) or restart, then run it again.'
+    } elseif ($st.FreeMB -lt $rec) {
+        $level = 'Low'
+        $msg = [string]$st.FreeMB + ' MB of ' + $st.TotalMB + ' MB RAM is free, below the ' + $rec + ' MB recommended for ' + $Purpose + '. It will run but may be slow.'
+    } else {
+        $msg = [string]$st.FreeMB + ' MB of ' + $st.TotalMB + ' MB RAM is free (minimum ' + $MinimumMB + ' MB).'
+    }
+
+    if (-not $Quiet) {
+        switch ($level) {
+            'OK'           { Write-Host ('[PASS] Memory: ' + $msg) -ForegroundColor Green }
+            'Low'          { Write-Host ('[WARN] Memory: ' + $msg) -ForegroundColor Yellow }
+            'BelowMinimum' { Write-Host ('[WARN] Memory: ' + $msg) -ForegroundColor Yellow }
+            default        { Write-Host ('[INFO] Memory: ' + $msg) -ForegroundColor Gray }
+        }
+    }
+
+    return [PSCustomObject]@{
+        FreeMB        = $st.FreeMB
+        TotalMB       = $st.TotalMB
+        CommitFreeMB  = $st.CommitFreeMB
+        MinimumMB     = $MinimumMB
+        RecommendedMB = $rec
+        Met           = $met
+        Level         = $level
+        Message       = $msg
+        Source        = $st.Source
+    }
+}
+# <<< COMPONENT Toolkit-MemoryCheck
+
+# >>> COMPONENT Toolkit-Activity (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-Activity.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-Activity
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
+#             used for the Windows Terminal tab/taskbar indicator when loaded)
+# Purpose   : Show that a tool is running and how far it has got WITHOUT
+#             Write-Progress. Write-Progress draws a block at the top of the
+#             window that does not survive the no-scroll alternate buffer,
+#             leaves artifacts on conhost, is lost from logs, and does not move
+#             while a native program (dism.exe, sfc.exe, chkdsk.exe) is busy.
+#
+#             Four indicators, all optional and all safe to call when the
+#             console is redirected or non-interactive:
+#               1. Step lines   "[06:14:02] Step 3 of 7: DISM ScanHealth"
+#                               (Write-Host, so they are logged and replayed)
+#               2. Live status  one line redrawn in place with a spinner,
+#                               the step, the label, percent if known and the
+#                               elapsed time. Never logged (it is transient).
+#               3. Heartbeat    the window title changes every second
+#                               "[/ RUNNING 03:12 3/7 42%] Tool - Label"
+#                               from a background runspace, so the operator can
+#                               see the script is alive even while the main
+#                               thread is blocked in a long cmdlet or exe.
+#               4. Taskbar      Windows Terminal tab/taskbar progress (OSC 9;4):
+#                               percent when known, indeterminate otherwise,
+#                               paused (yellow) while waiting for input.
+#
+#   Start-ToolkitActivity            -Name <tool> [-TotalSteps <n>] [-NoHeartbeat]
+#   Set-ToolkitActivityStep          -Step <n> -Label <text> [-Percent <0-100>]
+#   Write-ToolkitActivityStatus      [-Text <text>] [-Percent <0-100>]
+#   Clear-ToolkitActivityStatus
+#   Set-ToolkitActivityWaiting       [-Waiting <bool>] [-Reason <text>]
+#   Invoke-ToolkitProcessWithActivity -FilePath <exe> [-ArgumentList <string|string[]>]
+#                                     [-Label <text>] [-LogPath <file>] [-Quiet]
+#   Stop-ToolkitActivity             [-Result Completed|Failed|Cancelled]
+#   Format-ToolkitDuration           -Duration <TimeSpan>
+#
+# Invoke-ToolkitProcessWithActivity runs a console program with its output
+# redirected to a temporary file and follows that file: lines the program
+# overwrites with carriage returns (progress bars such as
+# "[=====   42.0%   ]" or "Verification 42% complete.") update the live status
+# line and the percent instead of flooding the screen; every other line is
+# printed once with Write-Host. sfc.exe writes UTF-16 when redirected and dism
+# writes the OEM code page; both are detected. The program is never killed:
+# if the script is stopped with Ctrl+C the program keeps running and a warning
+# says so.
+#
+# Call Stop-ToolkitActivity in the outermost finally block, BEFORE
+# Exit-ToolkitSessionGuards, so the title and taskbar are restored first.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitActivityState = [hashtable]::Synchronized(@{
+    Name       = ''
+    Label      = ''
+    Step       = 0
+    Total      = 0
+    Percent    = -1
+    Waiting    = $false
+    Running    = $false
+    StartedUtc = [DateTime]::UtcNow
+    StepUtc    = [DateTime]::UtcNow
+})
+$script:ToolkitActivityLineVisible = $false
+$script:ToolkitActivityLineWidth   = 0
+$script:ToolkitActivitySpin        = 0
+$script:ToolkitActivityOrigTitle   = $null
+$script:ToolkitActivityHeartbeat   = $null
+$script:ToolkitActivityTaskbarOk   = $false
+$script:ToolkitActivityLastTaskbar = ''
+
+function Format-ToolkitDuration {
+    param(
+        [Parameter(Mandatory = $true)]
+        [TimeSpan]$Duration
+    )
+    $total = [int64][Math]::Floor($Duration.TotalSeconds)
+    if ($total -lt 0) { $total = 0 }
+    $h = [int64][Math]::Floor($total / 3600)
+    $m = [int64][Math]::Floor(($total % 3600) / 60)
+    $s = [int64]($total % 60)
+    if ($h -gt 0) { return ('{0}h {1:00}m {2:00}s' -f $h, $m, $s) }
+    if ($m -gt 0) { return ('{0}m {1:00}s' -f $m, $s) }
+    return ('{0}s' -f $s)
+}
+
+function Test-ToolkitActivityLiveConsole {
+    if ($env:TOOLKIT_NONINTERACTIVE -eq '1') { return $false }
+    try {
+        if (-not [Environment]::UserInteractive) { return $false }
+        if ([Console]::IsOutputRedirected) { return $false }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Set-ToolkitActivityTaskbar {
+    param([int]$State, [int]$Percent = 0)
+    if (-not $script:ToolkitActivityTaskbarOk) { return }
+    $key = [string]$State + ':' + [string]$Percent
+    if ($key -eq $script:ToolkitActivityLastTaskbar) { return }
+    $script:ToolkitActivityLastTaskbar = $key
+    try { Set-ToolkitTaskbarProgress -State $State -Percent $Percent } catch {}
+}
+
+function Update-ToolkitActivityTaskbar {
+    $st = $script:ToolkitActivityState
+    if (-not $st.Running) { return }
+    if ($st.Waiting) {
+        $p = [Math]::Max(0, [int]$st.Percent)
+        Set-ToolkitActivityTaskbar -State 4 -Percent $p
+    } elseif ($st.Percent -ge 0) {
+        Set-ToolkitActivityTaskbar -State 1 -Percent ([int]$st.Percent)
+    } else {
+        Set-ToolkitActivityTaskbar -State 3 -Percent 0
+    }
+}
+
+function Start-ToolkitActivityHeartbeat {
+    if ($null -ne $script:ToolkitActivityHeartbeat) { return }
+    $body = {
+        param($S)
+        $frames = @('|', '/', '-', '\')
+        $i = 0
+        while ($S.Running) {
+            try {
+                $el = [DateTime]::UtcNow - $S.StartedUtc
+                $sec = [int64][Math]::Floor($el.TotalSeconds)
+                if ($sec -ge 3600) {
+                    $clock = '{0}:{1:00}:{2:00}' -f [int64][Math]::Floor($sec / 3600), [int64][Math]::Floor(($sec % 3600) / 60), ($sec % 60)
+                } else {
+                    $clock = '{0:00}:{1:00}' -f [int64][Math]::Floor($sec / 60), ($sec % 60)
+                }
+                $tag = 'RUNNING'
+                if ($S.Waiting) { $tag = 'WAITING FOR INPUT' }
+                $extra = ''
+                if ($S.Total -gt 0 -and $S.Step -gt 0) { $extra += ' ' + $S.Step + '/' + $S.Total }
+                if ($S.Percent -ge 0) { $extra += ' ' + $S.Percent + '%' }
+                $t = '[' + $frames[$i % 4] + ' ' + $tag + ' ' + $clock + $extra + '] ' + $S.Name
+                if (-not [string]::IsNullOrEmpty($S.Label)) { $t += ' - ' + $S.Label }
+                [Console]::Title = $t
+            } catch {}
+            $i++
+            Start-Sleep -Milliseconds 1000
+        }
+    }
+    try {
+        $ps = [PowerShell]::Create()
+        [void]$ps.AddScript($body.ToString()).AddArgument($script:ToolkitActivityState)
+        $handle = $ps.BeginInvoke()
+        $script:ToolkitActivityHeartbeat = @{ PS = $ps; Handle = $handle }
+    } catch {
+        $script:ToolkitActivityHeartbeat = $null
+    }
+}
+
+function Stop-ToolkitActivityHeartbeat {
+    $hb = $script:ToolkitActivityHeartbeat
+    if ($null -eq $hb) { return }
+    $script:ToolkitActivityHeartbeat = $null
+    try {
+        [void]$hb.Handle.AsyncWaitHandle.WaitOne(2000)
+        if (-not $hb.Handle.IsCompleted) { [void]$hb.PS.Stop() }
+    } catch {}
+    try { $hb.PS.Dispose() } catch {}
+}
+
+function Start-ToolkitActivity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 1000)]
+        [int]$TotalSteps = 0,
+        [Parameter(Mandatory = $false)]
+        [switch]$NoHeartbeat
+    )
+    $st = $script:ToolkitActivityState
+    $st.Name = $Name
+    $st.Label = 'Starting'
+    $st.Step = 0
+    $st.Total = $TotalSteps
+    $st.Percent = -1
+    $st.Waiting = $false
+    $st.StartedUtc = [DateTime]::UtcNow
+    $st.StepUtc = [DateTime]::UtcNow
+    $st.Running = $true
+
+    if ($null -eq $script:ToolkitActivityOrigTitle) {
+        try { $script:ToolkitActivityOrigTitle = [Console]::Title } catch { $script:ToolkitActivityOrigTitle = $null }
+    }
+    $script:ToolkitActivityTaskbarOk = ($null -ne (Get-Command -Name Set-ToolkitTaskbarProgress -CommandType Function -ErrorAction SilentlyContinue))
+    $script:ToolkitActivityLastTaskbar = ''
+    Update-ToolkitActivityTaskbar
+    if (-not $NoHeartbeat) { Start-ToolkitActivityHeartbeat }
+}
+
+function Clear-ToolkitActivityStatus {
+    if (-not $script:ToolkitActivityLineVisible) { return }
+    $script:ToolkitActivityLineVisible = $false
+    try {
+        $w = [Math]::Max(1, $script:ToolkitActivityLineWidth)
+        [Console]::Write(([string][char]13 + (' ' * $w) + [string][char]13))
+    } catch {}
+}
+
+function Set-ToolkitActivityStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 1000)]
+        [int]$Step,
+        [Parameter(Mandatory = $true)]
+        [string]$Label,
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(-1, 100)]
+        [int]$Percent = -1
+    )
+    $st = $script:ToolkitActivityState
+    Clear-ToolkitActivityStatus
+    $st.Step = $Step
+    $st.Label = $Label
+    $st.Waiting = $false
+    $st.StepUtc = [DateTime]::UtcNow
+    if ($Percent -ge 0) {
+        $st.Percent = $Percent
+    } elseif ($st.Total -gt 0 -and $Step -gt 0) {
+        $st.Percent = [int][Math]::Floor(100.0 * ($Step - 1) / $st.Total)
+    } else {
+        $st.Percent = -1
+    }
+    $head = '[' + (Get-Date).ToString('HH:mm:ss') + '] '
+    if ($st.Total -gt 0 -and $Step -gt 0) {
+        $head += 'Step ' + $Step + ' of ' + $st.Total + ': '
+    }
+    Write-Host ''
+    Write-Host ($head + $Label) -ForegroundColor Cyan
+    Update-ToolkitActivityTaskbar
+}
+
+function Write-ToolkitActivityStatus {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$Text = '',
+        [Parameter(Mandatory = $false)]
+        [double]$Percent = -1
+    )
+    $st = $script:ToolkitActivityState
+    if ($Percent -ge 0) {
+        $st.Percent = [int][Math]::Min(100, [Math]::Floor($Percent))
+        Update-ToolkitActivityTaskbar
+    }
+    if (-not (Test-ToolkitActivityLiveConsole)) { return }
+
+    $frames = @('|', '/', '-', '\')
+    $script:ToolkitActivitySpin++
+    $spin = $frames[$script:ToolkitActivitySpin % 4]
+    $line = '  [' + $spin + '] '
+    if ($st.Total -gt 0 -and $st.Step -gt 0) { $line += $st.Step.ToString() + '/' + $st.Total + ' ' }
+    $label = $Text
+    if ([string]::IsNullOrEmpty($label)) { $label = [string]$st.Label }
+    $line += $label
+    if ($Percent -ge 0) {
+        $line += '  ' + $Percent.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture) + '%'
+    } elseif ($st.Percent -ge 0 -and [string]::IsNullOrEmpty($Text)) {
+        $line += '  ' + $st.Percent + '%'
+    }
+    $line += '  ' + (Format-ToolkitDuration -Duration ([DateTime]::UtcNow - $st.StepUtc))
+    if ($st.Waiting) { $line += '  (waiting for input)' }
+
+    $width = 79
+    try { $width = [Math]::Max(20, [Console]::WindowWidth - 1) } catch {}
+    if ($line.Length -gt $width) { $line = $line.Substring(0, $width) }
+    $pad = [Math]::Max($line.Length, $script:ToolkitActivityLineWidth)
+    try {
+        [Console]::Write(([string][char]13 + $line.PadRight($pad)))
+        $script:ToolkitActivityLineVisible = $true
+        $script:ToolkitActivityLineWidth = $pad
+    } catch {}
+}
+
+function Set-ToolkitActivityWaiting {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [bool]$Waiting = $true,
+        [Parameter(Mandatory = $false)]
+        [string]$Reason = ''
+    )
+    $st = $script:ToolkitActivityState
+    Clear-ToolkitActivityStatus
+    $st.Waiting = $Waiting
+    Update-ToolkitActivityTaskbar
+}
+
+function Stop-ToolkitActivity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('Completed', 'Failed', 'Cancelled', 'Silent')]
+        [string]$Result = 'Completed'
+    )
+    $st = $script:ToolkitActivityState
+    Clear-ToolkitActivityStatus
+    $wasRunning = [bool]$st.Running
+    $st.Running = $false
+    Stop-ToolkitActivityHeartbeat
+    if ($wasRunning) {
+        Set-ToolkitActivityTaskbar -State 0 -Percent 0
+        if ($Result -ne 'Silent') {
+            $took = Format-ToolkitDuration -Duration ([DateTime]::UtcNow - $st.StartedUtc)
+            $color = 'Gray'
+            if ($Result -eq 'Failed') { $color = 'Red' } elseif ($Result -eq 'Cancelled') { $color = 'Yellow' }
+            Write-Host ('[' + (Get-Date).ToString('HH:mm:ss') + '] ' + $st.Name + ' ' + $Result.ToLowerInvariant() + ' after ' + $took + '.') -ForegroundColor $color
+        }
+    }
+    if ($null -ne $script:ToolkitActivityOrigTitle) {
+        try { [Console]::Title = $script:ToolkitActivityOrigTitle } catch {}
+        $script:ToolkitActivityOrigTitle = $null
+    }
+}
+
+function ConvertTo-ToolkitArgumentString {
+    param([object]$ArgumentList)
+    if ($null -eq $ArgumentList) { return '' }
+    if ($ArgumentList -is [string]) { return $ArgumentList }
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($ArgumentList)) {
+        $s = [string]$a
+        if ($s.Length -eq 0) { $parts.Add('""'); continue }
+        if ($s.IndexOfAny([char[]]@(' ', "`t", '"')) -ge 0) {
+            $s = '"' + $s.Replace('"', '\"') + '"'
+        }
+        $parts.Add($s)
+    }
+    return ($parts.ToArray() -join ' ')
+}
+
+function Get-ToolkitOemEncoding {
+    try {
+        $cp = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage
+        return [System.Text.Encoding]::GetEncoding($cp)
+    } catch {
+        return [System.Text.Encoding]::Default
+    }
+}
+
+function Invoke-ToolkitProcessWithActivity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [Parameter(Mandatory = $false)]
+        [object]$ArgumentList = $null,
+        [Parameter(Mandatory = $false)]
+        [string]$Label = '',
+        [Parameter(Mandatory = $false)]
+        [string]$LogPath = '',
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(10, 3600)]
+        [int]$HeartbeatLineSeconds = 60,
+        [Parameter(Mandatory = $false)]
+        [switch]$Quiet
+    )
+    $st = $script:ToolkitActivityState
+    if ([string]::IsNullOrEmpty($Label)) { $Label = [System.IO.Path]::GetFileName($FilePath) }
+    $prevLabel = $st.Label
+    $prevPercent = $st.Percent
+    $st.Label = $Label
+    $st.Percent = -1
+    Update-ToolkitActivityTaskbar
+
+    $tmpBase = Join-Path ([System.IO.Path]::GetTempPath()) ('tk_proc_' + [Guid]::NewGuid().ToString('N'))
+    $outFile = $tmpBase + '.out'
+    $errFile = $tmpBase + '.err'
+    $argString = ConvertTo-ToolkitArgumentString -ArgumentList $ArgumentList
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lastPercent = -1.0
+    $started = [DateTime]::UtcNow
+    $exitCode = -1
+    $proc = $null
+    $fs = $null
+    $live = Test-ToolkitActivityLiveConsole
+    $percentRe = New-Object System.Text.RegularExpressions.Regex('(\d{1,3}(?:[.,]\d+)?)\s*%')
+    $progressOnlyRe = New-Object System.Text.RegularExpressions.Regex('^\s*(\[[=\-\s]*\d{1,3}(?:[.,]\d+)?\s*%[=\-\s]*\]|\d{1,3}(?:[.,]\d+)?\s*%)\s*$')
+
+    try {
+        [System.IO.File]::WriteAllText($outFile, '')
+        [System.IO.File]::WriteAllText($errFile, '')
+        $spArgs = @{
+            FilePath               = $FilePath
+            NoNewWindow            = $true
+            PassThru               = $true
+            RedirectStandardOutput = $outFile
+            RedirectStandardError  = $errFile
+            ErrorAction            = 'Stop'
+        }
+        if (-not [string]::IsNullOrEmpty($argString)) { $spArgs['ArgumentList'] = $argString }
+        $proc = Start-Process @spArgs
+        $null = $proc.Handle
+
+        $fs = [System.IO.File]::Open($outFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+        $buf = New-Object byte[] 65536
+        $decoder = $null
+        $pending = ''
+        $lastDraw = [DateTime]::MinValue
+        $lastBeat = [DateTime]::UtcNow
+        $done = $false
+        $lastTemplate = ''
+
+        while (-not $done) {
+            $exited = $proc.HasExited
+            $n = 0
+            do {
+                $n = $fs.Read($buf, 0, $buf.Length)
+                if ($n -gt 0) {
+                    if ($null -eq $decoder) {
+                        $zeros = 0
+                        $odd = 0
+                        for ($i = 1; $i -lt $n; $i += 2) { $odd++; if ($buf[$i] -eq 0) { $zeros++ } }
+                        if ($odd -gt 0 -and ($zeros / $odd) -gt 0.3) {
+                            $decoder = [System.Text.Encoding]::Unicode.GetDecoder()
+                        } else {
+                            $decoder = (Get-ToolkitOemEncoding).GetDecoder()
+                        }
+                    }
+                    $chars = New-Object char[] ($n + 4)
+                    $c = $decoder.GetChars($buf, 0, $n, $chars, 0)
+                    $pending += (New-Object string($chars, 0, $c))
+                }
+            } while ($n -gt 0)
+
+            if ($pending.Length -gt 0 -and $pending[0] -eq [char]0xFEFF) { $pending = $pending.Substring(1) }
+
+            # Complete lines end with LF. Inside a line, segments before a CR were
+            # overwritten on screen by the program: they are progress, not output.
+            $nl = $pending.LastIndexOf([char]10)
+            if ($nl -ge 0) {
+                $complete = $pending.Substring(0, $nl)
+                $pending = $pending.Substring($nl + 1)
+                foreach ($raw in $complete.Split([char]10)) {
+                    $segs = @($raw.Split([char]13) | Where-Object { $_.Trim().Length -gt 0 })
+                    if ($segs.Count -eq 0) { continue }
+                    for ($j = 0; $j -lt $segs.Count; $j++) {
+                        $m = $percentRe.Matches($segs[$j])
+                        if ($m.Count -gt 0) {
+                            $v = 0.0
+                            if ([double]::TryParse($m[$m.Count - 1].Groups[1].Value.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -le 100) {
+                                if ($j -lt $segs.Count - 1 -or $progressOnlyRe.IsMatch($segs[$j])) { $lastPercent = $v }
+                            }
+                        }
+                    }
+                    $content = $segs[$segs.Count - 1]
+                    if ($progressOnlyRe.IsMatch($content)) { continue }
+                    # A short line with one percent value that repeats the previous
+                    # line's wording ("Verification 5% complete." then 6%, 7% ...)
+                    # is progress written line by line; show it once, then only
+                    # update the percent.
+                    $pm = $percentRe.Matches($content)
+                    if ($pm.Count -eq 1 -and $content.Trim().Length -le 100) {
+                        $template = $percentRe.Replace($content.Trim(), '#')
+                        $v = 0.0
+                        if ([double]::TryParse($pm[0].Groups[1].Value.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -le 100) {
+                            if ($template -eq $lastTemplate -or $segs.Count -gt 1) {
+                                $lastPercent = $v
+                                $lastTemplate = $template
+                                continue
+                            }
+                            $lastTemplate = $template
+                        }
+                    } else {
+                        $lastTemplate = ''
+                    }
+                    $text = $content.TrimEnd()
+                    $lines.Add($text)
+                    if (-not $Quiet) {
+                        Clear-ToolkitActivityStatus
+                        Write-Host ('  ' + $text) -ForegroundColor Gray
+                    }
+                }
+            }
+            if ($pending.Length -gt 0) {
+                $segs = @($pending.Split([char]13) | Where-Object { $_.Trim().Length -gt 0 })
+                if ($segs.Count -gt 0) {
+                    $m = $percentRe.Matches($segs[$segs.Count - 1])
+                    if ($m.Count -gt 0) {
+                        $v = 0.0
+                        if ([double]::TryParse($m[$m.Count - 1].Groups[1].Value.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -le 100) {
+                            $lastPercent = $v
+                        }
+                    }
+                }
+                # Keep only the newest CR segment so the buffer stays small.
+                $cr = $pending.LastIndexOf([char]13)
+                if ($cr -gt 0 -and $cr -lt $pending.Length - 1) { $pending = $pending.Substring($cr) }
+            }
+
+            $now = [DateTime]::UtcNow
+            if ($lastPercent -ge 0) { $st.Percent = [int][Math]::Floor($lastPercent) }
+            Update-ToolkitActivityTaskbar
+            if ($live) {
+                if (($now - $lastDraw).TotalMilliseconds -ge 250) {
+                    Write-ToolkitActivityStatus -Text $Label -Percent $lastPercent
+                    $lastDraw = $now
+                }
+            } elseif (($now - $lastBeat).TotalSeconds -ge $HeartbeatLineSeconds) {
+                $msg = '  ... ' + $Label + ' still running (' + (Format-ToolkitDuration -Duration ($now - $started))
+                if ($lastPercent -ge 0) { $msg += ', ' + $lastPercent.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture) + '%' }
+                Write-Host ($msg + ')') -ForegroundColor DarkGray
+                $lastBeat = $now
+            }
+
+            if ($exited) {
+                $done = $true
+            } else {
+                Start-Sleep -Milliseconds 200
+            }
+        }
+
+        if ($pending.Trim().Length -gt 0) {
+            $segs = @($pending.Split([char]13) | Where-Object { $_.Trim().Length -gt 0 })
+            if ($segs.Count -gt 0 -and -not $progressOnlyRe.IsMatch($segs[$segs.Count - 1])) {
+                $text = $segs[$segs.Count - 1].TrimEnd()
+                $lines.Add($text)
+                if (-not $Quiet) { Clear-ToolkitActivityStatus; Write-Host ('  ' + $text) -ForegroundColor Gray }
+            }
+        }
+
+        $proc.WaitForExit()
+        $exitCode = [int]$proc.ExitCode
+    } finally {
+        Clear-ToolkitActivityStatus
+        if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            Write-Host ('[WARN] ' + $Label + ' is still running in the background (process id ' + $proc.Id + '). Let it finish before running repairs again.') -ForegroundColor Yellow
+        }
+        $errText = ''
+        try {
+            if (Test-Path -LiteralPath $errFile) {
+                $errText = [System.IO.File]::ReadAllText($errFile, (Get-ToolkitOemEncoding))
+            }
+        } catch {}
+        if (-not [string]::IsNullOrEmpty($LogPath)) {
+            try {
+                $logLines = New-Object System.Collections.Generic.List[string]
+                $logLines.Add('Command : ' + $FilePath + ' ' + $argString)
+                $logLines.Add('Started : ' + $started.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))
+                foreach ($l in $lines) { $logLines.Add($l) }
+                if ($errText.Trim().Length -gt 0) { $logLines.Add('--- stderr ---'); $logLines.Add($errText.TrimEnd()) }
+                $logLines.Add('ExitCode: ' + $exitCode)
+                [System.IO.File]::AppendAllLines($LogPath, [string[]]$logLines.ToArray(), (New-Object System.Text.UTF8Encoding($false)))
+            } catch {}
+        }
+        foreach ($f in @($outFile, $errFile)) {
+            try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        $st.Label = $prevLabel
+        if ($lastPercent -lt 0) { $st.Percent = $prevPercent }
+    }
+
+    $errLines = @()
+    if ($errText.Trim().Length -gt 0) {
+        $errLines = @($errText -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        if (-not $Quiet) {
+            foreach ($e in $errLines) { Write-Host ('  ' + $e) -ForegroundColor Yellow }
+        }
+    }
+    $duration = [DateTime]::UtcNow - $started
+    return [PSCustomObject]@{
+        ExitCode    = $exitCode
+        Output      = [string[]]$lines.ToArray()
+        ErrorOutput = [string[]]$errLines
+        LastPercent = $lastPercent
+        Duration    = $duration
+        DurationText = (Format-ToolkitDuration -Duration $duration)
+    }
+}
+# <<< COMPONENT Toolkit-Activity
+
+# >>> COMPONENT Toolkit-Confirm (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-Confirm.ps1 - do not edit here)
+# ============================================================================
+# Component : Toolkit-Confirm
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (self-contained)
+# Purpose   : Typed-word confirmation for actions that could cause problems on
+#             the system (repairs, reboots, policy or firmware changes, Sysprep,
+#             BitLocker suspension). The operator must type a caller-chosen word
+#             such as REPAIR or RESTART and press ENTER. A single stray key,
+#             ENTER on its own, or a timeout never confirms.
+#               Read-ToolkitTypedConfirmation - returns $true or $false
+#
+# Rules
+#   - Returns a plain [bool]. $true only when the typed text equals -Word
+#     (case-insensitive, surrounding spaces ignored).
+#   - ESC, an empty ENTER, a timeout, or -MaxAttempts wrong answers return
+#     $false. Ctrl+C keeps its normal meaning (stops the script).
+#   - Non-interactive runs (-NonInteractive $true, TOOLKIT_NONINTERACTIVE=1,
+#     redirected input, no console) return $false, so unattended runs skip
+#     risky steps by default. To pre-approve one step in an unattended run, set
+#     the environment variable TOOLKIT_CONFIRM to the same word before starting
+#     the tool (for example: set TOOLKIT_CONFIRM=REPAIR). Only that word is
+#     approved; any other risky step is still skipped.
+#   - Keys typed before the prompt appeared are discarded first, so type-ahead
+#     cannot answer it.
+#   - The prompt and the outcome are written with Write-Host, so they appear in
+#     the log, the transcript and the scrollback replay. The typed text itself
+#     is echoed on screen only.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Test-ToolkitConfirmConsole {
+    if ($env:TOOLKIT_NONINTERACTIVE -eq '1') { return $false }
+    try {
+        if (-not [Environment]::UserInteractive) { return $false }
+        if ([Console]::IsInputRedirected) { return $false }
+        [void][Console]::KeyAvailable
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Read-ToolkitTypedConfirmation {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidatePattern('^[A-Za-z0-9]{3,24}$')]
+        [string]$Word,
+
+        [Parameter(Mandatory = $true)]
+        [Alias('Action')]
+        [string]$Prompt,
+
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$Details = @(),
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 3600)]
+        [int]$TimeoutSeconds = 300,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(1, 10)]
+        [int]$MaxAttempts = 3,
+
+        [Parameter(Mandatory = $false)]
+        [bool]$NonInteractive = $false
+    )
+
+    $wordUpper = $Word.ToUpperInvariant()
+    $rule = '----------------------------------------------------------------------------'
+
+    $interactive = (-not $NonInteractive) -and (Test-ToolkitConfirmConsole)
+    if (-not $interactive) {
+        $pre = [string]$env:TOOLKIT_CONFIRM
+        if (-not [string]::IsNullOrWhiteSpace($pre) -and $pre.Trim().ToUpperInvariant() -eq $wordUpper) {
+            Write-Host ('[CONFIRMED] ' + $Prompt + ' (pre-approved: TOOLKIT_CONFIRM=' + $wordUpper + ')') -ForegroundColor Yellow
+            return $true
+        }
+        Write-Host ('[SKIPPED] ' + $Prompt) -ForegroundColor Yellow
+        Write-Host ('          This step needs the typed word ' + $wordUpper + ' and the run is non-interactive.') -ForegroundColor Yellow
+        Write-Host ('          To allow it unattended, set TOOLKIT_CONFIRM=' + $wordUpper + ' before starting the tool.') -ForegroundColor Yellow
+        return $false
+    }
+
+    Write-Host ''
+    Write-Host $rule -ForegroundColor Yellow
+    Write-Host ' CONFIRMATION REQUIRED' -ForegroundColor Yellow
+    Write-Host (' ' + $Prompt) -ForegroundColor White
+    foreach ($d in @($Details)) {
+        if (-not [string]::IsNullOrWhiteSpace($d)) { Write-Host ('   - ' + $d) -ForegroundColor Gray }
+    }
+    Write-Host $rule -ForegroundColor Yellow
+
+    $attempt = 0
+    while ($attempt -lt $MaxAttempts) {
+        $attempt++
+        $hint = ' Type ' + $wordUpper + ' and press ENTER to continue. ESC or ENTER alone cancels'
+        if ($TimeoutSeconds -gt 0) { $hint += ' (cancels after ' + $TimeoutSeconds + 's)' }
+        Write-Host ($hint + '.') -ForegroundColor Yellow
+        $answer = Read-ToolkitConfirmLine -TimeoutSeconds $TimeoutSeconds -Label ('Type ' + $wordUpper + ': ')
+        if ($null -eq $answer) {
+            Write-Host '[CANCELLED] No confirmation given. The step was skipped.' -ForegroundColor Yellow
+            return $false
+        }
+        $clean = $answer.Trim()
+        if ($clean.Length -eq 0) {
+            Write-Host '[CANCELLED] Nothing was typed. The step was skipped.' -ForegroundColor Yellow
+            return $false
+        }
+        if ($clean.ToUpperInvariant() -eq $wordUpper) {
+            Write-Host ('[CONFIRMED] ' + $Prompt) -ForegroundColor Green
+            return $true
+        }
+        $left = $MaxAttempts - $attempt
+        if ($left -gt 0) {
+            Write-Host ('[WARN] That does not match ' + $wordUpper + '. ' + $left + ' attempt(s) left.') -ForegroundColor Yellow
+        }
+    }
+    Write-Host '[CANCELLED] The word did not match. The step was skipped.' -ForegroundColor Yellow
+    return $false
+}
+
+# Reads one line with ESC-to-cancel and an optional timeout. Returns the typed
+# text, or $null on ESC / timeout. Falls back to Read-Host when the console key
+# APIs are not available (for example in the PowerShell ISE).
+function Read-ToolkitConfirmLine {
+    param(
+        [int]$TimeoutSeconds = 0,
+        [string]$Label = '> '
+    )
+    try {
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+    } catch {
+        try { return [string](Read-Host $Label.TrimEnd(':', ' ')) } catch { return $null }
+    }
+
+    [Console]::Write($Label)
+    $sb = New-Object System.Text.StringBuilder
+    $deadline = $null
+    if ($TimeoutSeconds -gt 0) { $deadline = (Get-Date).AddSeconds($TimeoutSeconds) }
+    while ($true) {
+        if (-not [Console]::KeyAvailable) {
+            if ($null -ne $deadline -and (Get-Date) -ge $deadline) {
+                [Console]::WriteLine('')
+                return $null
+            }
+            Start-Sleep -Milliseconds 50
+            continue
+        }
+        $k = [Console]::ReadKey($true)
+        if ($k.Key -eq [ConsoleKey]::Enter) {
+            [Console]::WriteLine('')
+            return $sb.ToString()
+        }
+        if ($k.Key -eq [ConsoleKey]::Escape) {
+            [Console]::WriteLine('')
+            return $null
+        }
+        if ($k.Key -eq [ConsoleKey]::Backspace) {
+            if ($sb.Length -gt 0) {
+                [void]$sb.Remove($sb.Length - 1, 1)
+                [Console]::Write(([string][char]8 + ' ' + [string][char]8))
+            }
+            continue
+        }
+        $ch = $k.KeyChar
+        if ([int]$ch -ge 32 -and [int]$ch -lt 127 -and $sb.Length -lt 64) {
+            [void]$sb.Append($ch)
+            [Console]::Write([string]$ch)
+        }
+    }
+}
+# <<< COMPONENT Toolkit-Confirm
+
+# ============================================================================
+# MODULE 1: RUN STATE
+# ============================================================================
+# Console guards (QuickEdit, sleep, no-scroll buffer, taskbar progress), safe helpers,
+# output folder, memory check, running indicator and typed confirmation come from the
+# shared components above. Only this tool's own run state lives here.
+$script:IsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+$script:DetailLevel = 2
+$script:CurrentAllTime = $false
+$script:EvdStep = 0
+$script:EvdSecureBootState = $null
+
+function Repair-EvdProductName {
+    # The registry ProductName still says "Windows 10" on Windows 11 (build 22000 and later)
+    param([string]$Name, [string]$Build)
+    $b = 0
+    [void][int]::TryParse(([string]$Build).Split('.')[0], [ref]$b)
+    if ($b -ge 22000 -and $Name -like 'Windows 10*') { return ('Windows 11' + $Name.Substring(10)) }
+    return $Name
+}
+
+function Get-EvdSecureBootState {
+    # Reads the Secure Boot 2023 state once per run (triage, companion data and the report share it)
+    if ($null -eq $script:EvdSecureBootState) { $script:EvdSecureBootState = Get-ToolkitSecureBootState }
+    return $script:EvdSecureBootState
+}
+
+function Enter-EvdStep {
+    # One numbered step line + running indicator (shared Toolkit-Activity component)
+    param([Parameter(Mandatory = $true)][string]$Label)
+    $script:EvdStep++
+    Set-ToolkitActivityStep -Step $script:EvdStep -Label $Label
+}
+
+# ============================================================================
+# MODULE 2: HOST INFO, DETAILED SYSTEM CONTEXT & TIMED PROMPT
+# ============================================================================
+function Get-HostEnvironmentInfo {
+    $caption = 'Windows'
+    $version = [System.Environment]::OSVersion.Version.ToString()
+    $build = [string][System.Environment]::OSVersion.Version.Build
+    $arch = $env:PROCESSOR_ARCHITECTURE
+    $productType = 1
+    $lastBoot = $null
+    $uptimeHours = -1.0
+    $releaseDisplay = ''
+    $ubr = ''
+    $installType = ''
+    $isServerCore = $false
+    $contextSource = 'CIM'
+
+    $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $cv = $null
+    try {
+        if (Test-Path -LiteralPath $cvPath) {
+            $cv = Get-ItemProperty -LiteralPath $cvPath -ErrorAction Stop
+            $releaseDisplay = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
+            if ([string]::IsNullOrWhiteSpace($releaseDisplay)) {
+                $releaseDisplay = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ReleaseId' -DefaultValue '')
+            }
+            $ubrVal = Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'UBR' -DefaultValue $null
+            if ($null -ne $ubrVal) { $ubr = [string]$ubrVal }
+            $installType = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'InstallationType' -DefaultValue '')
+            if ($installType -like '*Core*') { $isServerCore = $true }
+        }
+    } catch {
+        $cv = $null
+    }
+
+    try {
+        $slPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Server\ServerLevels'
+        if (Test-Path -LiteralPath $slPath) {
+            $sl = Get-ItemProperty -LiteralPath $slPath -ErrorAction Stop
+            $guiShell = Get-ToolkitSafeProperty -InputObject $sl -PropertyName 'Server-Gui-Shell' -DefaultValue $null
+            $srvCore = Get-ToolkitSafeProperty -InputObject $sl -PropertyName 'ServerCore' -DefaultValue $null
+            if ($srvCore -eq 1 -and ($null -eq $guiShell -or $guiShell -eq 0)) {
+                $isServerCore = $true
+            }
+        }
+    } catch {}
+
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        $caption = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'Caption' -DefaultValue $caption)
+        $version = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'Version' -DefaultValue $version)
+        $build = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue $build)
+        $arch = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue $arch)
+        $productType = [int](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'ProductType' -DefaultValue 1)
+        $lastBoot = Get-ToolkitSafeProperty -InputObject $os -PropertyName 'LastBootUpTime' -DefaultValue $null
+        if ($null -ne $lastBoot) {
+            try { $uptimeHours = [math]::Round(((Get-Date) - [datetime]$lastBoot).TotalHours, 1) } catch { $uptimeHours = -1.0 }
+        }
+    } catch {
+        $contextSource = 'RegistryFallback'
+        if ($null -ne $cv) {
+            $regProd = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ProductName' -DefaultValue '')
+            if (-not [string]::IsNullOrWhiteSpace($regProd)) { $caption = $regProd }
+            $regBuild = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'CurrentBuildNumber' -DefaultValue '')
+            if (-not [string]::IsNullOrWhiteSpace($regBuild)) { $build = $regBuild }
+            $caption = Repair-EvdProductName -Name $caption -Build $build
+        }
+    }
+
+    $buildInt = 0
+    [void][int]::TryParse($build, [ref]$buildInt)
+    $fullBuild = $(if (-not [string]::IsNullOrWhiteSpace($ubr)) { ($build + '.' + $ubr) } else { $build })
+    if ([string]::IsNullOrWhiteSpace($releaseDisplay)) { $releaseDisplay = 'Unknown' }
+
+    $psVer = $PSVersionTable.PSVersion.ToString()
+    $runtimeEdition = 'Desktop'
+    if ($PSVersionTable.ContainsKey('PSEdition')) {
+        $runtimeEdition = [string]$PSVersionTable['PSEdition']
+    }
+    return [PSCustomObject]@{
+        Caption           = $caption.Trim()
+        ReleaseDisplay    = $releaseDisplay.Trim()
+        Version           = $version
+        BuildNumber       = $build
+        BuildInt          = $buildInt
+        FullBuild         = $fullBuild
+        Architecture      = $arch
+        ProductType       = $productType
+        IsServer          = ($productType -ne 1)
+        IsServerCore      = $isServerCore
+        InstallationType  = $installType
+        LastBootUpTime    = $lastBoot
+        UptimeHours       = $uptimeHours
+        PowerShellVersion = $psVer
+        PowerShellEdition = $runtimeEdition
+        HostTerminal      = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'conhost.exe' })
+        ContextSource     = $contextSource
+    }
+}
+
+function Get-DetailedSystemProfile {
+    $manufacturer = 'Unknown'
+    $model = 'Unknown'
+    $systemSku = ''
+    $totalRamGB = 0.0
+    $freeRamGB = 0.0
+    $ramFreePct = 0.0
+    $biosVersion = 'Unknown'
+    $biosDate = ''
+    $cpuSummary = 'Unknown'
+    $bitLockerSummary = 'Unknown / Not Installed'
+    $logicalDisks = [System.Collections.Generic.List[object]]::new()
+    $gpuAdapters = [System.Collections.Generic.List[object]]::new()
+    $pendingReasons = [System.Collections.Generic.List[string]]::new()
+    $stoppedAutoSvcs = [System.Collections.Generic.List[object]]::new()
+
+    try {
+        $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+        $manufacturer = [string](Get-ToolkitSafeProperty -InputObject $cs -PropertyName 'Manufacturer' -DefaultValue 'Unknown')
+        $model = [string](Get-ToolkitSafeProperty -InputObject $cs -PropertyName 'Model' -DefaultValue 'Unknown')
+        $systemSku = ([string](Get-ToolkitSafeProperty -InputObject $cs -PropertyName 'SystemSKUNumber' -DefaultValue '')).Trim()
+        $totBytes = [double](Get-ToolkitSafeProperty -InputObject $cs -PropertyName 'TotalPhysicalMemory' -DefaultValue 0)
+        if ($totBytes -gt 0) { $totalRamGB = [math]::Round($totBytes / 1GB, 2) }
+    } catch {}
+
+    try {
+        $osMem = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        $freeKB = [double](Get-ToolkitSafeProperty -InputObject $osMem -PropertyName 'FreePhysicalMemory' -DefaultValue 0)
+        $totKB = [double](Get-ToolkitSafeProperty -InputObject $osMem -PropertyName 'TotalVisibleMemorySize' -DefaultValue 0)
+        if ($totKB -gt 0) {
+            if ($totalRamGB -le 0) { $totalRamGB = [math]::Round($totKB / 1MB, 2) }
+            $freeRamGB = [math]::Round($freeKB / 1MB, 2)
+            $ramFreePct = [math]::Round(($freeKB / $totKB) * 100.0, 1)
+        }
+    } catch {}
+
+    try {
+        $bios = Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop
+        $biosVersion = [string](Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'SMBIOSBIOSVersion' -DefaultValue 'Unknown')
+        $bd = Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'ReleaseDate' -DefaultValue $null
+        if ($null -ne $bd) {
+            try { $biosDate = ([datetime]$bd).ToString('yyyy-MM-dd') } catch { $biosDate = [string]$bd }
+        }
+    } catch {}
+
+    try {
+        [object[]]$cpus = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop)
+        if ((Get-ToolkitItemCount $cpus) -gt 0) {
+            $c0 = $cpus[0]
+            $cName = ([string](Get-ToolkitSafeProperty -InputObject $c0 -PropertyName 'Name' -DefaultValue 'Unknown')).Trim()
+            $cores = [int](Get-ToolkitSafeProperty -InputObject $c0 -PropertyName 'NumberOfCores' -DefaultValue 0)
+            $logical = [int](Get-ToolkitSafeProperty -InputObject $c0 -PropertyName 'NumberOfLogicalProcessors' -DefaultValue 0)
+            $cpuSummary = ($cName + ' (' + (Get-ToolkitItemCount $cpus) + ' socket(s), ' + $cores + 'C/' + $logical + 'T)')
+        }
+    } catch {}
+
+    try {
+        [object[]]$vols = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop)
+        foreach ($v in $vols) {
+            $sz = [double](Get-ToolkitSafeProperty -InputObject $v -PropertyName 'Size' -DefaultValue 0)
+            $fr = [double](Get-ToolkitSafeProperty -InputObject $v -PropertyName 'FreeSpace' -DefaultValue 0)
+            $pct = $(if ($sz -gt 0) { [math]::Round(($fr / $sz) * 100.0, 1) } else { 0.0 })
+            $logicalDisks.Add([PSCustomObject]@{
+                DeviceID   = [string](Get-ToolkitSafeProperty -InputObject $v -PropertyName 'DeviceID' -DefaultValue '')
+                VolumeName = [string](Get-ToolkitSafeProperty -InputObject $v -PropertyName 'VolumeName' -DefaultValue '')
+                FileSystem = [string](Get-ToolkitSafeProperty -InputObject $v -PropertyName 'FileSystem' -DefaultValue '')
+                SizeGB     = [math]::Round($sz / 1GB, 2)
+                FreeGB     = [math]::Round($fr / 1GB, 2)
+                FreePct    = $pct
+            })
+        }
+    } catch {}
+
+    try {
+        [object[]]$gpus = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop)
+        foreach ($g in $gpus) {
+            $dd = Get-ToolkitSafeProperty -InputObject $g -PropertyName 'DriverDate' -DefaultValue $null
+            $ddStr = ''
+            if ($null -ne $dd) {
+                try { $ddStr = ([datetime]$dd).ToString('yyyy-MM-dd') } catch { $ddStr = [string]$dd }
+            }
+            $gpuAdapters.Add([PSCustomObject]@{
+                Name          = [string](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'Name' -DefaultValue 'Unknown')
+                DriverVersion = [string](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'DriverVersion' -DefaultValue '')
+                DriverDate    = $ddStr
+                Status        = [string](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'Status' -DefaultValue '')
+                ErrorCode     = [string](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'ConfigManagerErrorCode' -DefaultValue '')
+            })
+        }
+    } catch {}
+
+    # Read-only BitLocker status on OS drive via Invoke-ToolkitNativeCommand (PS 5.x stderr-safe)
+    $bdeExe = Join-Path $env:SystemRoot 'System32\manage-bde.exe'
+    if ((Test-Path -LiteralPath $bdeExe) -and (-not [string]::IsNullOrWhiteSpace($env:SystemDrive))) {
+        $bdeRes = Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-status', $env:SystemDrive)
+        $protLine = @($bdeRes.Output | Where-Object { $_ -match 'Protection Status:' } | Select-Object -First 1)
+        $pctLine  = @($bdeRes.Output | Where-Object { $_ -match 'Percentage Encrypted:' } | Select-Object -First 1)
+        if ((Get-ToolkitItemCount $protLine) -gt 0) {
+            $bitLockerSummary = ([string]$protLine[0]).Trim()
+            if ((Get-ToolkitItemCount $pctLine) -gt 0) {
+                $bitLockerSummary += ' | ' + ([string]$pctLine[0]).Trim()
+            }
+        }
+    }
+
+    # CPU clock sample (locale-independent perf class): Task Manager's "Speed" is ProcessorFrequency
+    # (the base clock) x PercentProcessorPerformance / 100, so this shows whether a "stuck at base
+    # clock" reading is real or only how the value is displayed.
+    $cpuClock = 'Unavailable'
+    try {
+        $pi = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction Stop | Select-Object -First 1
+        $freq = [double](Get-ToolkitSafeProperty -InputObject $pi -PropertyName 'ProcessorFrequency' -DefaultValue 0)
+        $perf = [double](Get-ToolkitSafeProperty -InputObject $pi -PropertyName 'PercentProcessorPerformance' -DefaultValue 0)
+        $util = [double](Get-ToolkitSafeProperty -InputObject $pi -PropertyName 'PercentProcessorUtility' -DefaultValue 0)
+        if ($freq -gt 0) {
+            $cpuClock = 'Base=' + $freq + ' MHz | Performance=' + $perf + '% | Effective~' + [math]::Round($freq * $perf / 100.0) + ' MHz | Utility=' + $util + '% (single idle-time sample)'
+        }
+    } catch {}
+
+    # Active power plan (powercfg output is localized; the GUID and the name in brackets are not parsed by words)
+    $powerPlan = 'Unknown'
+    $powercfg = Join-Path $env:SystemRoot 'System32\powercfg.exe'
+    if (Test-Path -LiteralPath $powercfg) {
+        $pcRes = Invoke-ToolkitNativeCommand -FilePath $powercfg -Arguments @('/getactivescheme')
+        $pcLine = @($pcRes.Output | Where-Object { $_ -match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' } | Select-Object -First 1)
+        if ((Get-ToolkitItemCount $pcLine) -gt 0 -and [string]$pcLine[0] -match '([0-9a-fA-F-]{36})\s*\((.+)\)') { $powerPlan = $Matches[2].Trim() + ' {' + $Matches[1] + '}' }
+    }
+
+    # Fast Startup (hybrid shutdown): when on, "Shut down" does not reset LastBootUpTime / uptime
+    $fastStartup = 'Unknown'
+    try {
+        $pwrKey = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -ErrorAction Stop
+        $hb = Get-ToolkitSafeProperty -InputObject $pwrKey -PropertyName 'HiberbootEnabled' -DefaultValue $null
+        if ($null -ne $hb) { $fastStartup = $(if ([int]$hb -eq 1) { 'On' } else { 'Off' }) }
+    } catch {}
+
+    # Read-only official Windows Pending Reboot markers (only CBS and Windows Update count as a real pending reboot)
+    $pendingFileRenames = 0
+    try {
+        if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
+            $pendingReasons.Add('CBS\RebootPending')
+        }
+        if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {
+            $pendingReasons.Add('WindowsUpdate\RebootRequired')
+        }
+        $smPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+        if (Test-Path -LiteralPath $smPath) {
+            $sm = Get-ItemProperty -LiteralPath $smPath -ErrorAction SilentlyContinue
+            $pfro = Get-ToolkitSafeProperty -InputObject $sm -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
+            # PendingFileRenameOperations is informational only: installers, AV and driver updates leave
+            # entries here on healthy PCs, so it never raises the PendingReboot warning on its own.
+            if ($null -ne $pfro -and (Get-ToolkitItemCount @($pfro)) -gt 0) {
+                $pendingFileRenames = (Get-ToolkitItemCount @($pfro))
+            }
+        }
+    } catch {}
+
+    # Stopped Automatic-start services (excluding DelayedAutoStart, trigger-start and common one-shot services).
+    # Trigger-start services are detected from the locale-independent Services\<name>\TriggerInfo registry key
+    # (the same data 'sc qtriggerinfo' reads); Windows starts and stops these on demand, so 'stopped' is normal.
+    # A stopped service only counts as a fault when it exited with a non-zero Win32 exit code (Failed=True).
+    $benignStopped = @('MapsBroker', 'sppsvc', 'WbioSrvc', 'RemoteRegistry', 'edgeupdate', 'gupdate', 'TrustedInstaller', 'UsoSvc', 'WaaSMedicSvc', 'DoSvc', 'CDPSvc', 'OneSyncSvc', 'clr_optimization_v4.0.30319_32', 'clr_optimization_v4.0.30319_64')
+    try {
+        [object[]]$svcs = @(Get-CimInstance -ClassName Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" -ErrorAction Stop)
+        foreach ($s in $svcs) {
+            $sName = [string](Get-ToolkitSafeProperty -InputObject $s -PropertyName 'Name' -DefaultValue '')
+            if ($sName -in $benignStopped) { continue }
+            $delayed = [bool](Get-ToolkitSafeProperty -InputObject $s -PropertyName 'DelayedAutoStart' -DefaultValue $false)
+            if ($delayed) { continue }
+            $isTriggerStart = $false
+            if (-not [string]::IsNullOrEmpty($sName)) {
+                try { $isTriggerStart = Test-Path -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $sName + '\TriggerInfo') } catch { $isTriggerStart = $false }
+            }
+            if ($isTriggerStart) { continue }
+            $sExit = [string](Get-ToolkitSafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
+            $stoppedAutoSvcs.Add([PSCustomObject]@{
+                Name        = $sName
+                DisplayName = [string](Get-ToolkitSafeProperty -InputObject $s -PropertyName 'DisplayName' -DefaultValue '')
+                State       = [string](Get-ToolkitSafeProperty -InputObject $s -PropertyName 'State' -DefaultValue '')
+                ExitCode    = $sExit
+                Failed      = (-not [string]::IsNullOrEmpty($sExit) -and $sExit -ne '0')
+            })
+        }
+    } catch {}
+
+    return [PSCustomObject]@{
+        Manufacturer        = $manufacturer.Trim()
+        Model               = $model.Trim()
+        SystemSKU           = $systemSku
+        BiosVersion         = $biosVersion.Trim()
+        BiosDate            = $biosDate
+        CpuSummary          = $cpuSummary
+        CpuClockSample      = $cpuClock
+        PowerPlan           = $powerPlan
+        FastStartup         = $fastStartup
+        TotalRamGB          = $totalRamGB
+        FreeRamGB           = $freeRamGB
+        RamFreePct          = $ramFreePct
+        BitLockerStatus     = $bitLockerSummary
+        LogicalDisks        = @($logicalDisks.ToArray())
+        GpuAdapters         = @($gpuAdapters.ToArray())
+        PendingReboot       = ((Get-ToolkitItemCount $pendingReasons) -gt 0)
+        PendingReasons      = @($pendingReasons.ToArray())
+        PendingFileRenames  = $pendingFileRenames
+        StoppedAutoServices = @($stoppedAutoSvcs.ToArray())
+    }
+}
+
+function Read-TimedChoice {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Prompt,
+        [Parameter(Mandatory = $true)]
+        [string]$Choices,
+        [Parameter(Mandatory = $true)]
+        [string]$DefaultChoice,
+        [Parameter(Mandatory = $false)]
+        [int]$TimeoutSeconds = 30
+    )
+    if (-not (Test-ToolkitInteractiveSession)) {
+        return $DefaultChoice
+    }
+    $validKeys = $Choices.ToUpperInvariant()
+
+    # Primary path: read keys straight from the console. The prompt is written with Write-Host first, so it
+    # is visible immediately (the old 'choice.exe | Out-Host' pipe buffered the newline-less prompt until a
+    # key was pressed or the timeout expired). ENTER accepts the default; invalid keys are ignored.
+    $consoleOk = $false
+    try {
+        if (-not [Console]::IsInputRedirected) {
+            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+            $consoleOk = $true
+        }
+    } catch {
+        $consoleOk = $false
+    }
+    if ($consoleOk) {
+        Write-Host $Prompt -NoNewline
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        try {
+            while ([DateTime]::UtcNow -lt $deadline) {
+                if (-not [Console]::KeyAvailable) {
+                    Start-Sleep -Milliseconds 50
+                    continue
+                }
+                $keyInfo = [Console]::ReadKey($true)
+                if ($keyInfo.Key -eq [ConsoleKey]::Enter) {
+                    Write-Host $DefaultChoice
+                    return $DefaultChoice
+                }
+                $typed = ([string]$keyInfo.KeyChar).ToUpperInvariant()
+                if ($typed.Length -eq 1 -and $validKeys.Contains($typed)) {
+                    Write-Host $typed
+                    return $Choices.Substring($validKeys.IndexOf($typed), 1)
+                }
+            }
+            Write-Host ($DefaultChoice + ' (timed out, using default)')
+            return $DefaultChoice
+        } catch {
+            Write-Host ''
+            Write-Host ('[INFO] Console key read failed; using default ' + $DefaultChoice + '.') -ForegroundColor DarkGray
+            return $DefaultChoice
+        }
+    }
+
+    # Fallback: choice.exe sharing this console (no pipe, so its prompt is shown immediately)
+    $choiceExe = Join-Path $env:SystemRoot 'System32\choice.exe'
+    if (-not (Test-Path -LiteralPath $choiceExe)) {
+        return $DefaultChoice
+    }
+    try {
+        $safePrompt = $Prompt.Replace([string][char]34, [string][char]39)
+        $choiceArgs = '/C ' + $Choices + ' /T ' + $TimeoutSeconds + ' /D ' + $DefaultChoice + ' /N /M ' + [char]34 + $safePrompt + [char]34
+        $proc = Start-Process -FilePath $choiceExe -ArgumentList $choiceArgs -NoNewWindow -Wait -PassThru -ErrorAction Stop
+        $code = [int]$proc.ExitCode
+        if ($code -ge 1 -and $code -le $Choices.Length) {
+            return $Choices.Substring($code - 1, 1)
+        }
+    } catch {}
+    return $DefaultChoice
+}
+
+# ============================================================================
+# MODULE 3: EVENT RATING, NOISE FILTERING & SAFE GET-WINEVENT HELPERS
+# ============================================================================
+$script:CommonErrorTranslations = @{
+    '41'         = 'Kernel-Power 41: The system rebooted without cleanly shutting down first (power loss, crash, or holding the power button).'
+    '6008'       = 'EventLog 6008: The previous system shutdown was unexpected.'
+    '1001'       = 'BugCheck / WER-SystemErrorReporting 1001: The computer rebooted from a bugcheck (blue screen); the stop code is in the message.'
+    '1000'       = 'Application Error 1000: An application process crashed (faulting module and exception code are in the message).'
+    '1002'       = 'Application Hang 1002: An application stopped responding and was closed.'
+    '7'          = 'disk 7: The device has a bad block.'
+    '11'         = 'disk / storage controller 11: The driver detected a controller error.'
+    '51'         = 'disk 51: An error was detected on the device during a paging operation.'
+    '129'        = 'storage controller 129: A reset to the device was issued (I/O timeout or stall).'
+    '153'        = 'disk 153: An I/O operation was retried.'
+    '18'         = 'WHEA-Logger 18: A fatal hardware error (machine check) was reported.'
+    '19'         = 'WHEA-Logger 19: A corrected hardware error was reported.'
+    '7000'       = 'Service Control Manager 7000: A service failed to start.'
+    '7031'       = 'Service Control Manager 7031: A service terminated unexpectedly.'
+    '0x80070005' = '0x80070005 (E_ACCESSDENIED): Access denied.'
+    '0x80070002' = '0x80070002 (ERROR_FILE_NOT_FOUND): The system cannot find the file specified.'
+    '0x80070643' = '0x80070643 (ERROR_INSTALL_FAILURE): Fatal error during installation.'
+    '0x800705B4' = '0x800705B4 (ERROR_TIMEOUT): The operation timed out.'
+    '0x80073712' = '0x80073712 (ERROR_SXS_COMPONENT_STORE_CORRUPT): The component store is in an inconsistent state.'
+    '0x800F081F' = '0x800F081F (CBS_E_SOURCE_MISSING): Source for a package or file was not found.'
+    '0x800F0831' = '0x800F0831 (CBS_E_STORE_CORRUPTION): The component store (CBS store) is corrupted.'
+    '0x800F0922' = '0x800F0922 (CBS_E_INSTALLERS_FAILED): Processing of advanced installers or generic commands failed.'
+    '0x800F0906' = '0x800F0906: Windows could not download the files needed to repair or install the package.'
+    '0x800F0954' = '0x800F0954: Optional feature or repair payload could not be fetched (often a WSUS / Group Policy source setting).'
+    '0x8024402C' = '0x8024402C (WU_E_PT_WINHTTP_NAME_NOT_RESOLVED): The Windows Update server name could not be resolved.'
+    '0x80240034' = '0x80240034 (WU_E_DOWNLOAD_FAILED): An update failed to download.'
+}
+
+# Provider regex each numeric Event ID translation applies to (IDs repeat across providers)
+$script:ErrorTranslationProviders = @{
+    '41'   = '(?i)Kernel-Power'
+    '6008' = '(?i)^EventLog$'
+    '1001' = '(?i)WER-SystemErrorReporting|BugCheck|Windows Error Reporting'
+    '1000' = '(?i)^Application Error$'
+    '1002' = '(?i)^Application Hang$'
+    '7'    = '(?i)^(disk|stornvme|storahci|storvsc)$'
+    '11'   = '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*)$'
+    '51'   = '(?i)^(disk|ntfs|Microsoft-Windows-Ntfs)$'
+    '129'  = '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*)$'
+    '153'  = '(?i)^(disk|stornvme|storahci|storvsc)$'
+    '18'   = '(?i)WHEA-Logger'
+    '19'   = '(?i)WHEA-Logger'
+    '7000' = '(?i)^Service Control Manager$'
+    '7031' = '(?i)^Service Control Manager$'
+}
+
+function Get-EventImportanceRating {
+    param(
+        [string]$ProviderName = '',
+        [string]$LogName = '',
+        [int]$EventId = 0,
+        [int]$Level = 4,
+        [string]$Message = ''
+    )
+    $prov = [string]$ProviderName
+    $msg = [string]$Message
+    $isBugCheck1001 = ($EventId -eq 1001 -and ($LogName -eq 'System' -or $prov -match '(?i)WER-SystemErrorReporting|BugCheck'))
+    # Event IDs are only unique per provider, so each CRITICAL ID is matched together with its provider
+    $isCriticalId = (
+        ($EventId -eq 41 -and $prov -match '(?i)Kernel-Power') -or
+        ($EventId -eq 6008 -and $prov -match '(?i)^EventLog$') -or
+        ($EventId -eq 18 -and $prov -match '(?i)WHEA-Logger') -or
+        ($EventId -in @(7, 51, 129, 153) -and $prov -match '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*|nvme\w*)$') -or
+        ($EventId -in @(55, 98) -and $prov -match '(?i)Ntfs') -or
+        ($EventId -eq 1102 -and $prov -match '(?i)Eventlog') -or
+        ($EventId -eq 1801 -and $prov -match '(?i)TPM-WMI')
+    )
+
+    if ($isCriticalId -or $isBugCheck1001 -or ($Level -eq 1) -or
+        ($prov -match '(?i)WER-SystemErrorReporting|BugCheck|BitLocker') -or
+        ($msg -match '(?i)bugcheck|machine check|unrecoverable|bad block|reset to device')) {
+        return [PSCustomObject]@{ Score = 5; Tier = 'CRITICAL'; PriorityTag = '[CRITICAL-P0]'; Label = '5/5 [CRITICAL-P0]' }
+    }
+    if ($EventId -in @(11, 17, 19, 20, 47, 1000, 1001, 1002, 104, 1795, 1796, 4101, 4625, 4719, 4740, 7000, 7001, 7023, 7031, 7034, 1116, 1117, 24620) -or
+        ($prov -match '(?i)Kernel-PnP|Display|nvlddmkm|amdkmdag|igfx|Netwtw|DriverFrameworks|WHEA-Logger')) {
+        return [PSCustomObject]@{ Score = 4; Tier = 'HIGH'; PriorityTag = '[HIGH-P1]'; Label = '4/5 [HIGH-P1]' }
+    }
+    if ($EventId -in @(1074, 1808) -or ($Level -in @(2, 3))) {
+        return [PSCustomObject]@{ Score = 3; Tier = 'MEDIUM'; PriorityTag = '[MEDIUM-P2]'; Label = '3/5 [MEDIUM-P2]' }
+    }
+    return [PSCustomObject]@{ Score = 2; Tier = 'LOW'; PriorityTag = '[LOW-P3]'; Label = '2/5 [LOW-P3]' }
+}
+
+function Test-IsBenignEventNoise {
+    param(
+        [string]$ProviderName = '',
+        [string]$LogName = '',
+        [int]$EventId = 0,
+        [int]$Level = 4,
+        [string]$Message = ''
+    )
+    $prov = [string]$ProviderName
+    $msg = [string]$Message
+    if ($prov -eq 'Microsoft-Windows-DistributedCOM' -and $EventId -eq 10016 -and $Level -ge 2) { return $true }
+    if ($msg -match '(?i)application-specific permission settings do not grant Local Activation') { return $true }
+    if ($prov -eq 'Microsoft-Windows-DeviceSetupManager' -and $EventId -in @(131, 200, 201, 202) -and $Level -ge 3) { return $true }
+    # Only Check 6 calls this filter, and Check 6 queries Levels 1-2 only, so Information-level (Level 4)
+    # rules could never match and were removed. The SPP rule below still matches its known benign IDs.
+    if ($prov -eq 'Microsoft-Windows-Security-SPP' -and ($Level -ge 3 -or $EventId -in @(16384, 16394))) { return $true }
+    if ($prov -eq 'Microsoft-Windows-Time-Service' -and $EventId -in @(129, 134) -and $Level -ge 3) { return $true }
+    return $false
+}
+
+function Show-TerminalOnlyErrorTranslations {
+    param(
+        [Parameter(Mandatory = $false)]
+        [object[]]$Events = @()
+    )
+    if ((Get-ToolkitItemCount $Events) -eq 0) { return }
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($ev in @($Events)) {
+        if ($null -eq $ev) { continue }
+        $eid = ([string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'EventId' -DefaultValue '')).Trim()
+        $msg = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
+        $evProv = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'ProviderName' -DefaultValue '')
+        # Only translate an ID when the event comes from the provider the translation describes
+        $provOk = $true
+        if ($script:ErrorTranslationProviders.ContainsKey($eid)) {
+            $provOk = ($evProv -match $script:ErrorTranslationProviders[$eid])
+        }
+        if (-not [string]::IsNullOrEmpty($eid) -and $provOk -and $script:CommonErrorTranslations.ContainsKey($eid)) {
+            $val = $script:CommonErrorTranslations[$eid]
+            if ($seen.Add($val)) { $lines.Add($val) }
+        }
+        foreach ($m in @([regex]::Matches($msg, '(?i)0x[0-9a-f]{8}'))) {
+            $hx = '0x' + $m.Value.Substring(2).ToUpperInvariant()
+            if (-not $script:CommonErrorTranslations.ContainsKey($hx)) { continue }
+            $val = $script:CommonErrorTranslations[$hx]
+            if ($seen.Add($val)) { $lines.Add($val) }
+        }
+    }
+    if ((Get-ToolkitItemCount $lines) -eq 0) { return }
+    Write-Host '[INFO] Terminal-Only Error Reference (not added to raw CSV):' -ForegroundColor DarkCyan
+    foreach ($ln in $lines) {
+        Write-Host ('  -> ' + $ln) -ForegroundColor Cyan
+    }
+    Write-Host ''
+}
+
+function Get-LogProviderLookup {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LogName
+    )
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    try {
+        $logCfg = Get-WinEvent -ListLog $LogName -ErrorAction Stop
+        $provNames = @(Get-ToolkitSafeProperty -InputObject $logCfg -PropertyName 'ProviderNames' -DefaultValue @())
+        foreach ($name in $provNames) {
+            if (-not [string]::IsNullOrEmpty([string]$name)) { [void]$set.Add([string]$name) }
+        }
+    } catch {}
+    return $set
+}
+
+function Select-RegisteredProviders {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$CandidateNames,
+        [Parameter(Mandatory = $true)]
+        [System.Collections.Generic.HashSet[string]]$ProviderLookup
+    )
+    $matched = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in $CandidateNames) {
+        if ($ProviderLookup.Count -eq 0 -or $ProviderLookup.Contains($name)) {
+            $matched.Add($name)
+        }
+    }
+    return @($matched.ToArray())
+}
+
+function Write-ProviderSkip {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$What,
+        [Parameter(Mandatory = $true)]
+        [string]$LogName,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    # A check whose event provider is not registered was not run, so it must never print [PASS]
+    Write-Host ('[SKIP] ' + $What + ': provider not registered in the ' + $LogName + ' log on this host (check not run).') -ForegroundColor DarkGray
+    if ($null -ne $Notes) { $Notes.Add($What + ' check skipped: provider not registered in the ' + $LogName + ' log.') }
+}
+
+function Invoke-SafeWinEventQuery {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$FilterHashtable,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $effectiveFilter = @{}
+    foreach ($k in $FilterHashtable.Keys) {
+        if ($script:CurrentAllTime -and $k -eq 'StartTime') { continue }
+        $effectiveFilter[$k] = $FilterHashtable[$k]
+    }
+    try {
+        return @(Get-WinEvent -FilterHashtable $effectiveFilter -ErrorAction Stop)
+    } catch {
+        $fqid = [string]$_.FullyQualifiedErrorId
+        $msg = [string]$_.Exception.Message
+    }
+
+    if ($fqid -like '*NoMatchingEventsFound*' -or $msg -like '*No events were found*') {
+        return @()
+    }
+
+    $isOverlapErr = ($fqid -like '*LogsAndProvidersDontOverlap*' -or $msg -like '*do not write events*')
+    [object[]]$provList = $(if ($effectiveFilter.ContainsKey('ProviderName')) { @($effectiveFilter['ProviderName']) } else { @() })
+    if (-not $isOverlapErr -or (Get-ToolkitItemCount $provList) -le 1) {
+        if ($null -ne $Notes) {
+            $logLabel = $(if ($effectiveFilter.ContainsKey('LogName')) { [string]$effectiveFilter['LogName'] } else { 'Unknown' })
+            $Notes.Add("Get-WinEvent query note ($logLabel): $msg")
+        }
+        return @()
+    }
+
+    $merged = [System.Collections.Generic.List[object]]::new()
+    foreach ($singleProv in $provList) {
+        $subFilter = $effectiveFilter.Clone()
+        $subFilter['ProviderName'] = [string]$singleProv
+        try {
+            foreach ($ev in @(Get-WinEvent -FilterHashtable $subFilter -ErrorAction Stop)) { $merged.Add($ev) }
+        } catch {}
+    }
+    return @($merged.ToArray())
+}
+
+function Get-SafeEventTimestamp {
+    param($EventRecord)
+    $tc = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'TimeCreated' -DefaultValue $null
+    if ($null -eq $tc) { return 'Unknown' }
+    try {
+        return ([datetime]$tc).ToString('yyyy-MM-dd HH:mm:ss')
+    } catch {
+        return [string]$tc
+    }
+}
+
+function Get-SafeEventId {
+    param($EventRecord)
+    $idVal = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Id' -DefaultValue $null
+    if ($null -ne $idVal) {
+        $parsedId = 0
+        if ([int]::TryParse([string]$idVal, [ref]$parsedId)) { return $parsedId }
+    }
+    $legacyId = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'EventIdentifier' -DefaultValue 0
+    $parsedLegacy = 0
+    if ([int]::TryParse([string]$legacyId, [ref]$parsedLegacy)) { return $parsedLegacy }
+    return 0
+}
+
+function Get-SafeProviderName {
+    param($EventRecord)
+    $pn = [string](Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'ProviderName' -DefaultValue '')
+    if (-not [string]::IsNullOrWhiteSpace($pn)) { return $pn }
+    return [string](Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Source' -DefaultValue 'UnknownProvider')
+}
+
+function Format-EventMessage {
+    param(
+        $EventRecord,
+        [int]$MaxLength = 0
+    )
+    $raw = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Message' -DefaultValue $null
+    $text = ''
+    if (-not [string]::IsNullOrWhiteSpace([string]$raw)) {
+        $text = ([string]$raw -replace '\r?\n', ' ' -replace '\s{2,}', ' ').Trim()
+    } else {
+        $props = @(Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Properties' -DefaultValue @())
+        $vals = [System.Collections.Generic.List[string]]::new()
+        foreach ($pr in $props) {
+            $v = Get-ToolkitSafeProperty -InputObject $pr -PropertyName 'Value' -DefaultValue $null
+            if ($null -ne $v -and -not [string]::IsNullOrWhiteSpace([string]$v)) {
+                $vals.Add(([string]$v -replace '\r?\n', ' ').Trim())
+            }
+        }
+        if ((Get-ToolkitItemCount $vals) -gt 0) {
+            $text = '[RawProperties] ' + ($vals -join ' | ')
+        } else {
+            $text = '(Event description unavailable on this host)'
+        }
+    }
+    if ($MaxLength -gt 3 -and $text.Length -gt $MaxLength) {
+        return ($text.Substring(0, $MaxLength - 3) + '...')
+    }
+    return $text
+}
+
+function Add-TriagedEvent {
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[object]]$TargetList,
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.HashSet[string]]$DedupKeys,
+        [Parameter(Mandatory = $true)]
+        [string]$Category,
+        [Parameter(Mandatory = $true)]
+        $EventRecord
+    )
+    if ($null -eq $EventRecord) { return }
+    $logName = [string](Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'LogName' -DefaultValue '')
+    $recId = [string](Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'RecordId' -DefaultValue '')
+    # Deduplicate by LogName|RecordId across categories so general Check 6 never duplicates Check 2-5 rows
+    $key = "$logName|$recId"
+    if (-not [string]::IsNullOrEmpty($recId) -and (-not $DedupKeys.Add($key))) {
+        return
+    }
+    # Derive the level name from the numeric Level (LevelDisplayName is localized, so on non-English
+    # Windows it never matched the English Critical/Error/Warning names used by the report tallies)
+    $levelDisplay = ''
+    $levelNumRaw = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Level' -DefaultValue 4
+    $lvlNum = 4
+    try { $lvlNum = [int](@($levelNumRaw) | Select-Object -Last 1) } catch { $lvlNum = 4 }
+    if ([string]::IsNullOrEmpty($levelDisplay)) {
+        switch ($lvlNum) {
+            1 { $levelDisplay = 'Critical' }
+            2 { $levelDisplay = 'Error' }
+            3 { $levelDisplay = 'Warning' }
+            4 { $levelDisplay = 'Information' }
+            default { $levelDisplay = "Level $lvlNum" }
+        }
+    }
+    $evIdVal = Get-SafeEventId -EventRecord $EventRecord
+    $provNameVal = Get-SafeProviderName -EventRecord $EventRecord
+    $msgVal = Format-EventMessage -EventRecord $EventRecord -MaxLength 0
+    $imp = Get-EventImportanceRating -ProviderName $provNameVal -LogName $logName -EventId $evIdVal -Level $lvlNum -Message $msgVal
+
+    $TargetList.Add([PSCustomObject]@{
+        Category         = $Category
+        ImportanceRating = $imp.Label
+        ImportanceScore  = $imp.Score
+        ImportanceTier   = $imp.Tier
+        TimeCreated      = (Get-SafeEventTimestamp -EventRecord $EventRecord)
+        LogName          = $logName
+        EventId          = $evIdVal
+        ProviderName     = $provNameVal
+        Level            = $levelDisplay
+        RecordId         = $recId
+        Message          = $msgVal
+    })
+}
+
+function Save-TriageCsv {
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[object]]$Events,
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+    if ((Get-ToolkitItemCount $Events) -gt 0) {
+        $Events | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8
+    } else {
+        $header = '"Category","ImportanceRating","ImportanceScore","ImportanceTier","TimeCreated","LogName","EventId","ProviderName","Level","RecordId","Message"'
+        [System.IO.File]::WriteAllText($Path, ($header + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
+    }
+}
+
+# ============================================================================
+# MODULE 4: SIX-STAGE EVENT VIEWER TRIAGE ENGINE
+# ============================================================================
+function Invoke-EventTriagePipeline {
+    param(
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since,
+        [Parameter(Mandatory = $true)]
+        [int]$LookbackHours,
+        [Parameter(Mandatory = $true)]
+        $HostInfo,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $exportedEvents = [System.Collections.Generic.List[object]]::new()
+    $dedupKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $summaryStats = [ordered]@{}
+    $consoleMsgMax = $(if ($script:DetailLevel -eq 3) { 0 } elseif ($script:DetailLevel -eq 1) { 90 } else { 180 })
+
+    Enter-EvdStep -Label 'Event Log service and Windows version'
+    $svc = Get-Service -Name 'EventLog' -ErrorAction SilentlyContinue
+    if ($null -eq $svc -or $svc.Status -ne 'Running') {
+        Write-Host '[BLOCKED] Windows Event Log service (EventLog) is not running.' -ForegroundColor Red
+        Set-ToolkitTaskbarProgress -State 2 -Percent 100
+        return [PSCustomObject]@{ Blocked = $true; ExitCode = 2; Events = $exportedEvents; Stats = $summaryStats; TopProviders = @(); SuppressedNoiseCount = 0 }
+    }
+    $relText = $(if ($HostInfo.ReleaseDisplay -ne 'Unknown') { (' ' + $HostInfo.ReleaseDisplay) } else { '' })
+    $coreTag = $(if ($HostInfo.IsServerCore) { ' [Server Core]' } else { '' })
+    $lbLabel = $(if ($script:CurrentAllTime) { 'AllTime' } else { ($LookbackHours.ToString() + 'h') })
+    Write-Host ('[PASS] EventLog Running | ' + $HostInfo.Caption + $relText + $coreTag + ' (Build ' + $HostInfo.FullBuild + ')') -ForegroundColor Green
+    Write-Host ('       Engine: ' + $env:PS_ENGINE + ' (' + $HostInfo.PowerShellVersion + ') | Host: ' + $HostInfo.HostTerminal + ' | Uptime: ' + $HostInfo.UptimeHours + 'h | Lookback: ' + $lbLabel + ' | Detail: Level ' + $script:DetailLevel) -ForegroundColor Gray
+    Write-Host ''
+
+    $sysProviderLookup = Get-LogProviderLookup -LogName 'System'
+    $appProviderLookup = Get-LogProviderLookup -LogName 'Application'
+
+    # CHECK 2/6: Unexpected Shutdowns, BugChecks & WHEA
+    Enter-EvdStep -Label 'Unexpected shutdowns (41, 6008), blue screens (1001) and hardware errors (WHEA)'
+    $critList = [System.Collections.Generic.List[object]]::new()
+
+    $kpProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-Kernel-Power') -ProviderLookup $sysProviderLookup
+    if ((Get-ToolkitItemCount $kpProviders) -gt 0) {
+        foreach ($ev in (Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $kpProviders; Id = 41; StartTime = $Since } -Notes $Notes)) {
+            if ($null -ne $ev) { $critList.Add($ev) }
+        }
+    }
+    $bcProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-WER-SystemErrorReporting', 'BugCheck') -ProviderLookup $sysProviderLookup
+    if ((Get-ToolkitItemCount $bcProviders) -gt 0) {
+        foreach ($ev in (Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $bcProviders; Id = 1001; StartTime = $Since } -Notes $Notes)) {
+            if ($null -ne $ev) { $critList.Add($ev) }
+        }
+    }
+    $elProviders = Select-RegisteredProviders -CandidateNames @('EventLog') -ProviderLookup $sysProviderLookup
+    if ((Get-ToolkitItemCount $elProviders) -gt 0) {
+        foreach ($ev in (Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $elProviders; Id = 6008; StartTime = $Since } -Notes $Notes)) {
+            if ($null -ne $ev) { $critList.Add($ev) }
+        }
+    }
+
+    [object[]]$sysCrit = @($critList | Sort-Object -Property TimeCreated -Descending)
+    $sysCritCount = Get-ToolkitItemCount $sysCrit
+    $summaryStats['CrashPowerEvents'] = $sysCritCount
+    if ($sysCritCount -gt 0) {
+        Write-Host ('[ALERT] Found ' + $sysCritCount + ' critical power/reboot/BugCheck event(s):') -ForegroundColor Red
+        foreach ($e in $sysCrit) {
+            Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Crash/Power' -EventRecord $e
+        }
+        [object[]]$sysCritTop = @($sysCrit | Select-Object -First $(if ($script:DetailLevel -eq 1) { 5 } elseif ($script:DetailLevel -eq 3) { 40 } else { 15 }))
+        foreach ($e in $sysCritTop) {
+            if ($null -eq $e) { continue }
+            $ts = Get-SafeEventTimestamp -EventRecord $e
+            $eid = Get-SafeEventId -EventRecord $e
+            $pname = Get-SafeProviderName -EventRecord $e
+            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Yellow
+        }
+    } elseif ((Get-ToolkitItemCount $kpProviders) -eq 0 -and (Get-ToolkitItemCount $bcProviders) -eq 0 -and (Get-ToolkitItemCount $elProviders) -eq 0) {
+        Write-ProviderSkip -What 'Kernel-Power / BugCheck / EventLog 6008' -LogName 'System' -Notes $Notes
+    } else {
+        Write-Host '[PASS] Zero Kernel-Power (41), BugCheck (1001), or Dirty Shutdown (6008) events.' -ForegroundColor Green
+    }
+
+    $wheaProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-WHEA-Logger') -ProviderLookup $sysProviderLookup
+    [object[]]$wheaPriority = @()
+    [object[]]$wheaAll = @()
+    if ((Get-ToolkitItemCount $wheaProviders) -gt 0) {
+        $wheaPriority = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wheaProviders; Id = @(17, 18, 19, 20, 47); StartTime = $Since } -Notes $Notes)
+        $wheaAll = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wheaProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+    }
+    foreach ($e in $wheaPriority) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WHEA-Hardware' -EventRecord $e
+    }
+    foreach ($e in $wheaAll) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WHEA-Hardware' -EventRecord $e
+    }
+    $wheaPrioCount = Get-ToolkitItemCount $wheaPriority
+    $wheaAllCount = Get-ToolkitItemCount $wheaAll
+    $summaryStats['WheaPriorityEvents'] = $wheaPrioCount
+    $summaryStats['WheaAllWarningErrorEvents'] = $wheaAllCount
+    if ($wheaPrioCount -gt 0 -or $wheaAllCount -gt 0) {
+        Write-Host ('[WARN] WHEA-Logger recorded ' + $wheaPrioCount + ' priority fault(s) (IDs 17/18/19/20/47) and ' + $wheaAllCount + ' total Warning/Error event(s).') -ForegroundColor Yellow
+        [object[]]$wheaTop = @($wheaPriority | Sort-Object -Property TimeCreated -Descending | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 25 } else { 8 }))
+        foreach ($e in $wheaTop) {
+            if ($null -eq $e) { continue }
+            $ts = Get-SafeEventTimestamp -EventRecord $e
+            $eid = Get-SafeEventId -EventRecord $e
+            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            Write-Host ('  - [' + $ts + '] WHEA ID ' + $eid + ': ' + $msg) -ForegroundColor Yellow
+        }
+    } elseif ((Get-ToolkitItemCount $wheaProviders) -eq 0) {
+        Write-ProviderSkip -What 'WHEA-Logger hardware faults' -LogName 'System' -Notes $Notes
+    } else {
+        Write-Host '[PASS] Zero WHEA-Logger hardware fault events.' -ForegroundColor Green
+    }
+    Write-Host ''
+
+    # CHECK 3/6: Storage, NTFS & Disk/NVMe Controller Health
+    Enter-EvdStep -Label 'Disk, NTFS and storage controller events (7, 11, 51, 129, 153)'
+    $diskCandidates = @('disk', 'ntfs', 'Microsoft-Windows-Ntfs', 'stornvme', 'storahci', 'storvsc', 'volmgr', 'partmgr', 'storsvc', 'vmbus')
+    $diskProviders = Select-RegisteredProviders -CandidateNames $diskCandidates -ProviderLookup $sysProviderLookup
+
+    [object[]]$diskPriority = @()
+    [object[]]$diskWarnErr = @()
+    if ((Get-ToolkitItemCount $diskProviders) -gt 0) {
+        $diskPriority = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $diskProviders; Id = @(7, 11, 51, 129, 153); StartTime = $Since } -Notes $Notes)
+        $diskWarnErr = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $diskProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+    }
+
+    $diskSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $diskCombined = [System.Collections.Generic.List[object]]::new()
+    foreach ($e in $diskPriority) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Storage-Priority' -EventRecord $e
+        $rk = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'RecordId' -DefaultValue '')
+        if ([string]::IsNullOrEmpty($rk) -or $diskSeen.Add($rk)) { if ($null -ne $e) { $diskCombined.Add($e) } }
+    }
+    foreach ($e in $diskWarnErr) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Storage-Health' -EventRecord $e
+        $rk = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'RecordId' -DefaultValue '')
+        if ([string]::IsNullOrEmpty($rk) -or $diskSeen.Add($rk)) { if ($null -ne $e) { $diskCombined.Add($e) } }
+    }
+
+    [object[]]$diskSorted = @($diskCombined | Sort-Object -Property TimeCreated -Descending)
+    $diskPrioCount = Get-ToolkitItemCount $diskPriority
+    $diskTotalCount = Get-ToolkitItemCount $diskSorted
+    $summaryStats['StoragePriorityEvents'] = $diskPrioCount
+    $summaryStats['StorageTotalEvents'] = $diskTotalCount
+    if ($diskTotalCount -gt 0) {
+        Write-Host ('[WARN] Found ' + $diskTotalCount + ' storage/NTFS event(s) (' + $diskPrioCount + ' priority Disk/NVMe IDs 7/11/51/129/153):') -ForegroundColor Yellow
+        [object[]]$diskTop = @($diskSorted | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 30 } else { 10 }))
+        foreach ($e in $diskTop) {
+            if ($null -eq $e) { continue }
+            $ts = Get-SafeEventTimestamp -EventRecord $e
+            $eid = Get-SafeEventId -EventRecord $e
+            $pname = Get-SafeProviderName -EventRecord $e
+            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Gray
+        }
+    } elseif ((Get-ToolkitItemCount $diskProviders) -eq 0) {
+        Write-ProviderSkip -What 'Disk / NTFS / storage controller events' -LogName 'System' -Notes $Notes
+    } else {
+        Write-Host '[PASS] Zero disk, NTFS, or storage controller warnings/errors.' -ForegroundColor Green
+    }
+    Write-Host ''
+
+    # CHECK 4/6: Application Crashes, Hangs & WER Buckets
+    Enter-EvdStep -Label 'Application crashes (1000), hangs (1002) and error reports (1001)'
+    $appFaultProviders = Select-RegisteredProviders -CandidateNames @('Application Error', 'Application Hang') -ProviderLookup $appProviderLookup
+    [object[]]$appFaults = @()
+    if ((Get-ToolkitItemCount $appFaultProviders) -gt 0) {
+        $appFaults = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; ProviderName = $appFaultProviders; Id = @(1000, 1002); StartTime = $Since } -Notes $Notes)
+    } else {
+        $appFaults = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; Id = @(1000, 1002); StartTime = $Since } -Notes $Notes)
+    }
+
+    $werProviders = Select-RegisteredProviders -CandidateNames @('Windows Error Reporting') -ProviderLookup $appProviderLookup
+    [object[]]$werEvents = @()
+    if ((Get-ToolkitItemCount $werProviders) -gt 0) {
+        $werEvents = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; ProviderName = $werProviders; Id = 1001; StartTime = $Since } -Notes $Notes)
+    }
+
+    foreach ($e in $appFaults) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'AppCrash' -EventRecord $e
+    }
+    # Preserve up to 500 most recent WER buckets for thorough signature correlation
+    [object[]]$werTopExport = @($werEvents | Select-Object -First 500)
+    foreach ($e in $werTopExport) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WER-Report' -EventRecord $e
+    }
+
+    $appFaultCount = Get-ToolkitItemCount $appFaults
+    $werCount = Get-ToolkitItemCount $werEvents
+    $summaryStats['AppCrashHangEvents'] = $appFaultCount
+    $summaryStats['WerReportEvents'] = $werCount
+    if ($appFaultCount -gt 0) {
+        Write-Host ('[WARN] Found ' + $appFaultCount + ' Application Error (1000) / Hang (1002) event(s) | WER ID 1001 reports: ' + $werCount) -ForegroundColor Yellow
+        [object[]]$appTop = @($appFaults | Sort-Object -Property TimeCreated -Descending | Select-Object -First $(if ($script:DetailLevel -eq 1) { 5 } elseif ($script:DetailLevel -eq 3) { 35 } else { 12 }))
+        foreach ($e in $appTop) {
+            if ($null -eq $e) { continue }
+            $ts = Get-SafeEventTimestamp -EventRecord $e
+            $eid = Get-SafeEventId -EventRecord $e
+            $pname = Get-SafeProviderName -EventRecord $e
+            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Gray
+        }
+    } else {
+        Write-Host ('[PASS] Zero Application Error (1000) or Hang (1002) events (WER ID 1001 reports: ' + $werCount + ').') -ForegroundColor Green
+    }
+    Write-Host ''
+
+    # CHECK 5/6: Windows Update, Setup Servicing & TPM / Secure Boot 2023 Telemetry
+    Enter-EvdStep -Label 'Windows Update history, update errors, TPM and Secure Boot 2023'
+    [object[]]$wuSys = @()
+    [object[]]$wuOp = @()
+    [object[]]$setupErrs = @()
+    $wuProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-WindowsUpdateClient') -ProviderLookup $sysProviderLookup
+    if ((Get-ToolkitItemCount $wuProviders) -gt 0) {
+        $wuSys = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wuProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+    }
+    $wuOp = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Microsoft-Windows-WindowsUpdateClient/Operational'; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+    $setupErrs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Setup'; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+
+    [object[]]$wuAll = @($wuSys + $wuOp | Sort-Object -Property TimeCreated -Descending)
+    foreach ($e in $wuAll) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WindowsUpdate' -EventRecord $e
+    }
+    foreach ($e in $setupErrs) {
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Setup-Servicing' -EventRecord $e
+    }
+
+    $tpmProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-TPM-WMI') -ProviderLookup $sysProviderLookup
+    [object[]]$tpmEvents = @()
+    $tpmPresent = ((Get-ToolkitItemCount $tpmProviders) -gt 0)
+    if ($tpmPresent) {
+        $tpmEvents = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $tpmProviders; StartTime = $Since } -Notes $Notes)
+        foreach ($e in $tpmEvents) {
+            Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'TPM-WMI' -EventRecord $e
+        }
+    } else {
+        if ($null -ne $Notes) { $Notes.Add('Microsoft-Windows-TPM-WMI provider is not registered on this host (normal on older Windows 10 / VMs without vTPM).') }
+    }
+
+    # Secure Boot 2023 state: one read through the shared component (same verdict in every toolkit)
+    $sbState = Get-EvdSecureBootState
+    $sbEnabled = [string]$sbState.Enabled
+    $sbStatus = $(if ([string]::IsNullOrEmpty($sbState.Status)) { 'NotPresent' } else { [string]$sbState.Status })
+    $sbCapable = [string]$sbState.Capable
+    $sbError = [string]$sbState.ErrorCode
+
+    $wuAllCount = Get-ToolkitItemCount $wuAll
+    $setupErrCount = Get-ToolkitItemCount $setupErrs
+    $tpmEventsCount = Get-ToolkitItemCount $tpmEvents
+    $summaryStats['WindowsUpdateWarnErrEvents'] = $wuAllCount
+    $summaryStats['SetupServicingWarnErrEvents'] = $setupErrCount
+    $summaryStats['TpmWmiEvents'] = $tpmEventsCount
+    $summaryStats['SecureBootEnabled'] = $sbEnabled
+    $summaryStats['SecureBootCA2023Status'] = $sbStatus
+    $summaryStats['SecureBootCA2023Capable'] = $sbCapable
+    $summaryStats['SecureBootCA2023Error'] = $sbError
+
+    # Update & change timeline: the anchor for "it started after an update" troubleshooting
+    $updTimeline = Get-UpdateChangeTimeline -Since $Since -Notes $Notes
+    $curOs = $updTimeline.CurrentOs
+    $osAge = $(if ($null -ne $curOs.ActiveSince) { ' since ' + $curOs.ActiveSince.ToString('yyyy-MM-dd') + ' (' + [int]((Get-Date) - $curOs.ActiveSince).TotalDays + ' days)' } else { '' })
+    Write-Host ('      - Windows version / build               : ' + $curOs.Version + ' (build ' + $curOs.Build + ')' + $osAge) -ForegroundColor White
+    $lf = $updTimeline.LastFeature
+    if ($null -ne $lf) {
+        Write-Host ('      - Last feature update                   : ' + $lf.FromVersion + ' -> ' + $lf.ToVersion + ' on ' + $lf.DateText) -ForegroundColor White
+    }
+    $lq = $updTimeline.LastQuality
+    if ($null -ne $lq) {
+        $lqAge = $(if ($null -ne $lq.Date) { ' (' + [int]((Get-Date) - [datetime]$lq.Date).TotalDays + ' days ago)' } else { '' })
+        Write-Host ('      - Last quality (cumulative) update      : ' + $(if ($lq.KB) { $lq.KB } else { $lq.Title }) + ' on ' + $lq.DateText + $lqAge) -ForegroundColor White
+    }
+    $failedUpd = Get-ToolkitItemCount $updTimeline.FailedInWindow
+    $drvInWindow = Get-ToolkitItemCount @($updTimeline.Drivers | Where-Object { $null -ne $_.Date -and ($script:CurrentAllTime -or [datetime]$_.Date -ge $Since) })
+    Write-Host ('      - Update installs failed in window      : ' + $failedUpd + ' | Driver installs in window: ' + $drvInWindow) -ForegroundColor $(if ($failedUpd -gt 0) { 'Yellow' } else { 'Gray' })
+    $summaryStats['UpdateInstallFailuresInWindow'] = $failedUpd
+    $summaryStats['DriverInstallsInWindow'] = $drvInWindow
+    Write-Host ('      - Windows Update Client Warnings/Errors : ' + $wuAllCount + ' | Setup Log Warn/Err: ' + $setupErrCount) -ForegroundColor $(if ($wuAllCount -gt 0 -or $setupErrCount -gt 0) { 'Yellow' } else { 'Green' })
+    if ($tpmPresent) {
+        Write-Host ('      - TPM-WMI / Secure Boot Firmware Events : ' + $tpmEventsCount + ' (Enabled=' + $sbEnabled + ', UEFICA2023Status=' + $sbStatus + ', Capable=' + $sbCapable + ')') -ForegroundColor Cyan
+    } else {
+        Write-Host ('      - TPM-WMI / Secure Boot Firmware Events : Not registered (Enabled=' + $sbEnabled + ', UEFICA2023Status=' + $sbStatus + ')') -ForegroundColor DarkGray
+    }
+    [object[]]$wuTop = @($wuAll | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 25 } else { 8 }))
+    foreach ($e in $wuTop) {
+        if ($null -eq $e) { continue }
+        $ts = Get-SafeEventTimestamp -EventRecord $e
+        $eid = Get-SafeEventId -EventRecord $e
+        $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+        Write-Host ('  - [' + $ts + '] WU ID ' + $eid + ': ' + $msg) -ForegroundColor Gray
+    }
+    [object[]]$tpmTop = @($tpmEvents | Sort-Object -Property TimeCreated -Descending | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 25 } else { 8 }))
+    foreach ($e in $tpmTop) {
+        if ($null -eq $e) { continue }
+        $ts = Get-SafeEventTimestamp -EventRecord $e
+        $eid = Get-SafeEventId -EventRecord $e
+        $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+        Write-Host ('  - [' + $ts + '] TPM-WMI ID ' + $eid + ': ' + $msg) -ForegroundColor Gray
+    }
+    Write-Host ''
+
+    # CHECK 6/6: Top Recurring Providers + Capture General System/Application Critical/Error Events
+    Enter-EvdStep -Label 'All System and Application critical and error events'
+    [object[]]$sysErrs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
+    [object[]]$appErrs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
+
+    $suppressedNoiseCount = 0
+    $sysAdded = 0
+    $appAdded = 0
+    # Add non-duplicate, non-benign general Critical/Error events (cap at 1500 per log to keep memory/CSV bounded)
+    foreach ($e in @($sysErrs | Select-Object -First 1500)) {
+        if ($null -eq $e) { continue }
+        $pn = Get-SafeProviderName -EventRecord $e
+        $eid = Get-SafeEventId -EventRecord $e
+        $lvRaw = Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Level' -DefaultValue 2
+        $lvInt = 2
+        try { $lvInt = [int](@($lvRaw) | Select-Object -Last 1) } catch { $lvInt = 2 }
+        $rawMsg = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Message' -DefaultValue '')
+        if (Test-IsBenignEventNoise -ProviderName $pn -LogName 'System' -EventId $eid -Level $lvInt -Message $rawMsg) {
+            $suppressedNoiseCount++
+            continue
+        }
+        $before = Get-ToolkitItemCount $exportedEvents
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'System-CriticalError' -EventRecord $e
+        if ((Get-ToolkitItemCount $exportedEvents) -gt $before) { $sysAdded++ }
+    }
+    foreach ($e in @($appErrs | Select-Object -First 1500)) {
+        if ($null -eq $e) { continue }
+        $pn = Get-SafeProviderName -EventRecord $e
+        $eid = Get-SafeEventId -EventRecord $e
+        $lvRaw = Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Level' -DefaultValue 2
+        $lvInt = 2
+        try { $lvInt = [int](@($lvRaw) | Select-Object -Last 1) } catch { $lvInt = 2 }
+        $rawMsg = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Message' -DefaultValue '')
+        if (Test-IsBenignEventNoise -ProviderName $pn -LogName 'Application' -EventId $eid -Level $lvInt -Message $rawMsg) {
+            $suppressedNoiseCount++
+            continue
+        }
+        $before = Get-ToolkitItemCount $exportedEvents
+        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Application-CriticalError' -EventRecord $e
+        if ((Get-ToolkitItemCount $exportedEvents) -gt $before) { $appAdded++ }
+    }
+
+    $summaryStats['SystemCriticalErrorTotal'] = (Get-ToolkitItemCount $sysErrs)
+    $summaryStats['ApplicationCriticalErrorTotal'] = (Get-ToolkitItemCount $appErrs)
+    $summaryStats['GeneralErrorsAddedToTriage'] = ($sysAdded + $appAdded)
+    $summaryStats['BenignNoiseSuppressed'] = $suppressedNoiseCount
+
+    [object[]]$topSys = @($sysErrs | Group-Object -Property ProviderName | Sort-Object -Property Count -Descending | Select-Object -First 10)
+    [object[]]$topApp = @($appErrs | Group-Object -Property ProviderName | Sort-Object -Property Count -Descending | Select-Object -First 10)
+
+    $topProviderRecords = [System.Collections.Generic.List[object]]::new()
+    if ((Get-ToolkitItemCount $topSys) -gt 0) {
+        Write-Host ('      Top System Critical/Error Providers (Total=' + (Get-ToolkitItemCount $sysErrs) + ', +' + $sysAdded + ' added to triage):') -ForegroundColor White
+        $shown = 0
+        foreach ($g in $topSys) {
+            if ($null -eq $g) { continue }
+            $gName = [string](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'Name' -DefaultValue 'Unknown')
+            $gCount = [int](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'Count' -DefaultValue 0)
+            $topProviderRecords.Add([PSCustomObject]@{ LogName = 'System'; ProviderName = $gName; CriticalErrorCount = $gCount })
+            $shown++
+            if ($shown -le 5 -or $script:DetailLevel -eq 3) {
+                Write-Host ('        * ' + $gName + ' : ' + $gCount + ' event(s)') -ForegroundColor Yellow
+            }
+        }
+    } else {
+        Write-Host '      Top System Critical/Error Providers: None' -ForegroundColor Green
+    }
+
+    if ((Get-ToolkitItemCount $topApp) -gt 0) {
+        Write-Host ('      Top Application Critical/Error Providers (Total=' + (Get-ToolkitItemCount $appErrs) + ', +' + $appAdded + ' added to triage):') -ForegroundColor White
+        $shown = 0
+        foreach ($g in $topApp) {
+            if ($null -eq $g) { continue }
+            $gName = [string](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'Name' -DefaultValue 'Unknown')
+            $gCount = [int](Get-ToolkitSafeProperty -InputObject $g -PropertyName 'Count' -DefaultValue 0)
+            $topProviderRecords.Add([PSCustomObject]@{ LogName = 'Application'; ProviderName = $gName; CriticalErrorCount = $gCount })
+            $shown++
+            if ($shown -le 5 -or $script:DetailLevel -eq 3) {
+                Write-Host ('        * ' + $gName + ' : ' + $gCount + ' event(s)') -ForegroundColor Yellow
+            }
+        }
+    } else {
+        Write-Host '      Top Application Critical/Error Providers: None' -ForegroundColor Green
+    }
+    if ($suppressedNoiseCount -gt 0) {
+        Write-Host ('      Benign Noise Suppressed (DCOM 10016 / SPP) : ' + $suppressedNoiseCount + ' event(s)') -ForegroundColor DarkGray
+    }
+    Write-Host ''
+
+    Show-TerminalOnlyErrorTranslations -Events @($exportedEvents.ToArray())
+
+    $correlation = Get-ChangeCorrelation -Events @($exportedEvents.ToArray()) -Timeline $updTimeline -Since $Since
+    if ((Get-ToolkitItemCount $correlation.Linked) -gt 0) {
+        Write-Host '[CHANGE] Problems that started within 72 hours after an update or driver install (time match, not proof):' -ForegroundColor Magenta
+        foreach ($lk in @($correlation.Linked | Select-Object -First $(if ($script:DetailLevel -eq 3) { 25 } else { 5 }))) {
+            $nc = @($lk.NearbyChanges)[0]
+            $hrs = [math]::Round(($lk.FirstSeen - $nc.Date).TotalHours, 1)
+            Write-Host ('  - ' + $lk.Signature + ' (x' + $lk.Count + ') first seen ' + $lk.FirstSeen.ToString('yyyy-MM-dd HH:mm') + ', ' + $hrs + 'h after: ' + $nc.Label) -ForegroundColor Magenta
+        }
+        Write-Host ''
+    }
+
+    return [PSCustomObject]@{
+        Blocked              = $false
+        ExitCode             = 0
+        Events               = $exportedEvents
+        Stats                = $summaryStats
+        TopProviders         = @($topProviderRecords.ToArray())
+        SuppressedNoiseCount = $suppressedNoiseCount
+        UpdateTimeline       = $updTimeline
+        Correlation          = $correlation
+    }
+}
+
+# ============================================================================
+# MODULE 5: UPDATE & CHANGE TIMELINE (FEATURE, QUALITY AND DRIVER UPDATES)
+# ============================================================================
+# Many "it broke after an update" problems (for example Task Manager showing the base
+# CPU clock after a feature update) leave no error in the event log at all. The timeline
+# below gives the technician and the AI report one dated list of everything Windows
+# changed, so a symptom's start date can be matched to the update installed just before.
+# Sources (all read-only):
+#   - HKLM\SYSTEM\Setup\Source OS (Updated on ...) keys + CurrentVersion InstallDate:
+#     every feature update / in-place upgrade with the date it became active
+#   - Windows Update Agent history (Microsoft.Update.Session COM): installs, failures
+#     and uninstalls with exact times (IUpdateHistoryEntry.Date is UTC; converted here)
+#   - Get-HotFix / Win32_QuickFixEngineering: KBs installed outside Windows Update
+#   - Setup log, Microsoft-Windows-Servicing event 2: packages added by DISM / WUSA
+#   - System log, Microsoft-Windows-UserPnp event 20001: driver installs and updates
+function ConvertFrom-UnixInstallDate {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    $secs = [int64]0
+    if (-not [int64]::TryParse([string]$Value, [ref]$secs) -or $secs -le 0) { return $null }
+    try { return ([datetime]'1970-01-01 00:00:00').AddSeconds($secs).ToLocalTime() } catch { return $null }
+}
+
+function Get-UpdateKind {
+    param([string]$Title)
+    $t = [string]$Title
+    if ($t -match '(?i)Security Intelligence Update|Definition Update for (Microsoft|Windows) Defender|Defender Antivirus|antimalware platform|Windows Security platform') { return 'Defender' }
+    if ($t -match '(?i)Feature update|enablement package') { return 'FeatureUpdate' }
+    if ($t -match '(?i)Servicing Stack') { return 'ServicingStack' }
+    if ($t -match '(?i)\.NET') { return 'DotNet' }
+    if ($t -match '(?i)Cumulative Update Preview|Preview.{0,40}Cumulative') { return 'QualityPreview' }
+    if ($t -match '(?i)Cumulative Update|Security Update for Windows|Monthly Quality Rollup|Out-of-band|Hotpatch') { return 'Quality' }
+    if ($t -match '(?i)Malicious Software Removal') { return 'MSRT' }
+    if ($t -match '(?i)Microsoft Edge|WebView2') { return 'Edge' }
+    if ($t -match '(?i)\bdriver\b|firmware|^[^-]{2,80} - [^-]{2,60} - [0-9][0-9.]+') { return 'Driver' }
+    if ($t -match '(?i)Microsoft (Office|365)|Visual Studio|SQL Server|Visual C\+\+') { return 'MicrosoftProduct' }
+    return 'Other'
+}
+
+function Get-UpdateChangeTimeline {
+    param(
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $updates = [System.Collections.Generic.List[object]]::new()
+    $features = [System.Collections.Generic.List[object]]::new()
+    $drivers = [System.Collections.Generic.List[object]]::new()
+    $kbSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $resultNames = @{ 0 = 'NotStarted'; 1 = 'InProgress'; 2 = 'Succeeded'; 3 = 'SucceededWithErrors'; 4 = 'Failed'; 5 = 'Aborted' }
+
+    # 1. Feature update / OS upgrade history (one Source OS key per upgrade, plus the current OS)
+    $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $current = [PSCustomObject]@{ Version = 'Unknown'; Build = ''; ActiveSince = $null; ProductName = '' }
+    try {
+        $cv = Get-ItemProperty -LiteralPath $cvPath -ErrorAction Stop
+        $ver = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
+        if ([string]::IsNullOrWhiteSpace($ver)) { $ver = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ReleaseId' -DefaultValue 'Unknown') }
+        $bld = [string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'CurrentBuild' -DefaultValue '')
+        $ubr = Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'UBR' -DefaultValue $null
+        if ($null -ne $ubr) { $bld = $bld + '.' + [string]$ubr }
+        $current = [PSCustomObject]@{
+            Version     = $ver
+            Build       = $bld
+            ActiveSince = (ConvertFrom-UnixInstallDate (Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'InstallDate' -DefaultValue $null))
+            ProductName = (Repair-EvdProductName -Name ([string](Get-ToolkitSafeProperty -InputObject $cv -PropertyName 'ProductName' -DefaultValue '')) -Build $bld)
+        }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('CurrentVersion registry read failed: ' + $_.Exception.Message) }
+    }
+    $osRows = [System.Collections.Generic.List[object]]::new()
+    try {
+        foreach ($key in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\Setup' -ErrorAction Stop | Where-Object { $_.PSChildName -like 'Source OS*' })) {
+            $sp = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+            if ($null -eq $sp) { continue }
+            $sVer = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'DisplayVersion' -DefaultValue '')
+            if ([string]::IsNullOrWhiteSpace($sVer)) { $sVer = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'ReleaseId' -DefaultValue '') }
+            $sBld = [string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'CurrentBuild' -DefaultValue '')
+            $sUbr = Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'UBR' -DefaultValue $null
+            if ($null -ne $sUbr) { $sBld = $sBld + '.' + [string]$sUbr }
+            $osRows.Add([PSCustomObject]@{
+                ActiveSince = (ConvertFrom-UnixInstallDate (Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'InstallDate' -DefaultValue $null))
+                Version     = $sVer
+                Build       = $sBld
+                ProductName = (Repair-EvdProductName -Name ([string](Get-ToolkitSafeProperty -InputObject $sp -PropertyName 'ProductName' -DefaultValue '')) -Build $sBld)
+            })
+        }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('Feature update history (HKLM\SYSTEM\Setup\Source OS) not readable: ' + $_.Exception.Message) }
+    }
+    $osRows.Add([PSCustomObject]@{ ActiveSince = $current.ActiveSince; Version = $current.Version; Build = $current.Build; ProductName = $current.ProductName })
+    [object[]]$osSorted = @($osRows | Where-Object { $null -ne $_.ActiveSince } | Sort-Object -Property ActiveSince)
+    $prev = $null
+    foreach ($os in $osSorted) {
+        $kind = 'OriginalInstall'
+        if ($null -ne $prev) {
+            $prevMajor = ([string]$prev.Build -split '\.')[0]
+            $curMajor = ([string]$os.Build -split '\.')[0]
+            $kind = $(if ($prevMajor -eq $curMajor -and $prev.Version -eq $os.Version) { 'InPlaceRepairOrReinstall' } else { 'FeatureUpdate' })
+        }
+        $features.Add([PSCustomObject]@{
+            Date        = $os.ActiveSince
+            DateText    = $os.ActiveSince.ToString('yyyy-MM-dd HH:mm')
+            Kind        = $kind
+            FromVersion = $(if ($null -ne $prev) { [string]$prev.Version } else { '' })
+            FromBuild   = $(if ($null -ne $prev) { [string]$prev.Build } else { '' })
+            ToVersion   = [string]$os.Version
+            ToBuild     = [string]$os.Build
+            ProductName = [string]$os.ProductName
+        })
+        $prev = $os
+    }
+
+    # 2. Windows Update Agent history (all results, not only successes)
+    $wuSess = $null
+    $wuSrch = $null
+    $defenderCount = 0
+    $defenderLast = $null
+    try {
+        $wuSess = New-Object -ComObject Microsoft.Update.Session
+        $wuSrch = $wuSess.CreateUpdateSearcher()
+        $wuTot = [int]$wuSrch.GetTotalHistoryCount()
+        $wuFetch = [math]::Min($wuTot, 1000)
+        $wuItems = $(if ($wuFetch -gt 0) { @($wuSrch.QueryHistory(0, $wuFetch)) } else { @() })
+        foreach ($wh in $wuItems) {
+            if ($null -eq $wh) { continue }
+            $title = ([string](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Title' -DefaultValue '')).Trim()
+            if ([string]::IsNullOrWhiteSpace($title)) { continue }
+            $rawDt = Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Date' -DefaultValue $null
+            $dt = $null
+            if ($null -ne $rawDt) {
+                try { $dt = [datetime]::SpecifyKind([datetime]$rawDt, [System.DateTimeKind]::Utc).ToLocalTime() } catch { $dt = $null }
+            }
+            $kind = Get-UpdateKind -Title $title
+            $rc = [int](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'ResultCode' -DefaultValue 0)
+            if ($kind -eq 'Defender' -and $rc -eq 2) {
+                # Daily definition updates would bury everything else; count them instead
+                $defenderCount++
+                if ($null -ne $dt -and ($null -eq $defenderLast -or $dt -gt $defenderLast)) { $defenderLast = $dt }
+                continue
+            }
+            $op = [int](Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'Operation' -DefaultValue 1)
+            $hr = Get-ToolkitSafeProperty -InputObject $wh -PropertyName 'HResult' -DefaultValue 0
+            $hrText = ''
+            try { if ([int64]$hr -ne 0) { $hrText = '0x' + ([int64]$hr -band [int64]4294967295).ToString('X8') } } catch { $hrText = [string]$hr }
+            $kb = $(if ($title -match '(KB\d{6,8})') { $Matches[1].ToUpperInvariant() } else { '' })
+            $bld = $(if ($title -match '\((\d{5}\.\d{1,6})\)') { $Matches[1] } else { '' })
+            if (-not [string]::IsNullOrEmpty($kb)) { [void]$kbSeen.Add($kb) }
+            $updates.Add([PSCustomObject]@{
+                Date      = $dt
+                DateText  = $(if ($null -ne $dt) { $dt.ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
+                Kind      = $kind
+                KB        = $kb
+                Build     = $bld
+                Operation = $(if ($op -eq 2) { 'Uninstall' } else { 'Install' })
+                Result    = $(if ($resultNames.ContainsKey($rc)) { $resultNames[$rc] } else { [string]$rc })
+                HResult   = $hrText
+                Source    = 'WindowsUpdate'
+                Title     = $title
+            })
+        }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('Windows Update history (COM) unavailable: ' + $_.Exception.Message) }
+    } finally {
+        if ($null -ne $wuSrch) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wuSrch) } catch {} }
+        if ($null -ne $wuSess) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wuSess) } catch {} }
+    }
+
+    # 3. KBs installed outside Windows Update (Get-HotFix, CIM fallback); only KBs not already listed
+    [object[]]$hotfixes = @()
+    try {
+        $hotfixes = @(Get-HotFix -ErrorAction Stop)
+    } catch {
+        try { $hotfixes = @(Get-CimInstance -ClassName Win32_QuickFixEngineering -ErrorAction Stop) } catch {
+            if ($null -ne $Notes) { $Notes.Add('Installed hotfix list unavailable: ' + $_.Exception.Message) }
+        }
+    }
+    foreach ($hf in $hotfixes) {
+        $kb = ([string](Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'HotFixID' -DefaultValue '')).Trim().ToUpperInvariant()
+        if ([string]::IsNullOrEmpty($kb) -or -not $kbSeen.Add($kb)) { continue }
+        $dt = $null
+        $raw = $null
+        try { $raw = Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'InstalledOn' -DefaultValue $null } catch { $raw = $null }
+        if ($null -ne $raw -and -not [string]::IsNullOrWhiteSpace([string]$raw)) { try { $dt = [datetime]$raw } catch { $dt = $null } }
+        $desc = [string](Get-ToolkitSafeProperty -InputObject $hf -PropertyName 'Description' -DefaultValue '')
+        $updates.Add([PSCustomObject]@{
+            Date      = $dt
+            DateText  = $(if ($null -ne $dt) { $dt.ToString('yyyy-MM-dd') } else { 'Unknown' })
+            Kind      = $(if ($desc -match '(?i)Security') { 'Quality' } else { 'Other' })
+            KB        = $kb
+            Build     = ''
+            Operation = 'Install'
+            Result    = 'Installed'
+            HResult   = ''
+            Source    = 'HotFix'
+            Title     = ($kb + ' (' + $desc + ')')
+        })
+    }
+
+    # 4. Packages added by DISM / WUSA / other servicing clients (Setup log, event 2), newest 300
+    try {
+        [object[]]$svcEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Setup'; ProviderName = 'Microsoft-Windows-Servicing'; Id = 2 } -MaxEvents 300 -ErrorAction Stop)
+        foreach ($ev in $svcEvents) {
+            $msg = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
+            $kb = ''
+            if ($msg -match '(KB\d{6,8})') { $kb = $Matches[1].ToUpperInvariant() }
+            if ([string]::IsNullOrEmpty($kb)) {
+                foreach ($pv in @(Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Properties' -DefaultValue @())) {
+                    $v = [string](Get-ToolkitSafeProperty -InputObject $pv -PropertyName 'Value' -DefaultValue '')
+                    if ($v -match '^(KB\d{6,8})') { $kb = $Matches[1].ToUpperInvariant(); break }
+                }
+            }
+            if ([string]::IsNullOrEmpty($kb) -or -not $kbSeen.Add($kb)) { continue }
+            $dt = Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue $null
+            $updates.Add([PSCustomObject]@{
+                Date      = $dt
+                DateText  = $(if ($null -ne $dt) { ([datetime]$dt).ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
+                Kind      = 'Package'
+                KB        = $kb
+                Build     = ''
+                Operation = 'Install'
+                Result    = 'Installed'
+                HResult   = ''
+                Source    = 'ServicingLog'
+                Title     = ($kb + ' (package added by a servicing client such as DISM or WUSA)')
+            })
+        }
+    } catch {
+        if ([string]$_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*' -and $null -ne $Notes) { $Notes.Add('Setup log servicing events unavailable: ' + $_.Exception.Message) }
+    }
+
+    # 5. Driver installs / updates (UserPnp 20001); named EventData fields are read from the event XML
+    try {
+        $drvFilter = @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-UserPnp'; Id = 20001 }
+        if (-not $script:CurrentAllTime) { $drvFilter['StartTime'] = $Since }
+        [object[]]$drvEvents = @(Get-WinEvent -FilterHashtable $drvFilter -MaxEvents 500 -ErrorAction Stop)
+        foreach ($ev in $drvEvents) {
+            $data = @{}
+            try {
+                $xml = [xml]$ev.ToXml()
+                foreach ($d in @($xml.Event.EventData.Data)) {
+                    if ($null -ne $d -and $null -ne $d.Attributes['Name']) { $data[[string]$d.Attributes['Name'].Value] = [string]$d.InnerText }
+                }
+            } catch {}
+            $dt = Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue $null
+            $status = $(if ($data.ContainsKey('Status')) { $data['Status'] } else { '' })
+            $drivers.Add([PSCustomObject]@{
+                Date        = $dt
+                DateText    = $(if ($null -ne $dt) { ([datetime]$dt).ToString('yyyy-MM-dd HH:mm') } else { 'Unknown' })
+                Driver      = $(if ($data.ContainsKey('DriverName')) { $data['DriverName'] } else { '' })
+                Version     = $(if ($data.ContainsKey('DriverVersion')) { $data['DriverVersion'] } else { '' })
+                Provider    = $(if ($data.ContainsKey('DriverProvider')) { $data['DriverProvider'] } else { '' })
+                Device      = $(if ($data.ContainsKey('DeviceInstanceID')) { $data['DeviceInstanceID'] } else { '' })
+                Status      = $status
+                Succeeded   = ([string]::IsNullOrEmpty($status) -or $status -match '^(0|0x0+)$')
+                Message     = (Format-EventMessage -EventRecord $ev -MaxLength 300)
+            })
+        }
+    } catch {
+        if ([string]$_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*' -and $null -ne $Notes) { $Notes.Add('Driver install events (UserPnp 20001) unavailable: ' + $_.Exception.Message) }
+    }
+
+    [object[]]$updSorted = @($updates | Sort-Object -Property @{ Expression = { if ($null -eq $_.Date) { [datetime]::MinValue } else { [datetime]$_.Date } }; Descending = $true })
+    [object[]]$featSorted = @($features | Sort-Object -Property Date -Descending)
+    [object[]]$drvSorted = @($drivers | Sort-Object -Property Date -Descending)
+
+    $lastQuality = $updSorted | Where-Object { $_.Kind -in @('Quality', 'QualityPreview') -and $_.Operation -eq 'Install' -and $_.Result -in @('Succeeded', 'SucceededWithErrors', 'Installed') } | Select-Object -First 1
+    $lastFeature = $featSorted | Where-Object { $_.Kind -eq 'FeatureUpdate' } | Select-Object -First 1
+    $lastFeatureWu = $updSorted | Where-Object { $_.Kind -eq 'FeatureUpdate' -and $_.Result -in @('Succeeded', 'SucceededWithErrors') } | Select-Object -First 1
+    [object[]]$failedInWindow = @($updSorted | Where-Object { $_.Result -in @('Failed', 'Aborted') -and $null -ne $_.Date -and ($script:CurrentAllTime -or [datetime]$_.Date -ge $Since) })
+    [object[]]$uninstalls = @($updSorted | Where-Object { $_.Operation -eq 'Uninstall' })
+
+    return [PSCustomObject]@{
+        CurrentOs          = $current
+        FeatureHistory     = $featSorted
+        Updates            = $updSorted
+        Drivers            = $drvSorted
+        LastQuality        = $lastQuality
+        LastFeature        = $lastFeature
+        LastFeatureWu      = $lastFeatureWu
+        FailedInWindow     = $failedInWindow
+        Uninstalls         = $uninstalls
+        DefenderCount      = $defenderCount
+        DefenderLast       = $defenderLast
+    }
+}
+
+function Get-ChangeCorrelation {
+    # Pairs each problem signature that STARTED inside the lookback window with the
+    # updates / driver installs made in the 72 hours before its first occurrence, and
+    # compares the daily error rate before and after each recent update. This is a
+    # time-proximity hint for the technician, not proof of cause.
+    param(
+        [Parameter(Mandatory = $false)]
+        [object[]]$Events = @(),
+        [Parameter(Mandatory = $true)]
+        $Timeline,
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since
+    )
+    $changes = [System.Collections.Generic.List[object]]::new()
+    foreach ($f in @($Timeline.FeatureHistory)) {
+        if ($null -eq $f -or $null -eq $f.Date -or $f.Kind -eq 'OriginalInstall') { continue }
+        $changes.Add([PSCustomObject]@{ Date = [datetime]$f.Date; Kind = $f.Kind; Label = ('Windows ' + $f.ToVersion + ' (build ' + $f.ToBuild + ')' + $(if ($f.FromVersion) { ' from ' + $f.FromVersion } else { '' })) })
+    }
+    foreach ($u in @($Timeline.Updates)) {
+        if ($null -eq $u -or $null -eq $u.Date) { continue }
+        if ($u.Kind -in @('MSRT', 'Edge', 'Other') -or $u.Result -in @('Failed', 'Aborted', 'NotStarted', 'InProgress')) { continue }
+        $lbl = $(if ($u.KB) { $u.KB + ' ' } else { '' }) + $u.Kind + $(if ($u.Operation -eq 'Uninstall') { ' (uninstalled)' } else { '' })
+        if ($u.Source -eq 'WindowsUpdate') { $lbl = $u.Title }
+        $changes.Add([PSCustomObject]@{ Date = [datetime]$u.Date; Kind = $u.Kind; Label = $lbl })
+    }
+    foreach ($d in @($Timeline.Drivers)) {
+        if ($null -eq $d -or $null -eq $d.Date -or -not $d.Succeeded) { continue }
+        $changes.Add([PSCustomObject]@{ Date = [datetime]$d.Date; Kind = 'DriverInstall'; Label = ('Driver ' + $d.Driver + $(if ($d.Version) { ' ' + $d.Version } else { '' }) + $(if ($d.Provider) { ' (' + $d.Provider + ')' } else { '' })) })
+    }
+
+    # Parse event times once
+    $parsed = [System.Collections.Generic.List[object]]::new()
+    foreach ($ev in @($Events)) {
+        if ($null -eq $ev) { continue }
+        $dt = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact([string]$ev.TimeCreated, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dt)) { continue }
+        $parsed.Add([PSCustomObject]@{ Time = $dt; Ev = $ev })
+    }
+    $windowStart = $Since
+    if ($script:CurrentAllTime -or $windowStart -eq [datetime]::MinValue) {
+        $windowStart = $(if ((Get-ToolkitItemCount $parsed) -gt 0) { [datetime](@($parsed | Sort-Object -Property Time)[0].Time) } else { (Get-Date) })
+    }
+
+    $onsets = [System.Collections.Generic.List[object]]::new()
+    foreach ($grp in @($parsed | Group-Object -Property { [string]$_.Ev.LogName + '|' + [string]$_.Ev.ProviderName + '|' + [string]$_.Ev.EventId })) {
+        [object[]]$items = @($grp.Group | Sort-Object -Property Time)
+        $first = $items[0]
+        $score = [int](($items | ForEach-Object { [int]$_.Ev.ImportanceScore } | Measure-Object -Maximum).Maximum)
+        if ($score -lt 3) { continue }
+        $startedInWindow = (($first.Time - $windowStart).TotalHours -ge 24)
+        # Start from an empty array: @($null) would count as one "nearby change"
+        [object[]]$nearest = @()
+        if ($startedInWindow) {
+            $nearest = @($changes | Where-Object { $_.Date -le $first.Time -and ($first.Time - $_.Date).TotalHours -le 72 } | Sort-Object -Property Date -Descending | Select-Object -First 3)
+        }
+        $onsets.Add([PSCustomObject]@{
+            Signature       = ([string]$first.Ev.LogName + ' | ' + [string]$first.Ev.ProviderName + ' | ID ' + [string]$first.Ev.EventId)
+            Rating          = [string]$first.Ev.ImportanceRating
+            Score           = $score
+            Count           = (Get-ToolkitItemCount $items)
+            FirstSeen       = $first.Time
+            StartedInWindow = $startedInWindow
+            NearbyChanges   = $nearest
+        })
+    }
+    [object[]]$linked = @($onsets | Where-Object { (Get-ToolkitItemCount $_.NearbyChanges) -gt 0 } | Sort-Object -Property @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Count'; Descending = $true })
+
+    # Before / after daily Critical+Error rates around each change inside the window (at least 1 day each side)
+    $now = Get-Date
+    $rates = [System.Collections.Generic.List[object]]::new()
+    [object[]]$errTimes = @($parsed | Where-Object { [string]$_.Ev.Level -in @('Critical', 'Error') } | ForEach-Object { $_.Time })
+    foreach ($c in @($changes | Where-Object { $_.Kind -in @('FeatureUpdate', 'Quality', 'QualityPreview', 'InPlaceRepairOrReinstall') } | Sort-Object -Property Date -Descending | Select-Object -First 6)) {
+        $beforeDays = ($c.Date - $windowStart).TotalDays
+        $afterDays = ($now - $c.Date).TotalDays
+        if ($beforeDays -lt 1 -or $afterDays -lt 1) { continue }
+        $nb = @($errTimes | Where-Object { $_ -ge $windowStart -and $_ -lt $c.Date }).Count
+        $na = @($errTimes | Where-Object { $_ -ge $c.Date }).Count
+        $rates.Add([PSCustomObject]@{
+            Change       = $c.Label
+            Date         = $c.Date
+            BeforePerDay = [math]::Round($nb / $beforeDays, 1)
+            AfterPerDay  = [math]::Round($na / $afterDays, 1)
+            BeforeDays   = [math]::Round($beforeDays, 1)
+            AfterDays    = [math]::Round($afterDays, 1)
+        })
+    }
+
+    return [PSCustomObject]@{
+        Linked      = $linked
+        Onsets      = @($onsets.ToArray())
+        Rates       = @($rates.ToArray())
+        WindowStart = $windowStart
+    }
+}
+
+# ============================================================================
+# MODULE 6: PORTABLE .EVTX EXPORTS (WEVTUTIL EPL + WEVTUTIL AL / LOCALEMETADATA)
+# ============================================================================
+function Export-PortableEvtxLogs {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$EvtxDir,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    Enter-EvdStep -Label 'Exporting portable .evtx event logs (wevtutil epl + al)'
+    [void](New-Item -ItemType Directory -Path $EvtxDir -Force)
+
+    $wevtutil = Join-Path $env:SystemRoot 'System32\wevtutil.exe'
+    $channels = @(
+        'System',
+        'Application',
+        'Setup',
+        'Microsoft-Windows-WindowsUpdateClient/Operational',
+        'Microsoft-Windows-Ntfs/Operational',
+        'Microsoft-Windows-Diagnostics-Performance/Operational',
+        'Microsoft-Windows-DriverFrameworks-UserMode/Operational'
+    )
+
+    $manifest = [System.Collections.Generic.List[object]]::new()
+    $idx = 0
+    $totalCh = Get-ToolkitItemCount $channels
+    foreach ($ch in $channels) {
+        $idx++
+        Write-ToolkitActivityStatus -Text ('Exporting ' + $ch + ' (' + $idx + ' of ' + $totalCh + ')')
+
+        $safeName = ($ch -replace '[\\/:\*\?"<>\|]', '_')
+        $outEvtx = Join-Path $EvtxDir ($safeName + '.evtx')
+
+        $glRes = Invoke-ToolkitNativeCommand -FilePath $wevtutil -Arguments @('gl', $ch)
+        if ($glRes.ExitCode -ne 0) {
+            Write-Host ('  - [SKIP] ' + $ch + ' (channel not present on this OS edition)') -ForegroundColor DarkGray
+            $manifest.Add([PSCustomObject]@{ Channel = $ch; Enabled = 'NotPresent'; ExportExitCode = $glRes.ExitCode; ArchiveExitCode = ''; SizeMB = 0; Status = 'Skipped-NotPresent' })
+            continue
+        }
+
+        [object[]]$enabledLine = @($glRes.Output | Where-Object { $_ -match '^\s*enabled\s*:' } | Select-Object -First 1)
+        $isEnabled = $(if ((Get-ToolkitItemCount $enabledLine) -gt 0) { (([string]$enabledLine[0] -split ':', 2)[1]).Trim() } else { 'Unknown' })
+
+        $eplRes = Invoke-ToolkitNativeCommand -FilePath $wevtutil -Arguments @('epl', $ch, $outEvtx, '/ow:true')
+        if ($eplRes.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $outEvtx)) {
+            $errText = ($eplRes.Output -join ' ').Trim()
+            $failStatus = $(if ($isEnabled -eq 'false') { 'Skipped-Disabled' } else { 'ExportFailed' })
+            if ($failStatus -eq 'Skipped-Disabled') {
+                Write-Host ('  - [SKIP] ' + $ch + ' (channel disabled and has no active log file)') -ForegroundColor DarkGray
+            } else {
+                Write-Host ('  - [WARN] Failed to export ' + $ch + ' (exit ' + $eplRes.ExitCode + ')') -ForegroundColor Yellow
+                if ($null -ne $Notes) { $Notes.Add("wevtutil epl failed for $ch (exit $($eplRes.ExitCode)): $errText") }
+            }
+            $manifest.Add([PSCustomObject]@{ Channel = $ch; Enabled = $isEnabled; ExportExitCode = $eplRes.ExitCode; ArchiveExitCode = ''; SizeMB = 0; Status = $failStatus })
+            continue
+        }
+
+        $alRes = Invoke-ToolkitNativeCommand -FilePath $wevtutil -Arguments @('al', $outEvtx)
+        $sizeMB = [math]::Round(((Get-Item -LiteralPath $outEvtx).Length) / 1MB, 2)
+        if ($alRes.ExitCode -eq 0) {
+            Write-Host ('  - [OK]   ' + $ch + ' (' + $sizeMB + ' MB, Enabled=' + $isEnabled + ', LocaleMetaData archived)') -ForegroundColor Green
+            $status = 'ExportedAndArchived'
+        } else {
+            $alErr = ($alRes.Output -join ' ').Trim()
+            Write-Host ('  - [WARN] ' + $ch + ' exported (' + $sizeMB + ' MB), but wevtutil al exited ' + $alRes.ExitCode) -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add("wevtutil al warning for $ch (exit $($alRes.ExitCode)): $alErr") }
+            $status = 'ExportedWithoutArchive'
+        }
+
+        $manifest.Add([PSCustomObject]@{
+            Channel = $ch; Enabled = $isEnabled; ExportExitCode = $eplRes.ExitCode; ArchiveExitCode = $alRes.ExitCode; SizeMB = $sizeMB; Status = $status
+        })
+    }
+
+    $manifestPath = Join-Path $EvtxDir 'evtx_export_manifest.csv'
+    $manifest | Export-Csv -LiteralPath $manifestPath -NoTypeInformation -Encoding UTF8
+    Write-Host ''
+    return @($manifest.ToArray())
+}
+
+# ============================================================================
+# MODULE 7: COMPANION DIAGNOSTICS (STORAGE, RELIABILITY, PNP, WINRE, SECURE BOOT, DUMPS, DRIVERS, PROGRAMS)
+# ============================================================================
+function Read-SharedLogTail {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourcePath,
+        [Parameter(Mandatory = $false)]
+        [string]$DestPath = '',
+        [Parameter(Mandatory = $false)]
+        [string]$ContainsFilter = '',
+        [Parameter(Mandatory = $false)]
+        [int]$TailLines = 500
+    )
+    if (-not (Test-Path -LiteralPath $SourcePath)) {
+        return [PSCustomObject]@{ Found = $false; LinesWritten = 0; Note = 'File not found'; Lines = @() }
+    }
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    $hasFilter = (-not [string]::IsNullOrEmpty($ContainsFilter))
+    $fs = $null
+    $sr = $null
+    try {
+        $shareFlags = [System.IO.FileShare]([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+        $fs = New-Object System.IO.FileStream($SourcePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $shareFlags)
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+        while (-not $sr.EndOfStream) {
+            $line = $sr.ReadLine()
+            if ($hasFilter -and ($line.IndexOf($ContainsFilter, [System.StringComparison]::Ordinal) -lt 0)) { continue }
+            if ($queue.Count -ge $TailLines) { [void]$queue.Dequeue() }
+            $queue.Enqueue($line)
+        }
+        [string[]]$outArr = @($queue.ToArray())
+        if (-not [string]::IsNullOrWhiteSpace($DestPath)) {
+            [System.IO.File]::WriteAllLines($DestPath, $outArr, [System.Text.Encoding]::UTF8)
+        }
+        return [PSCustomObject]@{ Found = $true; LinesWritten = (Get-ToolkitItemCount $outArr); Note = 'OK'; Lines = $outArr }
+    } catch {
+        return [PSCustomObject]@{ Found = $true; LinesWritten = 0; Note = $_.Exception.Message; Lines = @() }
+    } finally {
+        if ($null -ne $sr) { $sr.Dispose() }
+        if ($null -ne $fs) { $fs.Dispose() }
+    }
+}
+
+function Export-CompanionDiagnostics {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$CompDir = '',
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since,
+        [Parameter(Mandatory = $true)]
+        $HostInfo,
+        [Parameter(Mandatory = $false)]
+        $UpdateTimeline = $null,
+        [Parameter(Mandatory = $false)]
+        [bool]$ExportFiles = $true,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $doWrite = ($ExportFiles -and (-not [string]::IsNullOrWhiteSpace($CompDir)))
+    Enter-EvdStep -Label 'Collecting storage, reliability, device, WinRE, Secure Boot, dump, driver and program data'
+    if ($doWrite) { [void](New-Item -ItemType Directory -Path $CompDir -Force) }
+
+    $writeCsvOrHeader = {
+        param([string]$FileName, [object[]]$Rows, [string]$HeaderLine)
+        if (-not $doWrite) { return }
+        $targetPath = Join-Path $CompDir $FileName
+        if ((Get-ToolkitItemCount $Rows) -gt 0) {
+            $Rows | Export-Csv -LiteralPath $targetPath -NoTypeInformation -Encoding UTF8
+        } else {
+            [System.IO.File]::WriteAllText($targetPath, ($HeaderLine + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
+        }
+    }
+
+    # 1. Storage Reliability Counters (with Win32_DiskDrive fallback)
+    Write-ToolkitActivityStatus -Text 'Storage Reliability Counters (with Win32_DiskDrive fallback)'
+    $storageRows = [System.Collections.Generic.List[object]]::new()
+    $storageCollected = $false
+    $hasStorageCmdlets = ($null -ne (Get-Command -Name 'Get-PhysicalDisk' -ErrorAction SilentlyContinue)) -and ($null -ne (Get-Command -Name 'Get-StorageReliabilityCounter' -ErrorAction SilentlyContinue))
+    if ($hasStorageCmdlets) {
+        try {
+            [object[]]$disks = @(Get-PhysicalDisk -ErrorAction Stop)
+            foreach ($d in $disks) {
+                $rc = $null
+                $rcStatus = 'OK'
+                try { $rc = $d | Get-StorageReliabilityCounter -ErrorAction Stop } catch { $rcStatus = 'UnsupportedOrVirtual' }
+                $sizeBytes = [double](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'Size' -DefaultValue 0)
+                $storageRows.Add([PSCustomObject]@{
+                    DeviceId                = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'DeviceId' -DefaultValue '')
+                    FriendlyName            = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'FriendlyName' -DefaultValue '')
+                    MediaType               = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'MediaType' -DefaultValue '')
+                    BusType                 = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'BusType' -DefaultValue '')
+                    HealthStatus            = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'HealthStatus' -DefaultValue '')
+                    OperationalStatus       = [string]((Get-ToolkitSafeProperty -InputObject $d -PropertyName 'OperationalStatus' -DefaultValue '') -join ';')
+                    SizeGB                  = [math]::Round($sizeBytes / 1GB, 2)
+                    CounterStatus           = $rcStatus
+                    Temperature             = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'Temperature' -DefaultValue '')
+                    TemperatureMax          = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'TemperatureMax' -DefaultValue '')
+                    Wear                    = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'Wear' -DefaultValue '')
+                    PowerOnHours            = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'PowerOnHours' -DefaultValue '')
+                    ReadErrorsTotal         = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'ReadErrorsTotal' -DefaultValue '')
+                    ReadErrorsUncorrected   = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'ReadErrorsUncorrected' -DefaultValue '')
+                    WriteErrorsTotal        = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'WriteErrorsTotal' -DefaultValue '')
+                    WriteErrorsUncorrected  = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'WriteErrorsUncorrected' -DefaultValue '')
+                    ReadLatencyMax          = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'ReadLatencyMax' -DefaultValue '')
+                    WriteLatencyMax         = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'WriteLatencyMax' -DefaultValue '')
+                    FlushLatencyMax         = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'FlushLatencyMax' -DefaultValue '')
+                    StartStopCycleCount     = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'StartStopCycleCount' -DefaultValue '')
+                    LoadUnloadCycleCount    = (Get-ToolkitSafeProperty -InputObject $rc -PropertyName 'LoadUnloadCycleCount' -DefaultValue '')
+                })
+            }
+            if ((Get-ToolkitItemCount $storageRows) -gt 0) {
+                $storageCollected = $true
+                Write-Host ('  - [OK]   Storage Reliability Counters : ' + (Get-ToolkitItemCount $storageRows) + ' physical disk(s) inspected') -ForegroundColor Green
+            }
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('Get-PhysicalDisk / Get-StorageReliabilityCounter fell back to Win32_DiskDrive: ' + $_.Exception.Message) }
+        }
+    }
+    if (-not $storageCollected) {
+        try {
+            [object[]]$cimDisks = @(Get-CimInstance -ClassName Win32_DiskDrive -ErrorAction Stop)
+            foreach ($cd in $cimDisks) {
+                $cSize = [double](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'Size' -DefaultValue 0)
+                $storageRows.Add([PSCustomObject]@{
+                    DeviceId                = [string](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'Index' -DefaultValue '')
+                    FriendlyName            = [string](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'Model' -DefaultValue '')
+                    MediaType               = [string](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'MediaType' -DefaultValue '')
+                    BusType                 = [string](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'InterfaceType' -DefaultValue '')
+                    HealthStatus            = [string](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'Status' -DefaultValue '')
+                    OperationalStatus       = [string](Get-ToolkitSafeProperty -InputObject $cd -PropertyName 'Status' -DefaultValue '')
+                    SizeGB                  = [math]::Round($cSize / 1GB, 2)
+                    CounterStatus           = 'CimWin32DiskDriveFallback'
+                    Temperature             = ''; TemperatureMax = ''; Wear = ''; PowerOnHours = ''
+                    ReadErrorsTotal         = ''; ReadErrorsUncorrected = ''; WriteErrorsTotal = ''; WriteErrorsUncorrected = ''
+                    ReadLatencyMax          = ''; WriteLatencyMax = ''; FlushLatencyMax = ''; StartStopCycleCount = ''; LoadUnloadCycleCount = ''
+                })
+            }
+            Write-Host ('  - [INFO] Storage Reliability Counters : ' + (Get-ToolkitItemCount $storageRows) + ' disk(s) via Win32_DiskDrive fallback') -ForegroundColor Cyan
+        } catch {
+            Write-Host ('  - [WARN] Storage Reliability Counters : ' + $_.Exception.Message) -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('Win32_DiskDrive fallback error: ' + $_.Exception.Message) }
+        }
+    }
+    & $writeCsvOrHeader 'storage_reliability_counters.csv' @($storageRows.ToArray()) '"DeviceId","FriendlyName","MediaType","BusType","HealthStatus","OperationalStatus","SizeGB","CounterStatus","Temperature","TemperatureMax","Wear","PowerOnHours","ReadErrorsTotal","ReadErrorsUncorrected","WriteErrorsTotal","WriteErrorsUncorrected","ReadLatencyMax","WriteLatencyMax","FlushLatencyMax","StartStopCycleCount","LoadUnloadCycleCount"'
+
+    # 2. Win32_ReliabilityRecords (Server-safe: RAC is disabled by default on Windows Server)
+    Write-ToolkitActivityStatus -Text 'Win32_ReliabilityRecords (Server-safe: RAC is disabled by default on Windows Server)'
+    $racRows = [System.Collections.Generic.List[object]]::new()
+    try {
+        [object[]]$racRaw = @(Get-CimInstance -ClassName Win32_ReliabilityRecords -ErrorAction Stop)
+        foreach ($r in $racRaw) {
+            $tg = Get-ToolkitSafeProperty -InputObject $r -PropertyName 'TimeGenerated' -DefaultValue $null
+            $tgFormatted = ''
+            if ($null -ne $tg) {
+                try {
+                    $tgDt = [datetime]$tg
+                    if ((-not $script:CurrentAllTime) -and ($tgDt -lt $Since)) { continue }
+                    $tgFormatted = $tgDt.ToString('yyyy-MM-dd HH:mm:ss')
+                } catch {
+                    $tgFormatted = [string]$tg
+                }
+            }
+            $racRows.Add([PSCustomObject]@{
+                TimeGenerated = $tgFormatted
+                SourceName    = [string](Get-ToolkitSafeProperty -InputObject $r -PropertyName 'SourceName' -DefaultValue '')
+                ProductName   = [string](Get-ToolkitSafeProperty -InputObject $r -PropertyName 'ProductName' -DefaultValue '')
+                EventId       = [string](Get-ToolkitSafeProperty -InputObject $r -PropertyName 'EventIdentifier' -DefaultValue '')
+                Message       = (([string](Get-ToolkitSafeProperty -InputObject $r -PropertyName 'Message' -DefaultValue '')) -replace '\r?\n', ' ').Trim()
+            })
+        }
+        if ($HostInfo.IsServer -and (Get-ToolkitItemCount $racRows) -eq 0) {
+            Write-Host '  - [INFO] Win32_ReliabilityRecords     : 0 records (RAC disabled by default on Windows Server)' -ForegroundColor DarkGray
+            if ($null -ne $Notes) { $Notes.Add('Win32_ReliabilityRecords returned 0 records (normal on Windows Server where RAC is disabled by default).') }
+        } else {
+            Write-Host ('  - [OK]   Win32_ReliabilityRecords     : ' + (Get-ToolkitItemCount $racRows) + ' record(s) in lookback window') -ForegroundColor Green
+        }
+    } catch {
+        if ($HostInfo.IsServer) {
+            Write-Host '  - [INFO] Win32_ReliabilityRecords     : Not populated on Windows Server (normal)' -ForegroundColor DarkGray
+            if ($null -ne $Notes) { $Notes.Add('Win32_ReliabilityRecords unavailable on Windows Server (expected unless RAC is enabled).') }
+        } else {
+            Write-Host ('  - [WARN] Win32_ReliabilityRecords     : ' + $_.Exception.Message) -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('Win32_ReliabilityRecords query error: ' + $_.Exception.Message) }
+        }
+    }
+    [object[]]$racSorted = @($racRows | Sort-Object -Property TimeGenerated -Descending)
+    & $writeCsvOrHeader 'reliability_records.csv' $racSorted '"TimeGenerated","SourceName","ProductName","EventId","Message"'
+
+    # 3. PnP Device Errors (Get-PnpDevice + Win32_PnPEntity fallback)
+    Write-ToolkitActivityStatus -Text 'PnP Device Errors (Get-PnpDevice + Win32_PnPEntity fallback)'
+    $pnpRows = [System.Collections.Generic.List[object]]::new()
+    $hasPnpCmdlet = ($null -ne (Get-Command -Name 'Get-PnpDevice' -ErrorAction SilentlyContinue))
+    $pnpCollected = $false
+    if ($hasPnpCmdlet) {
+        try {
+            [object[]]$pnpErrs = @(Get-PnpDevice -Status @('Error', 'Degraded') -ErrorAction Stop)
+            foreach ($dev in $pnpErrs) {
+                $pnpRows.Add([PSCustomObject]@{
+                    Status       = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Status' -DefaultValue '')
+                    Class        = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Class' -DefaultValue '')
+                    FriendlyName = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'FriendlyName' -DefaultValue '')
+                    InstanceId   = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'InstanceId' -DefaultValue '')
+                    ProblemCode  = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Problem' -DefaultValue '')
+                    Present      = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Present' -DefaultValue '')
+                })
+            }
+            $pnpCollected = $true
+        } catch {
+            if ([string]$_.FullyQualifiedErrorId -like '*CmdletizationQuery_NotFound*' -or $_.Exception.Message -like '*No MSFT_PnpDevice objects found*') {
+                $pnpCollected = $true
+            } else {
+                if ($null -ne $Notes) { $Notes.Add('Get-PnpDevice fell back to Win32_PnPEntity: ' + $_.Exception.Message) }
+            }
+        }
+    }
+    if (-not $pnpCollected) {
+        try {
+            [object[]]$cimDevs = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' -ErrorAction Stop)
+            foreach ($dev in $cimDevs) {
+                $pnpRows.Add([PSCustomObject]@{
+                    Status       = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Status' -DefaultValue 'Error')
+                    Class        = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'PNPClass' -DefaultValue '')
+                    FriendlyName = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Name' -DefaultValue '')
+                    InstanceId   = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'DeviceID' -DefaultValue '')
+                    ProblemCode  = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'ConfigManagerErrorCode' -DefaultValue '')
+                    Present      = [string](Get-ToolkitSafeProperty -InputObject $dev -PropertyName 'Present' -DefaultValue '')
+                })
+            }
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('Win32_PnPEntity fallback error: ' + $_.Exception.Message) }
+        }
+    }
+    $pnpCount = Get-ToolkitItemCount $pnpRows
+    Write-Host ('  - [' + $(if ($pnpCount -gt 0) { 'WARN' } else { 'OK' }) + ']   PnP Devices in Error/Degraded: ' + $pnpCount) -ForegroundColor $(if ($pnpCount -gt 0) { 'Yellow' } else { 'Green' })
+    & $writeCsvOrHeader 'pnp_device_errors.csv' @($pnpRows.ToArray()) '"Status","Class","FriendlyName","InstanceId","ProblemCode","Present"'
+
+    # 4. Windows RE Status (reagentc.exe /info ONLY - zero Wi-Fi credential queries)
+    Write-ToolkitActivityStatus -Text 'Windows RE Status (reagentc.exe /info ONLY - zero Wi-Fi credential queries)'
+    $reagentc = Join-Path $env:SystemRoot 'System32\reagentc.exe'
+    $winreLines = [System.Collections.Generic.List[string]]::new()
+    if (Test-Path -LiteralPath $reagentc) {
+        $winreLines.Add('=== reagentc.exe /info ===')
+        $reInfo = Invoke-ToolkitNativeCommand -FilePath $reagentc -Arguments @('/info')
+        foreach ($l in $reInfo.Output) { $winreLines.Add($l) }
+        if ($ExportFiles -and -not [string]::IsNullOrWhiteSpace($CompDir)) {
+            [System.IO.File]::WriteAllLines((Join-Path $CompDir 'winre_status.txt'), $winreLines.ToArray(), [System.Text.Encoding]::UTF8)
+        }
+        if ($reInfo.ExitCode -eq 0) {
+            Write-Host '  - [OK]   Windows RE Status (reagentc) : WinRE /info captured (zero Wi-Fi credentials queried)' -ForegroundColor Green
+        } else {
+            Write-Host ('  - [INFO] Windows RE Status (reagentc) : /info exited ' + $reInfo.ExitCode) -ForegroundColor DarkGray
+            if ($null -ne $Notes) { $Notes.Add('reagentc /info exited ' + $reInfo.ExitCode) }
+        }
+    } else {
+        $winreLines.Add('reagentc.exe not found on this host.')
+        if ($ExportFiles -and -not [string]::IsNullOrWhiteSpace($CompDir)) {
+            [System.IO.File]::WriteAllLines((Join-Path $CompDir 'winre_status.txt'), $winreLines.ToArray(), [System.Text.Encoding]::UTF8)
+        }
+        Write-Host '  - [INFO] Windows RE Status (reagentc) : reagentc.exe not present' -ForegroundColor DarkGray
+    }
+
+    # 5. Secure Boot 2023 CA Servicing Telemetry
+    Write-ToolkitActivityStatus -Text 'Secure Boot 2023 CA Servicing Telemetry'
+    $sbState = Get-EvdSecureBootState
+    if (-not [string]::IsNullOrEmpty($sbState.ReadError) -and $null -ne $Notes) { $Notes.Add('Secure Boot servicing registry read error: ' + $sbState.ReadError) }
+    $sbEnabled = [string]$sbState.Enabled
+    $sbStatus = $(if ([string]::IsNullOrEmpty($sbState.Status)) { 'NotPresent' } else { [string]$sbState.Status })
+    $sbCapable = [string]$sbState.Capable
+    $sbError = [string]$sbState.ErrorCode
+    $sbErrorEvent = [string]$sbState.ErrorEvent
+    $sbObj = [PSCustomObject]@{
+        UEFISecureBootEnabled    = $sbEnabled
+        UEFICA2023Status         = $sbStatus
+        WindowsUEFICA2023Capable = $sbCapable
+        UEFICA2023Error          = $sbError
+        UEFICA2023ErrorEvent     = $sbErrorEvent
+        Verdict                  = [string]$sbState.Verdict
+        Summary                  = [string]$sbState.Summary
+    }
+    if ($ExportFiles -and -not [string]::IsNullOrWhiteSpace($CompDir)) {
+        @($sbObj) | Export-Csv -LiteralPath (Join-Path $CompDir 'secure_boot_servicing.csv') -NoTypeInformation -Encoding UTF8
+    }
+    $sbTag = $(if ($sbState.NeedsAttention) { '[WARN]' } else { '[OK]  ' })
+    $sbColor = $(if ($sbState.NeedsAttention) { 'Yellow' } else { 'Green' })
+    Write-Host ('  - ' + $sbTag + ' Secure Boot 2023 Servicing   : ' + $sbState.Verdict + ' (Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ')') -ForegroundColor $sbColor
+
+    # 6. Crash Dump Inventory (metadata only)
+    Write-ToolkitActivityStatus -Text 'Crash Dump Inventory (metadata only)'
+    $dumpRows = [System.Collections.Generic.List[object]]::new()
+    $minidumpDir = Join-Path $env:SystemRoot 'Minidump'
+    if (Test-Path -LiteralPath $minidumpDir) {
+        try {
+            [object[]]$dmps = @(Get-ChildItem -LiteralPath $minidumpDir -Filter '*.dmp' -File -Force -ErrorAction Stop)
+            foreach ($f in $dmps) {
+                $dumpRows.Add([PSCustomObject]@{
+                    DumpType      = 'Minidump'
+                    Name          = $f.Name
+                    FullPath      = $f.FullName
+                    SizeMB        = [math]::Round($f.Length / 1MB, 2)
+                    CreationTime  = $f.CreationTime.ToString('yyyy-MM-dd HH:mm:ss')
+                    LastWriteTime = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+                })
+            }
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('Minidump enumeration error: ' + $_.Exception.Message) }
+        }
+    }
+    $memDumpPath = Join-Path $env:SystemRoot 'MEMORY.DMP'
+    if (Test-Path -LiteralPath $memDumpPath) {
+        try {
+            $mf = Get-Item -LiteralPath $memDumpPath -Force -ErrorAction Stop
+            $dumpRows.Add([PSCustomObject]@{
+                DumpType      = 'KernelOrCompleteDump'
+                Name          = $mf.Name
+                FullPath      = $mf.FullName
+                SizeMB        = [math]::Round($mf.Length / 1MB, 2)
+                CreationTime  = $mf.CreationTime.ToString('yyyy-MM-dd HH:mm:ss')
+                LastWriteTime = $mf.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+            })
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('MEMORY.DMP inspection error: ' + $_.Exception.Message) }
+        }
+    }
+    [object[]]$dumpSorted = @($dumpRows | Sort-Object -Property LastWriteTime -Descending)
+    $dumpCount = Get-ToolkitItemCount $dumpSorted
+    Write-Host ('  - [' + $(if ($dumpCount -gt 0) { 'WARN' } else { 'OK' }) + ']   Crash Dump Inventory         : ' + $dumpCount + ' dump file(s) found (metadata only)') -ForegroundColor $(if ($dumpCount -gt 0) { 'Yellow' } else { 'Green' })
+    & $writeCsvOrHeader 'crash_dump_inventory.csv' $dumpSorted '"DumpType","Name","FullPath","SizeMB","CreationTime","LastWriteTime"'
+
+    # 7. CBS.log [SR] tail & dism.log tail
+    Write-ToolkitActivityStatus -Text 'CBS.log [SR] tail & dism.log tail'
+    $cbsSrc = Join-Path $env:SystemRoot 'Logs\CBS\CBS.log'
+    $cbsDst = $(if ($doWrite) { Join-Path $CompDir 'cbs_sr_tail.txt' } else { '' })
+    $cbsRes = Read-SharedLogTail -SourcePath $cbsSrc -DestPath $cbsDst -ContainsFilter '[SR]' -TailLines 500
+    if ($cbsRes.Found -and $cbsRes.Note -eq 'OK') {
+        Write-Host ('  - [OK]   CBS.log [SR] Tail            : ' + $cbsRes.LinesWritten + ' line(s) captured') -ForegroundColor Green
+    } else {
+        Write-Host ('  - [INFO] CBS.log [SR] Tail            : ' + $cbsRes.Note) -ForegroundColor DarkGray
+        if ($null -ne $Notes) { $Notes.Add('CBS.log tail: ' + $cbsRes.Note) }
+    }
+
+    $dismSrc = Join-Path $env:SystemRoot 'Logs\DISM\dism.log'
+    $dismDst = $(if ($doWrite) { Join-Path $CompDir 'dism_log_tail.txt' } else { '' })
+    $dismRes = Read-SharedLogTail -SourcePath $dismSrc -DestPath $dismDst -ContainsFilter '' -TailLines 500
+    if ($dismRes.Found -and $dismRes.Note -eq 'OK') {
+        Write-Host ('  - [OK]   dism.log Tail                : ' + $dismRes.LinesWritten + ' line(s) captured') -ForegroundColor Green
+    } else {
+        Write-Host ('  - [INFO] dism.log Tail                : ' + $dismRes.Note) -ForegroundColor DarkGray
+        if ($null -ne $Notes) { $Notes.Add('dism.log tail: ' + $dismRes.Note) }
+    }
+
+    # 8. Windows Driver Store (pnputil.exe /enum-drivers via Invoke-ToolkitNativeCommand)
+    Write-ToolkitActivityStatus -Text 'Windows Driver Store (pnputil.exe /enum-drivers via Invoke-ToolkitNativeCommand)'
+    $drvStoreRows = [System.Collections.Generic.List[object]]::new()
+    $pnpUtilExe = Join-Path $env:SystemRoot 'System32\pnputil.exe'
+    if (Test-Path -LiteralPath $pnpUtilExe) {
+        $pnpRes = Invoke-ToolkitNativeCommand -FilePath $pnpUtilExe -Arguments @('/enum-drivers')
+        $curDrv = $null
+        foreach ($pl in $pnpRes.Output) {
+            $t = [string]$pl
+            if ($t -match '^\s*Published Name\s*:\s*(.+)$') {
+                if ($null -ne $curDrv) { $drvStoreRows.Add([PSCustomObject]$curDrv) }
+                $curDrv = [ordered]@{ PublishedName = $Matches[1].Trim(); OriginalName = ''; Provider = ''; Class = ''; Version = ''; Signer = '' }
+                continue
+            }
+            if ($null -eq $curDrv) { continue }
+            if ($t -match '^\s*Original Name\s*:\s*(.+)$') { $curDrv['OriginalName'] = $Matches[1].Trim() }
+            elseif ($t -match '^\s*Provider Name\s*:\s*(.+)$') { $curDrv['Provider'] = $Matches[1].Trim() }
+            elseif ($t -match '^\s*Class Name\s*:\s*(.+)$') { $curDrv['Class'] = $Matches[1].Trim() }
+            elseif ($t -match '^\s*Driver Version\s*:\s*(.+)$') { $curDrv['Version'] = $Matches[1].Trim() }
+            elseif ($t -match '^\s*Signer Name\s*:\s*(.+)$') { $curDrv['Signer'] = $Matches[1].Trim() }
+        }
+        if ($null -ne $curDrv) { $drvStoreRows.Add([PSCustomObject]$curDrv) }
+        Write-Host ('  - [OK]   Windows Driver Store (OEM)   : ' + (Get-ToolkitItemCount $drvStoreRows) + ' driver package(s)') -ForegroundColor Green
+    } else {
+        Write-Host '  - [INFO] Windows Driver Store (OEM)   : pnputil.exe not present' -ForegroundColor DarkGray
+    }
+    & $writeCsvOrHeader 'driver_store.csv' @($drvStoreRows.ToArray()) '"PublishedName","OriginalName","Provider","Class","Version","Signer"'
+
+    # 9. Hardware & Signed Driver Versions (Win32_PnPSignedDriver)
+    $signedDrvRows = [System.Collections.Generic.List[object]]::new()
+    try {
+        [object[]]$rawSigned = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction Stop | Where-Object { -not [string]::IsNullOrWhiteSpace([string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'DeviceName' -DefaultValue '')) } | Sort-Object -Property DeviceClass, DeviceName)
+        foreach ($sd in $rawSigned) {
+            $dDate = ''
+            $rawDd = Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'DriverDate' -DefaultValue $null
+            if ($null -ne $rawDd) {
+                try { $dDate = ([datetime]$rawDd).ToString('yyyy-MM-dd') } catch { $dDate = [string]$rawDd }
+            }
+            $signedDrvRows.Add([PSCustomObject]@{
+                Class        = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'DeviceClass' -DefaultValue '')
+                DeviceName   = ([string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'DeviceName' -DefaultValue '')).Trim()
+                Manufacturer = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'Manufacturer' -DefaultValue '')
+                Provider     = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'DriverProviderName' -DefaultValue '')
+                Version      = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'DriverVersion' -DefaultValue '')
+                DriverDate   = $dDate
+                InfName      = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'InfName' -DefaultValue '')
+                IsSigned     = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'IsSigned' -DefaultValue '')
+                Signer       = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'Signer' -DefaultValue '')
+            })
+        }
+        Write-Host ('  - [OK]   Signed Hardware Drivers      : ' + (Get-ToolkitItemCount $signedDrvRows) + ' device(s) catalogued') -ForegroundColor Green
+    } catch {
+        Write-Host ('  - [INFO] Signed Hardware Drivers      : ' + $_.Exception.Message) -ForegroundColor DarkGray
+        if ($null -ne $Notes) { $Notes.Add('Win32_PnPSignedDriver query note: ' + $_.Exception.Message) }
+    }
+    & $writeCsvOrHeader 'hardware_signed_drivers.csv' @($signedDrvRows.ToArray()) '"Class","DeviceName","Manufacturer","Provider","Version","DriverDate","InfName","IsSigned","Signer"'
+
+    # 10. Installed Programs via Registry Uninstall Keys (NEVER Win32_Product!)
+    $progRows = [System.Collections.Generic.List[object]]::new()
+    $progSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($uRoot in @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )) {
+        [object[]]$regItems = @()
+        try { $regItems = @(Get-ItemProperty -Path $uRoot -ErrorAction SilentlyContinue) } catch { continue }
+        foreach ($item in $regItems) {
+            $dn = ([string](Get-ToolkitSafeProperty -InputObject $item -PropertyName 'DisplayName' -DefaultValue '')).Trim()
+            if ([string]::IsNullOrWhiteSpace($dn)) { continue }
+            $dv = ([string](Get-ToolkitSafeProperty -InputObject $item -PropertyName 'DisplayVersion' -DefaultValue '')).Trim()
+            $pb = ([string](Get-ToolkitSafeProperty -InputObject $item -PropertyName 'Publisher' -DefaultValue '')).Trim()
+            $idRaw = ([string](Get-ToolkitSafeProperty -InputObject $item -PropertyName 'InstallDate' -DefaultValue '')).Trim()
+            if ($idRaw -match '^(\d{4})(\d{2})(\d{2})$') { $idRaw = ($Matches[1] + '-' + $Matches[2] + '-' + $Matches[3]) }
+            if (-not $progSeen.Add($dn + '|' + $dv + '|' + $pb)) { continue }
+            $progRows.Add([PSCustomObject]@{ Name = $dn; Version = $dv; Publisher = $pb; InstallDate = $idRaw })
+        }
+    }
+    [object[]]$sortedProgs = @($progRows | Sort-Object -Property Name, Version)
+    Write-Host ('  - [OK]   Installed Programs (Registry): ' + (Get-ToolkitItemCount $sortedProgs) + ' program(s) catalogued') -ForegroundColor Green
+    & $writeCsvOrHeader 'installed_programs.csv' $sortedProgs '"Name","Version","Publisher","InstallDate"'
+
+    # 11. Update & change timeline (collected once in Check 5; written here as spreadsheets)
+    if ($null -ne $UpdateTimeline) {
+        & $writeCsvOrHeader 'update_history.csv' @($UpdateTimeline.Updates | Select-Object DateText, Kind, KB, Build, Operation, Result, HResult, Source, Title) '"DateText","Kind","KB","Build","Operation","Result","HResult","Source","Title"'
+        & $writeCsvOrHeader 'feature_update_history.csv' @($UpdateTimeline.FeatureHistory | Select-Object DateText, Kind, FromVersion, FromBuild, ToVersion, ToBuild, ProductName) '"DateText","Kind","FromVersion","FromBuild","ToVersion","ToBuild","ProductName"'
+        & $writeCsvOrHeader 'driver_install_history.csv' @($UpdateTimeline.Drivers | Select-Object DateText, Driver, Version, Provider, Device, Status, Succeeded) '"DateText","Driver","Version","Provider","Device","Status","Succeeded"'
+        Write-Host ('  - [OK]   Update & Change Timeline     : ' + (Get-ToolkitItemCount $UpdateTimeline.Updates) + ' update(s), ' + (Get-ToolkitItemCount $UpdateTimeline.FeatureHistory) + ' OS version(s), ' + (Get-ToolkitItemCount $UpdateTimeline.Drivers) + ' driver install(s)') -ForegroundColor Green
+    }
+    Write-Host ''
+
+    return [PSCustomObject]@{
+        StorageRows       = @($storageRows.ToArray())
+        RacRows           = $racSorted
+        PnpRows           = @($pnpRows.ToArray())
+        WinReLines        = @($winreLines.ToArray())
+        SecureBoot        = $sbObj
+        DumpRows          = $dumpSorted
+        CbsResult         = $cbsRes
+        DismResult        = $dismRes
+        DriverStoreRows   = @($drvStoreRows.ToArray())
+        SignedDriverRows  = @($signedDrvRows.ToArray())
+        InstalledPrograms = $sortedProgs
+    }
+}
+
+# ============================================================================
+# MODULE 8: AI DIAGNOSTIC REPORT (17 SECTIONS)
+# ============================================================================
+function Write-UnifiedAiDiagnosticReport {
+    param(
+        [Parameter(Mandatory = $true)]
+        $Triage,
+        [Parameter(Mandatory = $true)]
+        $HostInfo,
+        [Parameter(Mandatory = $true)]
+        $SystemProfile,
+        [Parameter(Mandatory = $true)]
+        $CompanionData,
+        [Parameter(Mandatory = $false)]
+        [object[]]$EvtxManifest = @(),
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since,
+        [Parameter(Mandatory = $true)]
+        [int]$LookbackHours,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes,
+        [Parameter(Mandatory = $true)]
+        [string]$PrimaryOutputPath,
+        [Parameter(Mandatory = $false)]
+        [string]$SecondaryOutputPath = ''
+    )
+
+    Enter-EvdStep -Label 'Writing the AI diagnostic report (17 sections)'
+
+    [object[]]$evList = @()
+    if ($null -ne $Triage -and $null -ne $Triage.Events) { $evList = @($Triage.Events) }
+    $statsMap = $(if ($null -ne $Triage -and $null -ne $Triage.Stats) { $Triage.Stats } else { [ordered]@{} })
+    [object[]]$topProvs = $(if ($null -ne $Triage -and $null -ne $Triage.TopProviders) { @($Triage.TopProviders) } else { @() })
+    $suppressedCount = [int](Get-ToolkitSafeProperty -InputObject $Triage -PropertyName 'SuppressedNoiseCount' -DefaultValue 0)
+
+    $critCount = 0; $errCount = 0; $warnCount = 0; $infoCount = 0
+    $p0Count = 0; $p1Count = 0; $p2Count = 0; $p3Count = 0
+    foreach ($evItem in $evList) {
+        $lv = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'Level' -DefaultValue '')
+        if ($lv -match '^(1|Critical|Level 1)$') { $critCount++ }
+        elseif ($lv -match '^(2|Error|Level 2)$') { $errCount++ }
+        elseif ($lv -match '^(3|Warning|Level 3)$') { $warnCount++ }
+        else { $infoCount++ }
+
+        $scVal = [int](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'ImportanceScore' -DefaultValue 2)
+        if ($scVal -ge 5) { $p0Count++ }
+        elseif ($scVal -eq 4) { $p1Count++ }
+        elseif ($scVal -eq 3) { $p2Count++ }
+        else { $p3Count++ }
+    }
+
+    $kpCount = $(if ($statsMap.Contains('CrashPowerEvents')) { [int]$statsMap['CrashPowerEvents'] } else { 0 })
+    $wheaCount = $(if ($statsMap.Contains('WheaPriorityEvents')) { [int]$statsMap['WheaPriorityEvents'] } else { 0 })
+    $storCount = $(if ($statsMap.Contains('StoragePriorityEvents')) { [int]$statsMap['StoragePriorityEvents'] } else { 0 })
+    $appCount = $(if ($statsMap.Contains('AppCrashHangEvents')) { [int]$statsMap['AppCrashHangEvents'] } else { 0 })
+    $wuCount = $(if ($statsMap.Contains('WindowsUpdateWarnErrEvents')) { [int]$statsMap['WindowsUpdateWarnErrEvents'] } else { 0 })
+    $setupCount = $(if ($statsMap.Contains('SetupServicingWarnErrEvents')) { [int]$statsMap['SetupServicingWarnErrEvents'] } else { 0 })
+    $tpmCount = $(if ($statsMap.Contains('TpmWmiEvents')) { [int]$statsMap['TpmWmiEvents'] } else { 0 })
+    $sysErrTotal = $(if ($statsMap.Contains('SystemCriticalErrorTotal')) { [int]$statsMap['SystemCriticalErrorTotal'] } else { 0 })
+    $appErrTotal = $(if ($statsMap.Contains('ApplicationCriticalErrorTotal')) { [int]$statsMap['ApplicationCriticalErrorTotal'] } else { 0 })
+
+    $sbObj = $CompanionData.SecureBoot
+    $sbEnabled = [string](Get-ToolkitSafeProperty -InputObject $sbObj -PropertyName 'UEFISecureBootEnabled' -DefaultValue 'Unknown')
+    $sbStatus = [string](Get-ToolkitSafeProperty -InputObject $sbObj -PropertyName 'UEFICA2023Status' -DefaultValue 'NotPresent')
+    $sbCapable = [string](Get-ToolkitSafeProperty -InputObject $sbObj -PropertyName 'WindowsUEFICA2023Capable' -DefaultValue '')
+    $sbError = [string](Get-ToolkitSafeProperty -InputObject $sbObj -PropertyName 'UEFICA2023Error' -DefaultValue '')
+    $sbErrorEvent = [string](Get-ToolkitSafeProperty -InputObject $sbObj -PropertyName 'UEFICA2023ErrorEvent' -DefaultValue '')
+
+    [object[]]$storageRows = @($CompanionData.StorageRows)
+    [object[]]$pnpRows = @($CompanionData.PnpRows)
+    [object[]]$dumpRows = @($CompanionData.DumpRows)
+    [object[]]$racRows = @($CompanionData.RacRows)
+    $updTl = Get-ToolkitSafeProperty -InputObject $Triage -PropertyName 'UpdateTimeline' -DefaultValue $null
+    $corr = Get-ToolkitSafeProperty -InputObject $Triage -PropertyName 'Correlation' -DefaultValue $null
+    [string[]]$winreLines = @($CompanionData.WinReLines)
+    [object[]]$drvStoreRows = @($CompanionData.DriverStoreRows)
+    [object[]]$signedDrvRows = @($CompanionData.SignedDriverRows)
+    [object[]]$progRows = @($CompanionData.InstalledPrograms)
+
+    # Classify SMART / storage health (one severity per finding):
+    #   CRITICAL : HealthStatus Unhealthy / Pred Fail / Error, or any uncorrected read/write errors
+    #   WARNING  : HealthStatus Warning / Degraded, or wear >= 80%
+    #   INFO     : HealthStatus Unknown or blank (USB bridges, virtual disks, RAID members) - not an alert
+    $unhealthyDisks = [System.Collections.Generic.List[string]]::new()
+    $degradedDisks = [System.Collections.Generic.List[string]]::new()
+    $unknownHealthDisks = [System.Collections.Generic.List[string]]::new()
+    foreach ($sd in $storageRows) {
+        $hs = ([string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'HealthStatus' -DefaultValue '')).Trim()
+        $ru = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'ReadErrorsUncorrected' -DefaultValue '')
+        $wu = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'WriteErrorsUncorrected' -DefaultValue '')
+        $wr = [string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'Wear' -DefaultValue '')
+        $ruInt = 0; $wuInt = 0; $wrInt = 0
+        [void][int]::TryParse($ru, [ref]$ruInt)
+        [void][int]::TryParse($wu, [ref]$wuInt)
+        [void][int]::TryParse($wr, [ref]$wrInt)
+        $diskLabel = ([string](Get-ToolkitSafeProperty -InputObject $sd -PropertyName 'FriendlyName' -DefaultValue 'Disk') + ' (Health=' + $hs + ', Wear=' + $wr + ', UncorrR=' + $ru + ', UncorrW=' + $wu + ')')
+        if ($hs -match '(?i)^(Unhealthy|Pred Fail|Error)$' -or $ruInt -gt 0 -or $wuInt -gt 0) {
+            $unhealthyDisks.Add($diskLabel)
+        } elseif ($hs -match '(?i)^(Warning|Degraded)$' -or $wrInt -ge 80) {
+            $degradedDisks.Add($diskLabel)
+        } elseif ($hs -notmatch '(?i)^(Healthy|OK)$') {
+            $unknownHealthDisks.Add($diskLabel)
+        }
+    }
+    $lowSpaceDrives = [System.Collections.Generic.List[string]]::new()
+    foreach ($ld in @($SystemProfile.LogicalDisks)) {
+        if ($ld.SizeGB -gt 0 -and $ld.FreePct -lt 10.0) {
+            $lowSpaceDrives.Add(($ld.DeviceID + ' ' + $ld.FreeGB + ' GB free (' + $ld.FreePct + '%)'))
+        }
+    }
+
+    $suspects = [System.Collections.Generic.List[string]]::new()
+    $critFlags = 0; $warnFlags = 0
+
+    $sc1 = if ($wheaCount -gt 0) {
+        $critFlags++; $suspects.Add('[CRITICAL-P0] Hardware/WHEA errors detected (' + $wheaCount + ' priority fault(s)).')
+        '[CRITICAL] ' + $wheaCount + ' WHEA priority hardware error(s)'
+    } else { '[OK]       0 WHEA hardware errors' }
+
+    $dumpCount = Get-ToolkitItemCount $dumpRows
+    $sc2 = if ($kpCount -gt 0 -or $dumpCount -gt 0) {
+        if ($kpCount -gt 0) { $critFlags++; $suspects.Add('[CRITICAL-P0] Crash/Shutdown activity: ' + $kpCount + ' Kernel-Power/BugCheck/6008 event(s) and ' + $dumpCount + ' crash dump file(s).') }
+        else { $warnFlags++; $suspects.Add('[HIGH-P1] Crash dump files found (' + $dumpCount + ' .dmp file(s)) with 0 new Crash/Power events in window.') }
+        $(if ($kpCount -gt 0) { '[CRITICAL] ' } else { '[WARN]     ' }) + $kpCount + ' Crash/Power event(s) | ' + $dumpCount + ' dump file(s)'
+    } else { '[OK]       0 Crash/Power events | 0 crash dumps' }
+
+    # Each storage finding raises exactly one flag whose severity matches its suspect tag
+    $unhealthyCount = Get-ToolkitItemCount $unhealthyDisks
+    $degradedCount = Get-ToolkitItemCount $degradedDisks
+    $unknownHealthCount = Get-ToolkitItemCount $unknownHealthDisks
+    $lowSpaceCount = Get-ToolkitItemCount $lowSpaceDrives
+    $storUnknownSuffix = $(if ($unknownHealthCount -gt 0) { ' | HealthUnknown=' + $unknownHealthCount + ' (info)' } else { '' })
+    if ($unhealthyCount -gt 0) { $critFlags++; $suspects.Add('[CRITICAL-P0] SMART/Storage health failure: ' + ($unhealthyDisks -join '; ')) }
+    if ($degradedCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] SMART/Storage health warning: ' + ($degradedDisks -join '; ')) }
+    if ($storCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] Storage/NVMe/NTFS priority events (IDs 7/11/51/129/153) detected (' + $storCount + ' event(s)). Correlate with SMART counters before treating as disk failure.') }
+    if ($lowSpaceCount -gt 0) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Low disk free space (<10%): ' + ($lowSpaceDrives -join ', ')) }
+    $sc3 = if ($unhealthyCount -gt 0) {
+        '[CRITICAL] StorageEvents=' + $storCount + ' | SmartFailures=' + $unhealthyCount + ' | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } elseif ($storCount -gt 0 -or $degradedCount -gt 0 -or $lowSpaceCount -gt 0) {
+        '[WARN]     StorageEvents=' + $storCount + ' | SmartFailures=0 | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } else { '[OK]       0 Storage priority errors | SMART Healthy | Disk space OK' + $storUnknownSuffix }
+
+    $sc4 = if ($appCount -gt 0) {
+        $warnFlags++; $suspects.Add('[HIGH-P1] Application crashes or hangs detected (' + $appCount + ' event(s)).')
+        '[WARN]     ' + $appCount + ' App crash/hang event(s)'
+    } else { '[OK]       0 App crashes/hangs' }
+
+    $sc5 = if ($wuCount -gt 0 -or $setupCount -gt 0) {
+        $warnFlags++; $suspects.Add('[MEDIUM-P2] Windows Update/Setup servicing issues: WU=' + $wuCount + ', Setup=' + $setupCount + '.')
+        '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount
+    } else { '[OK]       0 Windows Update / Setup errors' }
+
+    # Secure Boot 2023 CA verdict comes from the shared Toolkit-SecureBootStatus component, so every tool in
+    # the collection reports the same thing. Only Secure Boot disabled or a recorded servicing error needs
+    # attention; Staged (InProgress / PendingReboot) and NotStarted are normal and shown as info.
+    $sbState = Get-EvdSecureBootState
+    $sbNeedsAttention = [bool]$sbState.NeedsAttention
+    $sbDetail = 'Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
+    $sc6 = if ($sbNeedsAttention) {
+        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: ' + $sbState.Summary + ' (Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + ')')
+        '[WARN]     ' + $sbDetail
+    } elseif ($sbState.Verdict -eq 'Updated') {
+        '[OK]       ' + $sbDetail
+    } else {
+        '[INFO]     ' + $sbDetail + ' (' + $sbState.Verdict + ': ' + $sbState.Summary + ')'
+    }
+
+    $pnpCount = Get-ToolkitItemCount $pnpRows
+    $sc7 = if ($pnpCount -gt 0) {
+        $warnFlags++; $suspects.Add('[MEDIUM-P2] PnP device error(s) detected: ' + $pnpCount + ' device(s) in Error/Degraded state.')
+        '[WARN]     ' + $pnpCount + ' PnP device(s) in Error/Degraded state'
+    } else { '[OK]       0 PnP device errors' }
+
+    $sc8 = if (($sysErrTotal + $appErrTotal) -gt 0) {
+        if ($sysErrTotal -ge 50 -or $appErrTotal -ge 50) {
+            $warnFlags++; $suspects.Add('[MEDIUM-P2] High general Critical/Error volume: System=' + $sysErrTotal + ', Application=' + $appErrTotal + '.')
+            '[WARN]     System Crit/Err=' + $sysErrTotal + ' | Application Crit/Err=' + $appErrTotal
+        } else {
+            '[INFO]     System Crit/Err=' + $sysErrTotal + ' | Application Crit/Err=' + $appErrTotal
+        }
+    } else { '[OK]       0 System / Application Critical or Error events' }
+
+    # Pending reboot warns only for CBS RebootPending / WU RebootRequired. PendingFileRenameOperations and
+    # stopped services that exited cleanly (ExitCode 0) are shown as info; only failed services (ExitCode<>0) warn.
+    $stoppedSvcCount = Get-ToolkitItemCount $SystemProfile.StoppedAutoServices
+    $failedSvcCount = Get-ToolkitItemCount @($SystemProfile.StoppedAutoServices | Where-Object { $null -ne $_ -and [bool](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'Failed' -DefaultValue $false) })
+    $pfroCount = [int](Get-ToolkitSafeProperty -InputObject $SystemProfile -PropertyName 'PendingFileRenames' -DefaultValue 0)
+    if ($SystemProfile.PendingReboot) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Pending reboot detected: ' + ($SystemProfile.PendingReasons -join ', ')) }
+    if ($failedSvcCount -gt 0) {
+        $failedNames = @($SystemProfile.StoppedAutoServices | Where-Object { $null -ne $_ -and [bool](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'Failed' -DefaultValue $false) } | Select-Object -First 10 | ForEach-Object { [string]$_.Name + ' (exit ' + [string]$_.ExitCode + ')' })
+        $warnFlags++; $suspects.Add('[MEDIUM-P2] ' + $failedSvcCount.ToString() + ' automatic-start service(s) stopped with a failure exit code: ' + ($failedNames -join ', '))
+    }
+    $sc9Detail = 'PendingReboot=' + $SystemProfile.PendingReboot + ' | FailedAutoServices=' + $failedSvcCount + ' | StoppedAutoServices=' + $stoppedSvcCount + ' | PendingFileRenames=' + $pfroCount
+    $sc9 = if ($SystemProfile.PendingReboot -or $failedSvcCount -gt 0) {
+        '[WARN]     ' + $sc9Detail
+    } elseif ($stoppedSvcCount -gt 0 -or $pfroCount -gt 0) {
+        '[INFO]     ' + $sc9Detail + ' (no failures; clean stops and file renames are normal)'
+    } else { '[OK]       No pending reboot | All monitored automatic services running' }
+
+    $sc10 = '[INFO]     ' + $SystemProfile.BitLockerStatus
+
+    # 11. Recent changes: failed updates warn; problems that began right after a change are listed as suspects
+    $failedUpdCount = $(if ($null -ne $updTl) { Get-ToolkitItemCount $updTl.FailedInWindow } else { 0 })
+    $linkedCount = $(if ($null -ne $corr) { Get-ToolkitItemCount $corr.Linked } else { 0 })
+    if ($failedUpdCount -gt 0) {
+        $warnFlags++
+        $failNames = @($updTl.FailedInWindow | Select-Object -First 5 | ForEach-Object { $(if ($_.KB) { $_.KB } else { $_.Title }) + ' (' + $_.HResult + ', ' + $_.DateText + ')' })
+        $suspects.Add('[MEDIUM-P2] ' + $failedUpdCount + ' update install(s) failed in the window: ' + ($failNames -join '; '))
+    }
+    if ($linkedCount -gt 0) {
+        foreach ($lk in @($corr.Linked | Select-Object -First 3)) {
+            $nc = @($lk.NearbyChanges)[0]
+            $suspects.Add('[CHANGE] ' + $lk.Signature + ' (x' + $lk.Count + ', ' + $lk.Rating + ') first appeared ' + [math]::Round(($lk.FirstSeen - $nc.Date).TotalHours, 1) + 'h after: ' + $nc.Label + ' (' + $nc.Date.ToString('yyyy-MM-dd HH:mm') + '). Time match only; verify.')
+        }
+    }
+    $sc11 = if ($failedUpdCount -gt 0) {
+        '[WARN]     FailedUpdatesInWindow=' + $failedUpdCount + ' | ProblemsStartedAfterAChange=' + $linkedCount
+    } elseif ($linkedCount -gt 0) {
+        '[INFO]     ProblemsStartedAfterAChange=' + $linkedCount + ' (see SECTION 11-E)'
+    } else { '[OK]       No failed updates; no problem started right after an update' }
+
+    $overallBanner = if ($critFlags -gt 0) { 'CRITICAL ISSUES FOUND (' + $critFlags + ' Critical, ' + $warnFlags + ' Warning)' }
+                     elseif ($warnFlags -gt 0) { 'ATTENTION NEEDED (' + $warnFlags + ' Warning)' }
+                     else { 'HEALTHY (All Priority Checks Passed)' }
+
+    $collectedAtIso = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')
+    $lbSum = $(if ($script:CurrentAllTime) { 'All Time (entire retained log history)' } else { ($LookbackHours.ToString() + ' hours (since ' + $Since.ToString('yyyy-MM-dd HH:mm:ss') + ')') })
+    $triagedEventCount = Get-ToolkitItemCount $evList
+
+    $aiSb = New-Object System.Text.StringBuilder
+    [void]$aiSb.AppendLine('================================================================================')
+    [void]$aiSb.AppendLine('WINDOWS EVENT VIEWER & SYSTEM DIAGNOSTICS - AI DIAGNOSTIC REPORT')
+    [void]$aiSb.AppendLine('OVERALL SYSTEM HEALTH : ' + $overallBanner)
+    [void]$aiSb.AppendLine('COMPUTER / WINDOW     : ' + $env:COMPUTERNAME + ' | ' + $lbSum + ' | Collected At: ' + $collectedAtIso)
+    [void]$aiSb.AppendLine('TOOLKIT EDITION       : ' + $env:EVD_EDITION + ' v' + $env:EVD_VERSION + ' | OS: ' + $HostInfo.Caption + ' (Build ' + $HostInfo.FullBuild + ')')
+    [void]$aiSb.AppendLine('================================================================================')
+    [void]$aiSb.AppendLine('')
+    # QUICK FACTS: the few lines an AI (or a technician) needs before reading anything else
+    $qOs = $(if ($null -ne $updTl) { $updTl.CurrentOs } else { $null })
+    $qOsSince = $(if ($null -ne $qOs -and $null -ne $qOs.ActiveSince) { ' | this version active since ' + $qOs.ActiveSince.ToString('yyyy-MM-dd') + ' (' + [int]((Get-Date) - $qOs.ActiveSince).TotalDays + ' days)' } else { '' })
+    [void]$aiSb.AppendLine('[QUICK FACTS]')
+    [void]$aiSb.AppendLine('  Windows          : ' + $HostInfo.Caption + ' ' + $HostInfo.ReleaseDisplay + ' (build ' + $HostInfo.FullBuild + ')' + $qOsSince)
+    if ($null -ne $updTl) {
+        $qLf = $updTl.LastFeature
+        $qLfWu = $updTl.LastFeatureWu
+        $qLfText = $(if ($null -ne $qLf) { $qLf.FromVersion + ' -> ' + $qLf.ToVersion + ' on ' + $qLf.DateText } else { 'none recorded since Windows was installed' })
+        if ($null -ne $qLfWu) { $qLfText += ' | via Windows Update: ' + $qLfWu.Title + ' on ' + $qLfWu.DateText }
+        [void]$aiSb.AppendLine('  Last feature upd : ' + $qLfText)
+        $qLq = $updTl.LastQuality
+        [void]$aiSb.AppendLine('  Last quality upd : ' + $(if ($null -ne $qLq) { $qLq.Title + ' on ' + $qLq.DateText + $(if ($null -ne $qLq.Date) { ' (' + [int]((Get-Date) - [datetime]$qLq.Date).TotalDays + ' days ago)' } else { '' }) } else { 'none recorded' }))
+        [void]$aiSb.AppendLine('  Update problems  : FailedInWindow=' + (Get-ToolkitItemCount $updTl.FailedInWindow) + ' | UninstalledEver=' + (Get-ToolkitItemCount $updTl.Uninstalls) + ' | DriverInstallsInWindow=' + [int]$(if ($statsMap.Contains('DriverInstallsInWindow')) { $statsMap['DriverInstallsInWindow'] } else { 0 }))
+    }
+    [void]$aiSb.AppendLine('  Uptime / power   : ' + $HostInfo.UptimeHours + 'h since last boot | FastStartup=' + $SystemProfile.FastStartup + ' | PowerPlan=' + $SystemProfile.PowerPlan + ' | PendingReboot=' + $SystemProfile.PendingReboot)
+    [void]$aiSb.AppendLine('  Linked changes   : ' + $(if ($null -ne $corr) { (Get-ToolkitItemCount $corr.Linked).ToString() + ' problem signature(s) started within 72h after an update or driver install (SECTION 11-E)' } else { 'not evaluated' }))
+    $qIdx = 0
+    foreach ($qs in @($suspects | Select-Object -First 3)) {
+        $qIdx++
+        [void]$aiSb.AppendLine('  Top suspect ' + $qIdx + '    : ' + $qs)
+    }
+    if ($qIdx -eq 0) { [void]$aiSb.AppendLine('  Top suspects     : none in this window') }
+    [void]$aiSb.AppendLine('')
+
+    $aiInstructions = @'
+[AI_INSTRUCTIONS]
+ROLE: Senior Windows support engineer. Diagnose THIS PC using THIS report. Be exact,
+brief and evidence-based. Write for a technician who will act on your answer.
+
+1. START FROM THE SYMPTOM AND WHEN IT STARTED (most important rule)
+   - If the user describes a symptom, first pin down WHEN it started. If they did not
+     say, ask once ("When did you first notice it?") and continue with what you have.
+   - Then open SECTION 11 (Update & Change Timeline) and list every feature update,
+     quality update, driver install (11-D) and program install (SECTION 15) in the
+     7 days BEFORE that start date. These are the prime suspects, even when the event
+     logs show no error at all: many update regressions change behaviour only.
+     Example: after a feature update, Task Manager shows the CPU stuck at its base
+     clock. Check (a) the update installed just before the symptom, (b) the Microsoft
+     Windows release health known-issues page and the KB article for that exact KB /
+     build, (c) whether the reading is cosmetic or real (SECTION 1 "CPU clock sample":
+     effective MHz = ProcessorFrequency x PercentProcessorPerformance / 100; compare
+     under load), (d) power plan (SECTION 1) and the OEM BIOS / chipset / power
+     management driver notes for that Windows version.
+   - Read SECTION 11-E (Change Correlation): signatures that first appeared within
+     72 hours after a change, and daily error rates before vs after each update.
+     These are leads to verify, not proof.
+   - No symptom given: use the triage order in rule 5.
+
+2. EVIDENCE RULES
+   - Back every claim with evidence: section, timestamp, provider + Event ID,
+     RecordId, KB number or file name.
+   - Event IDs are unique only per provider. Always name the provider
+     (disk 7 is a bad block; other providers' ID 7 mean something else).
+   - Never invent event meanings, error-code names, KB numbers, build numbers,
+     driver versions or links. If unsure, say "unknown" and how to find out.
+   - Give each conclusion a confidence: Confirmed, Likely or Possible.
+   - Prefer the explanation that fits ALL the evidence; line up times across
+     events, Reliability Monitor, dumps, updates and driver installs.
+   - With Fast Startup on, "Shut down" does not reset Last Boot / uptime; only
+     Restart does (SECTION 1).
+   - Known-benign noise is already removed (count in SECTION 2). Do not re-flag it.
+
+3. SOURCES (in this order)
+   learn.microsoft.com and support.microsoft.com (KB articles, Windows release
+   health); the PC / motherboard maker's support page for the exact Manufacturer,
+   Model and SKU in SECTION 1; the hardware or application vendor; elevenforum.com
+   tutorials. Do not suggest driver-updater, registry-cleaner or "optimizer" tools
+   or undocumented registry hacks. Drivers: the PC maker's version first, otherwise
+   the chip vendor's signed (WHQL) driver.
+
+4. TIME FOCUS
+   - "Collected At" (SECTION 1) is T_now. All times are this PC's local time.
+   - Section tags: TIME-FILTERABLE YES = timestamped records, filter them;
+     HYBRID = dated inventory, highlight items in the period and keep the rest;
+     NO = live snapshot at T_now, always keep.
+   - SECTION 0, 2 and 3 cover the whole export window. If you narrow the period,
+     recount from SECTION 5 and state the exact start and end you used.
+
+5. TRIAGE ORDER (no symptom given)
+   A. [QUICK FACTS] and SECTION 0      B. SECTION 1 (model, BIOS, build, RAM, disk
+   C. SECTION 11 (recent changes)         space, pending reboot, power plan)
+   D. SECTION 4 signatures, then SECTION 5 timeline
+   E. SECTIONS 6-10 and 12-16 to confirm or rule out.
+   Checks that prevent common mistakes:
+   - Kernel-Power 41 with BugcheckCode 0 = power loss or forced off; non-zero =
+     a bugcheck (blue screen): match it to SECTION 8 dumps and BugCheck 1001.
+   - WHEA-Logger 17/18/19/47: hardware path (CPU, RAM, PCIe). Check BIOS version and
+     overclock / XMP / EXPO settings before blaming Windows.
+   - disk 7/51/153 or storahci / stornvme 129: confirm with SECTION 6 SMART counters
+     before calling a disk failed; check cables, firmware and power settings.
+   - Secure Boot 2023: NotStarted, InProgress and PendingReboot are normal. Only
+     Secure Boot disabled or a recorded servicing error needs action.
+   - Driver dates in SECTION 14 are release dates, not install dates. Install
+     dates are in SECTION 11-D.
+
+6. OUTPUT FORMAT
+   (A) Verdict: overall state, window analysed, top 1-3 findings in plain words.
+   (B) For each finding, most severe first: What happened (evidence) | Likely
+       cause(s) with confidence | Verify (read-only commands) | Fix (numbered
+       steps) | How to confirm it is fixed.
+   (C) Recent changes: updates / drivers that could explain the symptom, each with
+       the KB or release health page to check and its rollback option.
+   (D) Drivers and software worth updating (PC maker's page first).
+   (E) Ignore list: items in this report that are normal or already resolved.
+
+7. SAFETY
+   - Label every command [READ-ONLY] or [CHANGES SYSTEM]. Give read-only checks
+     first. Commands must work in Windows PowerShell 5.1 and PowerShell 7.
+   - Before any [CHANGES SYSTEM] step state the risk, prerequisites (backup,
+     BitLocker recovery key, restore point, AC power) and how to undo it.
+   - Rollback options: quality update -> Settings > Windows Update > Update
+     history > Uninstall updates (a combined SSU + LCU package cannot be removed
+     with wusa /uninstall; use DISM /Online /Remove-Package with the LCU package
+     name). Feature update -> Settings > System > Recovery > Go back (only within
+     the rollback period, 10 days by default). Driver -> Device Manager > Driver >
+     Roll Back Driver. Then pause updates until a fixed version is released.
+   - Never suggest turning off Secure Boot, BitLocker, Microsoft Defender or
+     Windows Update as a fix.
+   - Remind the user to read each command before running it.
+
+8. SECTION MAP
+   0 scorecard and suspects | 1 system context (NO) | 2 counts (window) |
+   3 top providers (window) | 4 event signatures (YES) | 5 event timeline (YES) |
+   6 storage SMART (NO) | 7 device errors (NO) | 8 crash dumps (YES) |
+   9 WinRE and Secure Boot (NO) | 10 Reliability Monitor (YES) |
+   11 update and change timeline (HYBRID) | 12 CBS / DISM log lines (YES) |
+   13 driver store (NO) | 14 device drivers (NO) | 15 programs (HYBRID) |
+   16 export manifest and collection notes.
+
+9. FILES YOU MAY ASK FOR (Mode 1 ZIP: EventViewer_Diagnostics_<STAMP>.zip)
+   priority_event_triage.csv (every triaged event) | top_error_providers.csv |
+   evtx\*.evtx + LocaleMetaData (raw logs) | evtx\evtx_export_manifest.csv |
+   companion\update_history.csv | companion\feature_update_history.csv |
+   companion\driver_install_history.csv | companion\storage_reliability_counters.csv |
+   companion\reliability_records.csv | companion\pnp_device_errors.csv |
+   companion\crash_dump_inventory.csv | companion\secure_boot_servicing.csv |
+   companion\winre_status.txt | companion\cbs_sr_tail.txt |
+   companion\dism_log_tail.txt | companion\driver_store.csv |
+   companion\hardware_signed_drivers.csv | companion\installed_programs.csv
+
+'@
+    [void]$aiSb.Append(($aiInstructions -replace "`r?`n", [Environment]::NewLine))
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 0
+    [void]$aiSb.AppendLine('[SECTION 0: SYSTEM HEALTH SCORECARD & TOP ROOT-CAUSE SUSPECTS (FULL EXPORT WINDOW - RE-TALLY IF FILTERING)]')
+    [void]$aiSb.AppendLine('  1. Hardware / WHEA       : ' + $sc1)
+    [void]$aiSb.AppendLine('  2. Crashes / Dumps       : ' + $sc2)
+    [void]$aiSb.AppendLine('  3. Disk / SMART / Space  : ' + $sc3)
+    [void]$aiSb.AppendLine('  4. App Crashes / Hangs   : ' + $sc4)
+    [void]$aiSb.AppendLine('  5. Windows Update / Setup: ' + $sc5)
+    [void]$aiSb.AppendLine('  6. Secure Boot 2023 / TPM: ' + $sc6)
+    [void]$aiSb.AppendLine('  7. PnP Device Errors     : ' + $sc7)
+    [void]$aiSb.AppendLine('  8. General Sys/App Errors: ' + $sc8)
+    [void]$aiSb.AppendLine('  9. Reboot / Auto Services: ' + $sc9)
+    [void]$aiSb.AppendLine(' 10. BitLocker Status      : ' + $sc10)
+    [void]$aiSb.AppendLine(' 11. Updates / Changes     : ' + $sc11)
+    [void]$aiSb.AppendLine('')
+    [void]$aiSb.AppendLine('[TOP ROOT-CAUSE SUSPECTS]')
+    if ((Get-ToolkitItemCount $suspects) -eq 0) {
+        [void]$aiSb.AppendLine('  - None detected in the selected time window.')
+    } else {
+        $sIdx = 1
+        foreach ($sItem in $suspects) {
+            [void]$aiSb.AppendLine('  ' + $sIdx + '. ' + $sItem)
+            $sIdx++
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 1: SYSTEM, HARDWARE, DISK SPACE, GPU, BITLOCKER & PENDING REBOOT
+    [void]$aiSb.AppendLine('[SECTION 1: SYSTEM, HARDWARE, DISK SPACE, GPU, BITLOCKER & PENDING REBOOT | TIME-FILTERABLE: NO - Live Snapshot | ALWAYS KEEP]')
+    [void]$aiSb.AppendLine('Toolkit Edition   : ' + $env:EVD_EDITION + ' (v' + $env:EVD_VERSION + ')')
+    [void]$aiSb.AppendLine('Collected At      : ' + $collectedAtIso)
+    [void]$aiSb.AppendLine('Computer Name     : ' + $env:COMPUTERNAME)
+    [void]$aiSb.AppendLine('OS Caption        : ' + $HostInfo.Caption + ' | Release=' + $HostInfo.ReleaseDisplay + ' | InstallType=' + $HostInfo.InstallationType)
+    [void]$aiSb.AppendLine('OS Build / Arch   : ' + $HostInfo.Version + ' (Build ' + $HostInfo.FullBuild + ', ' + $HostInfo.Architecture + ', ServerCore=' + $HostInfo.IsServerCore + ', Source=' + $HostInfo.ContextSource + ')')
+    [void]$aiSb.AppendLine('PowerShell / Host : ' + $env:PS_ENGINE + ' (' + $HostInfo.PowerShellVersion + ', Edition=' + $HostInfo.PowerShellEdition + ') | Console=' + $HostInfo.HostTerminal)
+    [void]$aiSb.AppendLine('Last Boot / Uptime: ' + $(if ($null -ne $HostInfo.LastBootUpTime) { [string]$HostInfo.LastBootUpTime } else { 'Unknown' }) + ' | Uptime=' + $HostInfo.UptimeHours + 'h')
+    [void]$aiSb.AppendLine('Hardware Model    : ' + $SystemProfile.Manufacturer + ' ' + $SystemProfile.Model + $(if (-not [string]::IsNullOrWhiteSpace($SystemProfile.SystemSKU)) { ' | SystemSKU=' + $SystemProfile.SystemSKU } else { '' }))
+    [void]$aiSb.AppendLine('BIOS / UEFI       : ' + $SystemProfile.BiosVersion + $(if ($SystemProfile.BiosDate) { ' (' + $SystemProfile.BiosDate + ')' } else { '' }))
+    [void]$aiSb.AppendLine('Processor         : ' + $SystemProfile.CpuSummary)
+    [void]$aiSb.AppendLine('CPU clock sample  : ' + $SystemProfile.CpuClockSample)
+    [void]$aiSb.AppendLine('Power plan        : ' + $SystemProfile.PowerPlan + ' | Fast Startup=' + $SystemProfile.FastStartup)
+    [void]$aiSb.AppendLine('Memory (RAM)      : Total=' + $SystemProfile.TotalRamGB + ' GB | Free=' + $SystemProfile.FreeRamGB + ' GB (' + $SystemProfile.RamFreePct + '% free)')
+    [void]$aiSb.AppendLine('BitLocker         : ' + $SystemProfile.BitLockerStatus)
+    [void]$aiSb.AppendLine('Pending Reboot    : ' + $(if ($SystemProfile.PendingReboot) { 'YES (' + ($SystemProfile.PendingReasons -join '; ') + ')' } else { 'No' }))
+    [void]$aiSb.AppendLine('Pending File Renames: ' + [int](Get-ToolkitSafeProperty -InputObject $SystemProfile -PropertyName 'PendingFileRenames' -DefaultValue 0) + ' (SessionManager\PendingFileRenameOperations; informational, common on healthy PCs)')
+    [void]$aiSb.AppendLine('Lookback / Detail : ' + $lbSum + ' | Detail Level ' + $script:DetailLevel)
+    [void]$aiSb.AppendLine('Fixed Drives:')
+    if ((Get-ToolkitItemCount $SystemProfile.LogicalDisks) -eq 0) {
+        [void]$aiSb.AppendLine('  (None enumerated)')
+    } else {
+        foreach ($ld in @($SystemProfile.LogicalDisks)) {
+            $flag = $(if ($ld.FreePct -lt 10.0) { ' [LOW SPACE]' } else { '' })
+            [void]$aiSb.AppendLine('  - ' + $ld.DeviceID + ' [' + $ld.VolumeName + '] (' + $ld.FileSystem + '): ' + $ld.FreeGB + ' GB free / ' + $ld.SizeGB + ' GB (' + $ld.FreePct + '% free)' + $flag)
+        }
+    }
+    [void]$aiSb.AppendLine('Display / GPU Adapters:')
+    if ((Get-ToolkitItemCount $SystemProfile.GpuAdapters) -eq 0) {
+        [void]$aiSb.AppendLine('  (None enumerated)')
+    } else {
+        foreach ($ga in @($SystemProfile.GpuAdapters)) {
+            [void]$aiSb.AppendLine('  - ' + $ga.Name + ' | Driver=' + $ga.DriverVersion + ' (' + $ga.DriverDate + ') | Status=' + $ga.Status + ' | ErrCode=' + $ga.ErrorCode)
+        }
+    }
+    [void]$aiSb.AppendLine('Stopped Automatic-Start Services (non-delayed, non-trigger-start; Failed=True means non-zero exit code):')
+    if ($stoppedSvcCount -eq 0) {
+        [void]$aiSb.AppendLine('  (None)')
+    } else {
+        foreach ($ss in @($SystemProfile.StoppedAutoServices | Select-Object -First 30)) {
+            [void]$aiSb.AppendLine('  - ' + $ss.Name + ' (' + $ss.DisplayName + ') | State=' + $ss.State + ' | ExitCode=' + $ss.ExitCode + ' | Failed=' + [bool](Get-ToolkitSafeProperty -InputObject $ss -PropertyName 'Failed' -DefaultValue $false))
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 2: EXECUTIVE EVENT COUNTS & NOISE FILTERING
+    [void]$aiSb.AppendLine('[SECTION 2: EXECUTIVE EVENT COUNTS, SEVERITY BREAKDOWN & NOISE FILTERING (FULL EXPORT WINDOW - RE-TALLY IF FILTERING)]')
+    [void]$aiSb.AppendLine('Total Triaged Rows       : ' + $triagedEventCount)
+    [void]$aiSb.AppendLine('Priority Tier Breakdown  : [CRITICAL-P0]=' + $p0Count + ' | [HIGH-P1]=' + $p1Count + ' | [MEDIUM-P2]=' + $p2Count + ' | [LOW-P3]=' + $p3Count)
+    [void]$aiSb.AppendLine('Severity Breakdown       : Critical=' + $critCount + ' | Error=' + $errCount + ' | Warning=' + $warnCount + ' | Info/Other=' + $infoCount)
+    [void]$aiSb.AppendLine('Benign Noise Suppressed  : ' + $suppressedCount + ' (DCOM 10016 / DeviceSetupManager / SPP / Time-Service / routine lifecycle noise)')
+    foreach ($k in $statsMap.Keys) {
+        [void]$aiSb.AppendLine('  - ' + $k + ': ' + $statsMap[$k])
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 3: TOP RECURRING CRITICAL & ERROR PROVIDERS
+    [void]$aiSb.AppendLine('[SECTION 3: TOP RECURRING CRITICAL & ERROR PROVIDERS (FULL EXPORT WINDOW - RE-TALLY IF FILTERING)]')
+    if ((Get-ToolkitItemCount $topProvs) -eq 0) {
+        [void]$aiSb.AppendLine('  (No Critical or Error providers recorded in System or Application logs.)')
+    } else {
+        foreach ($tp in $topProvs) {
+            [void]$aiSb.AppendLine('  - [' + $tp.CriticalErrorCount + 'x] [' + $tp.LogName + '] ' + $tp.ProviderName)
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 4: RATED & DEDUPLICATED EVENT SIGNATURES
+    [void]$aiSb.AppendLine('[SECTION 4: RATED & DEDUPLICATED EVENT SIGNATURES | TIME-FILTERABLE: YES (Field=TimeSpan/Timestamps)]')
+    if ($triagedEventCount -eq 0) {
+        [void]$aiSb.AppendLine('  (No triaged events in selected window.)')
+    } else {
+        [object[]]$groupedRaw = @($evList | Group-Object -Property {
+            $gCat = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'Category' -DefaultValue 'General')
+            $gLog = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'LogName' -DefaultValue '')
+            $gPrv = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'ProviderName' -DefaultValue '')
+            $gId  = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'EventId' -DefaultValue '')
+            $gLvl = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'Level' -DefaultValue '')
+            ($gCat + '|' + $gLog + '|' + $gPrv + '|' + $gId + '|' + $gLvl)
+        })
+
+        $sigList = [System.Collections.Generic.List[object]]::new()
+        foreach ($grp in $groupedRaw) {
+            [object[]]$items = @($grp.Group | Sort-Object -Property TimeCreated -Descending)
+            $maxScore = 2
+            $maxRating = '2/5 [LOW-P3]'
+            foreach ($it in $items) {
+                $sc = [int](Get-ToolkitSafeProperty -InputObject $it -PropertyName 'ImportanceScore' -DefaultValue 2)
+                if ($sc -gt $maxScore) {
+                    $maxScore = $sc
+                    $maxRating = [string](Get-ToolkitSafeProperty -InputObject $it -PropertyName 'ImportanceRating' -DefaultValue '2/5 [LOW-P3]')
+                }
+            }
+            $sigList.Add([PSCustomObject]@{
+                ImportanceScore  = $maxScore
+                ImportanceRating = $maxRating
+                Count            = $grp.Count
+                Items            = $items
+            })
+        }
+
+        [object[]]$sortedSigs = @($sigList | Sort-Object -Property @{ Expression = 'ImportanceScore'; Descending = $true }, @{ Expression = 'Count'; Descending = $true })
+        $maxSig = $(if ($script:DetailLevel -ge 3) { 100000 } elseif ($script:DetailLevel -eq 2) { 250 } else { 75 })
+        $sigMsgLimit = $(if ($script:DetailLevel -ge 3) { 0 } elseif ($script:DetailLevel -eq 2) { 2000 } else { 600 })
+        $maxTsList = $(if ($script:DetailLevel -ge 3) { 100 } else { 25 })
+        $rank = 0
+        foreach ($sig in $sortedSigs) {
+            $rank++
+            if ($rank -gt $maxSig) {
+                [void]$aiSb.AppendLine('... (' + ((Get-ToolkitItemCount $sortedSigs) - $maxSig) + ' additional lower-priority signature(s) preserved in priority_event_triage.csv)')
+                break
+            }
+            [object[]]$grpItems = @($sig.Items)
+            $firstEv = $grpItems[0]
+            $lastEv = $grpItems[(Get-ToolkitItemCount $grpItems) - 1]
+            $gCat = [string](Get-ToolkitSafeProperty -InputObject $firstEv -PropertyName 'Category' -DefaultValue 'General')
+            $gLog = [string](Get-ToolkitSafeProperty -InputObject $firstEv -PropertyName 'LogName' -DefaultValue '')
+            $gPrv = [string](Get-ToolkitSafeProperty -InputObject $firstEv -PropertyName 'ProviderName' -DefaultValue '')
+            $gId  = [string](Get-ToolkitSafeProperty -InputObject $firstEv -PropertyName 'EventId' -DefaultValue '')
+            $gLvl = [string](Get-ToolkitSafeProperty -InputObject $firstEv -PropertyName 'Level' -DefaultValue '')
+            $gTs1 = [string](Get-ToolkitSafeProperty -InputObject $firstEv -PropertyName 'TimeCreated' -DefaultValue '')
+            $gTs2 = [string](Get-ToolkitSafeProperty -InputObject $lastEv -PropertyName 'TimeCreated' -DefaultValue '')
+            $recJoin = (@($grpItems | Select-Object -First 15 | ForEach-Object { [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'RecordId' -DefaultValue '') }) -join ', ')
+            $tsSlice = @($grpItems | Select-Object -First $maxTsList | ForEach-Object { [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'TimeCreated' -DefaultValue '') })
+            $tsJoin = ($tsSlice -join ', ') + $(if ((Get-ToolkitItemCount $grpItems) -gt $maxTsList) { ' ... (+' + ((Get-ToolkitItemCount $grpItems) - $maxTsList) + ' older)' } else { '' })
+
+            [void]$aiSb.AppendLine('--- SIGNATURE #' + $rank + ' | ' + $sig.ImportanceRating + ' | ' + $gCat + ' | ' + $gLvl + ' | Count=' + $sig.Count + ' ---')
+            [void]$aiSb.AppendLine('Log / Provider : ' + $gLog + ' | ' + $gPrv + ' | EventID=' + $gId + ' | RecordIds=' + $recJoin)
+            [void]$aiSb.AppendLine('TimeSpan       : Latest=' + $gTs1 + ' | Earliest=' + $gTs2)
+            [void]$aiSb.AppendLine('Timestamps     : ' + $tsJoin)
+
+            # Emit up to 3 distinct variant sample messages so distinct crashing apps/services are never hidden
+            $seenMsgs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            $sampleNum = 0
+            foreach ($evSample in $grpItems) {
+                $mClean = (([string](Get-ToolkitSafeProperty -InputObject $evSample -PropertyName 'Message' -DefaultValue '')) -replace '\r?\n', ' ' -replace '\s+', ' ').Trim()
+                if ([string]::IsNullOrWhiteSpace($mClean)) { $mClean = '(No formatted message text; inspect evtx/)' }
+                if (-not $seenMsgs.Add($mClean)) { continue }
+                $sampleNum++
+                $mOut = $(if ($sigMsgLimit -gt 0 -and $mClean.Length -gt $sigMsgLimit) { $mClean.Substring(0, $sigMsgLimit) + '... [truncated]' } else { $mClean })
+                $sTs = [string](Get-ToolkitSafeProperty -InputObject $evSample -PropertyName 'TimeCreated' -DefaultValue '')
+                [void]$aiSb.AppendLine('Sample #' + $sampleNum + ' [' + $sTs + ']: ' + $mOut)
+                if ($sampleNum -ge 3) { break }
+            }
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 5: TRUE CHRONOLOGICAL EVENT TIMELINE (NEWEST FIRST)
+    [void]$aiSb.AppendLine('[SECTION 5: FULL CHRONOLOGICAL EVENT TIMELINE (NEWEST FIRST) | TIME-FILTERABLE: YES (Field=TimeCreated)]')
+    if ($triagedEventCount -eq 0) {
+        [void]$aiSb.AppendLine('  (No triaged events in selected window.)')
+    } else {
+        [object[]]$chronoEvents = @($evList | Sort-Object -Property @{ Expression = { $t = [string]$_.TimeCreated; if ($t -eq 'Unknown') { '0000-00-00 00:00:00' } else { $t } }; Descending = $true }, @{ Expression = 'ImportanceScore'; Descending = $true })
+        $maxTl = $(if ($script:DetailLevel -ge 3) { 100000 } elseif ($script:DetailLevel -eq 2) { 500 } else { 150 })
+        $tlMsgLimit = $(if ($script:DetailLevel -ge 3) { 0 } elseif ($script:DetailLevel -eq 2) { 1000 } else { 400 })
+        $tlShown = 0
+        foreach ($evItem in $chronoEvents) {
+            $tlShown++
+            if ($tlShown -gt $maxTl) {
+                [void]$aiSb.AppendLine('... (' + ($triagedEventCount - $maxTl) + ' older event(s) omitted at Level ' + $script:DetailLevel + '; run Level 3 or see priority_event_triage.csv)')
+                break
+            }
+            $tTs  = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'TimeCreated' -DefaultValue '')
+            $tRat = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'ImportanceRating' -DefaultValue '')
+            $tCat = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'Category' -DefaultValue '')
+            $tLvl = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'Level' -DefaultValue '')
+            $tId  = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'EventId' -DefaultValue '')
+            $tRec = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'RecordId' -DefaultValue '')
+            $tLog = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'LogName' -DefaultValue '')
+            $tPrv = [string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'ProviderName' -DefaultValue '')
+            $tMsg = (([string](Get-ToolkitSafeProperty -InputObject $evItem -PropertyName 'Message' -DefaultValue '')) -replace '\r?\n', ' ' -replace '\s+', ' ').Trim()
+            if ([string]::IsNullOrWhiteSpace($tMsg)) { $tMsg = '(No formatted message text; inspect evtx/)' }
+            if ($tlMsgLimit -gt 0 -and $tMsg.Length -gt $tlMsgLimit) { $tMsg = $tMsg.Substring(0, $tlMsgLimit) + '...' }
+            [void]$aiSb.AppendLine($tRat + ' ' + $tTs + ' | ' + $tLvl + ' | ID=' + $tId + ' | Rec=' + $tRec + ' | ' + $tCat + ' | ' + $tLog + ' | ' + $tPrv)
+            [void]$aiSb.AppendLine('  Detail: ' + $tMsg)
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 6: STORAGE & SMART RELIABILITY COUNTERS
+    [void]$aiSb.AppendLine('[SECTION 6: STORAGE & SMART RELIABILITY COUNTERS | TIME-FILTERABLE: NO - Live Hardware Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
+    if ((Get-ToolkitItemCount $storageRows) -eq 0) {
+        [void]$aiSb.AppendLine('  (No physical disks enumerated.)')
+    } else {
+        foreach ($sd in $storageRows) {
+            [void]$aiSb.AppendLine('  - Disk #' + $sd.DeviceId + ': ' + $sd.FriendlyName + ' | Media=' + $sd.MediaType + ' | Bus=' + $sd.BusType + ' | Size=' + $sd.SizeGB + ' GB | Health=' + $sd.HealthStatus + ' (' + $sd.OperationalStatus + ') | Counters=' + $sd.CounterStatus)
+            if ($sd.CounterStatus -eq 'OK') {
+                [void]$aiSb.AppendLine('      Temp=' + $sd.Temperature + 'C (Max=' + $sd.TemperatureMax + 'C) | Wear=' + $sd.Wear + '% | PowerOnHours=' + $sd.PowerOnHours + ' | ReadErr=' + $sd.ReadErrorsTotal + ' (Uncorr=' + $sd.ReadErrorsUncorrected + ') | WriteErr=' + $sd.WriteErrorsTotal + ' (Uncorr=' + $sd.WriteErrorsUncorrected + ') | MaxLat(ms) R/W/F=' + $sd.ReadLatencyMax + '/' + $sd.WriteLatencyMax + '/' + $sd.FlushLatencyMax)
+            }
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 7: PNP DEVICES IN ERROR OR DEGRADED STATE
+    [void]$aiSb.AppendLine('[SECTION 7: PNP DEVICES IN ERROR OR DEGRADED STATE | TIME-FILTERABLE: NO - Live Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
+    if ($pnpCount -eq 0) {
+        [void]$aiSb.AppendLine('  (None - all PnP devices healthy.)')
+    } else {
+        foreach ($pd in $pnpRows) {
+            [void]$aiSb.AppendLine('  - [' + $pd.Status + '] ' + $pd.FriendlyName + ' | Class=' + $pd.Class + ' | ProblemCode=' + $pd.ProblemCode + ' | Present=' + $pd.Present + ' | InstanceId=' + $pd.InstanceId)
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 8: CRASH DUMP INVENTORY
+    [void]$aiSb.AppendLine('[SECTION 8: CRASH DUMP INVENTORY (METADATA ONLY) | TIME-FILTERABLE: YES (Field=LastWriteTime)]')
+    if ($dumpCount -eq 0) {
+        [void]$aiSb.AppendLine('  (No Minidump or MEMORY.DMP files found as of ' + $collectedAtIso + '.)')
+    } else {
+        foreach ($dm in $dumpRows) {
+            [void]$aiSb.AppendLine('  - [' + $dm.DumpType + '] ' + $dm.Name + ' | Size=' + $dm.SizeMB + ' MB | Created=' + $dm.CreationTime + ' | Modified=' + $dm.LastWriteTime + ' | Path=' + $dm.FullPath)
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 9: WINDOWS RE & SECURE BOOT 2023 SERVICING
+    [void]$aiSb.AppendLine('[SECTION 9: WINDOWS RE & SECURE BOOT 2023 SERVICING TELEMETRY | TIME-FILTERABLE: NO - Live Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
+    [void]$aiSb.AppendLine('Secure Boot State & CA 2023 Servicing:')
+    [void]$aiSb.AppendLine('  - UEFISecureBootEnabled    : ' + $sbEnabled)
+    [void]$aiSb.AppendLine('  - UEFICA2023Status         : ' + $sbStatus)
+    [void]$aiSb.AppendLine('  - WindowsUEFICA2023Capable : ' + $sbCapable)
+    [void]$aiSb.AppendLine('  - UEFICA2023Error          : ' + $sbError)
+    [void]$aiSb.AppendLine('  - UEFICA2023ErrorEvent     : ' + $sbErrorEvent)
+    [void]$aiSb.AppendLine('Windows RE (reagentc.exe /info):')
+    foreach ($wl in $winreLines) {
+        if (-not [string]::IsNullOrWhiteSpace($wl)) {
+            [void]$aiSb.AppendLine('  ' + $wl.TrimEnd())
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 10: RELIABILITY MONITOR HISTORY
+    [void]$aiSb.AppendLine('[SECTION 10: RELIABILITY MONITOR HISTORY (WIN32_RELIABILITYRECORDS) | TIME-FILTERABLE: YES (Field=TimeGenerated)]')
+    $racCount = Get-ToolkitItemCount $racRows
+    if ($racCount -eq 0) {
+        [void]$aiSb.AppendLine('  (No Reliability Monitor records in selected lookback window.)')
+    } else {
+        [void]$aiSb.AppendLine('Total Reliability Records in Window: ' + $racCount)
+        $maxRac = $(if ($script:DetailLevel -ge 3) { 100000 } elseif ($script:DetailLevel -eq 2) { 100 } else { 40 })
+        foreach ($rr in @($racRows | Select-Object -First $maxRac)) {
+            $rm = $rr.Message
+            if ($script:DetailLevel -eq 1 -and $rm.Length -gt 350) { $rm = $rm.Substring(0, 350) + '...' }
+            [void]$aiSb.AppendLine('  - ' + $rr.TimeGenerated + ' | ' + $rr.SourceName + ' | Product=' + $rr.ProductName + ' | ID=' + $rr.EventId + ' | ' + $rm)
+        }
+        if ($racCount -gt $maxRac) {
+            [void]$aiSb.AppendLine('  ... (' + ($racCount - $maxRac) + ' additional reliability record(s) in companion/reliability_records.csv)')
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 11: UPDATE & CHANGE TIMELINE (feature, quality, driver) + CHANGE CORRELATION
+    [void]$aiSb.AppendLine('[SECTION 11: UPDATE & CHANGE TIMELINE | TIME-FILTERABLE: HYBRID (Highlight Window + Keep Baseline) | Newest first]')
+    if ($null -eq $updTl) {
+        [void]$aiSb.AppendLine('  (Update timeline not collected.)')
+    } else {
+        $maxUpd = $(if ($script:DetailLevel -ge 3) { 100000 } elseif ($script:DetailLevel -eq 2) { 150 } else { 60 })
+        [void]$aiSb.AppendLine('11-A. Windows versions (feature updates, upgrades, in-place repairs):')
+        if ((Get-ToolkitItemCount $updTl.FeatureHistory) -eq 0) {
+            [void]$aiSb.AppendLine('  (No OS install history found.)')
+        } else {
+            foreach ($fh in @($updTl.FeatureHistory)) {
+                $fromTxt = $(if ($fh.FromVersion) { ' from ' + $fh.FromVersion + ' (' + $fh.FromBuild + ')' } else { '' })
+                [void]$aiSb.AppendLine('  - ' + $fh.DateText + ' | ' + $fh.Kind + ' | ' + $fh.ToVersion + ' (build ' + $fh.ToBuild + ')' + $fromTxt)
+            }
+        }
+        [object[]]$updList = @($updTl.Updates)
+        [void]$aiSb.AppendLine('11-B. Updates (Windows Update history + KBs installed by other tools; ' + (Get-ToolkitItemCount $updList) + ' entries; ' + $updTl.DefenderCount + ' Defender definition updates counted, not listed' + $(if ($null -ne $updTl.DefenderLast) { ', latest ' + $updTl.DefenderLast.ToString('yyyy-MM-dd HH:mm') } else { '' }) + '):')
+        if ((Get-ToolkitItemCount $updList) -eq 0) {
+            [void]$aiSb.AppendLine('  (None recorded.)')
+        } else {
+            $uShown = 0
+            foreach ($u in $updList) {
+                $uShown++
+                if ($uShown -gt $maxUpd) { [void]$aiSb.AppendLine('  ... (' + ((Get-ToolkitItemCount $updList) - $maxUpd) + ' older entries in companion\update_history.csv)'); break }
+                $inWin = $(if ($null -ne $u.Date -and ($script:CurrentAllTime -or [datetime]$u.Date -ge $Since)) { ' [IN WINDOW]' } else { '' })
+                $res = $(if ($u.Result -in @('Succeeded', 'Installed')) { '' } else { ' | RESULT=' + $u.Result + $(if ($u.HResult) { ' ' + $u.HResult } else { '' }) })
+                $op = $(if ($u.Operation -eq 'Uninstall') { ' | UNINSTALL' } else { '' })
+                $bld = $(if ($u.Build) { ' | build ' + $u.Build } else { '' })
+                [void]$aiSb.AppendLine('  - ' + $u.DateText + ' | ' + $u.Kind + $op + $res + $bld + ' | ' + $u.Title + ' | via ' + $u.Source + $inWin)
+            }
+        }
+        [void]$aiSb.AppendLine('11-C. Failed or aborted update installs in window: ' + (Get-ToolkitItemCount $updTl.FailedInWindow))
+        foreach ($fu in @($updTl.FailedInWindow | Select-Object -First 25)) {
+            [void]$aiSb.AppendLine('  - ' + $fu.DateText + ' | ' + $fu.Result + ' ' + $fu.HResult + ' | ' + $fu.Title)
+        }
+        [object[]]$drvList = @($updTl.Drivers)
+        [void]$aiSb.AppendLine('11-D. Driver installs and updates (UserPnp 20001' + $(if ($script:CurrentAllTime) { ', all retained' } else { ', in window' }) + '): ' + (Get-ToolkitItemCount $drvList))
+        foreach ($dv in @($drvList | Select-Object -First $maxUpd)) {
+            $st = $(if ($dv.Succeeded) { '' } else { ' | STATUS=' + $dv.Status })
+            $label = $(if ($dv.Driver) { $dv.Driver + $(if ($dv.Version) { ' ' + $dv.Version } else { '' }) + $(if ($dv.Provider) { ' (' + $dv.Provider + ')' } else { '' }) + ' | Device=' + $dv.Device } else { $dv.Message })
+            [void]$aiSb.AppendLine('  - ' + $dv.DateText + ' | ' + $label + $st)
+        }
+        [void]$aiSb.AppendLine('11-E. Change correlation (time proximity only, verify before acting):')
+        if ($null -eq $corr) {
+            [void]$aiSb.AppendLine('  (Not evaluated.)')
+        } else {
+            [void]$aiSb.AppendLine('  Window start used: ' + $corr.WindowStart.ToString('yyyy-MM-dd HH:mm') + '. Signatures already present in the first 24h of the window have an unknown start and are not linked.')
+            if ((Get-ToolkitItemCount $corr.Linked) -eq 0) {
+                [void]$aiSb.AppendLine('  No [MEDIUM-P2] or higher signature started within 72h after an update or driver install.')
+            } else {
+                foreach ($lk in @($corr.Linked)) {
+                    [void]$aiSb.AppendLine('  - ' + $lk.Rating + ' ' + $lk.Signature + ' | Count=' + $lk.Count + ' | FirstSeen=' + $lk.FirstSeen.ToString('yyyy-MM-dd HH:mm:ss'))
+                    foreach ($nc in @($lk.NearbyChanges)) {
+                        [void]$aiSb.AppendLine('      ' + [math]::Round(($lk.FirstSeen - $nc.Date).TotalHours, 1) + 'h earlier: ' + $nc.Kind + ' | ' + $nc.Label + ' (' + $nc.Date.ToString('yyyy-MM-dd HH:mm') + ')')
+                    }
+                }
+            }
+            [void]$aiSb.AppendLine('  Critical+Error events per day before / after each update in the window:')
+            if ((Get-ToolkitItemCount $corr.Rates) -eq 0) {
+                [void]$aiSb.AppendLine('  (No update with at least 1 day of window on both sides.)')
+            } else {
+                foreach ($rt in @($corr.Rates)) {
+                    [void]$aiSb.AppendLine('  - ' + $rt.Date.ToString('yyyy-MM-dd HH:mm') + ' | ' + $rt.Change + ' | before=' + $rt.BeforePerDay + '/day (' + $rt.BeforeDays + 'd) | after=' + $rt.AfterPerDay + '/day (' + $rt.AfterDays + 'd)')
+                }
+            }
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 12: CBS.LOG [SR] & DISM.LOG ERROR / REPAIR HIGHLIGHTS
+    [void]$aiSb.AppendLine('[SECTION 12: CBS.LOG [SR] & DISM.LOG ERROR / REPAIR HIGHLIGHTS | TIME-FILTERABLE: YES (Field=Log Timestamp)]')
+    [string[]]$cbsLines = @($CompanionData.CbsResult.Lines)
+    [string[]]$cbsAlerts = @($cbsLines | Where-Object {
+        ($_ -match '(?i)Cannot repair|Hashes for file member|HASH MISMATCH|corrupt|failed|error|0x800|Repairing|Repaired') -and
+        ($_ -notmatch 'DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C')
+    })
+    [void]$aiSb.AppendLine('CBS.log [SR] Tail (' + (Get-ToolkitItemCount $cbsLines) + ' lines scanned, ' + (Get-ToolkitItemCount $cbsAlerts) + ' highlight line(s)):')
+    if ((Get-ToolkitItemCount $cbsAlerts) -gt 0) {
+        foreach ($cl in @($cbsAlerts | Select-Object -Last 40)) {
+            [void]$aiSb.AppendLine('  ' + $cl)
+        }
+    } elseif ((Get-ToolkitItemCount $cbsLines) -gt 0) {
+        [void]$aiSb.AppendLine('  (No CBS [SR] corruption/error keywords found; showing last 10 [SR] lines:)')
+        foreach ($cl in @($cbsLines | Select-Object -Last 10)) {
+            [void]$aiSb.AppendLine('  ' + $cl)
+        }
+    } else {
+        [void]$aiSb.AppendLine('  (' + $CompanionData.CbsResult.Note + ')')
+    }
+
+    [string[]]$dismLines = @($CompanionData.DismResult.Lines)
+    [string[]]$dismAlerts = @($dismLines | Where-Object {
+        ($_ -match '(?i)\bError\b|Failed|0x800|Corrupt|Warning') -and
+        ($_ -notmatch 'DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C')
+    })
+    [void]$aiSb.AppendLine('dism.log Tail (' + (Get-ToolkitItemCount $dismLines) + ' lines scanned, ' + (Get-ToolkitItemCount $dismAlerts) + ' highlight line(s)):')
+    if ((Get-ToolkitItemCount $dismAlerts) -gt 0) {
+        foreach ($dl in @($dismAlerts | Select-Object -Last 40)) {
+            [void]$aiSb.AppendLine('  ' + $dl)
+        }
+    } elseif ((Get-ToolkitItemCount $dismLines) -gt 0) {
+        [void]$aiSb.AppendLine('  (No DISM real error/warning keywords found; showing last 10 lines:)')
+        foreach ($dl in @($dismLines | Select-Object -Last 10)) {
+            [void]$aiSb.AppendLine('  ' + $dl)
+        }
+    } else {
+        [void]$aiSb.AppendLine('  (' + $CompanionData.DismResult.Note + ')')
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 13: WINDOWS DRIVER STORE (PNPUTIL /ENUM-DRIVERS)
+    $drvStoreCount = Get-ToolkitItemCount $drvStoreRows
+    [void]$aiSb.AppendLine('[SECTION 13: WINDOWS DRIVER STORE (pnputil /enum-drivers: ' + $drvStoreCount + ' package(s)) | TIME-FILTERABLE: NO - Live Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
+    if ($drvStoreCount -eq 0) {
+        [void]$aiSb.AppendLine('  (None captured)')
+    } else {
+        foreach ($ds in $drvStoreRows) {
+            [void]$aiSb.AppendLine('  - ' + $ds.PublishedName + ' | ' + $ds.OriginalName + ' | Provider=' + $ds.Provider + ' | Class=' + $ds.Class + ' | Ver=' + $ds.Version + ' | Signer=' + $ds.Signer)
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 14: HARDWARE IDENTIFIED & SIGNED DRIVER VERSIONS
+    $signedDrvCount = Get-ToolkitItemCount $signedDrvRows
+    [void]$aiSb.AppendLine('[SECTION 14: HARDWARE IDENTIFIED & SIGNED DRIVER VERSIONS (Win32_PnPSignedDriver: ' + $signedDrvCount + ' device(s)) | TIME-FILTERABLE: NO - Live Snapshot ' + $collectedAtIso + ' | ALWAYS KEEP]')
+    if ($signedDrvCount -eq 0) {
+        [void]$aiSb.AppendLine('  (None captured)')
+    } else {
+        foreach ($sd in $signedDrvRows) {
+            [void]$aiSb.AppendLine('  - [' + $sd.Class + '] ' + $sd.DeviceName + ' | Mfg=' + $sd.Manufacturer + ' | Provider=' + $sd.Provider + ' | Ver=' + $sd.Version + ' | DriverReleaseDate=' + $sd.DriverDate + ' | INF=' + $sd.InfName + ' | Signed=' + $sd.IsSigned + ' (' + $sd.Signer + ')')
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 15: ALL INSTALLED PROGRAMS (REGISTRY UNINSTALL KEYS)
+    $progCount = Get-ToolkitItemCount $progRows
+    [void]$aiSb.AppendLine('[SECTION 15: ALL INSTALLED PROGRAMS (Registry Uninstall Keys: ' + $progCount + ' program(s)) | TIME-FILTERABLE: HYBRID (Highlight InstallDate in Window + Keep Full List)]')
+    if ($progCount -eq 0) {
+        [void]$aiSb.AppendLine('  (None captured)')
+    } else {
+        foreach ($pr in $progRows) {
+            $instDisp = $(if ([string]::IsNullOrWhiteSpace($pr.InstallDate)) { 'Unknown' } else { $pr.InstallDate })
+            [void]$aiSb.AppendLine('  - InstallDate=' + $instDisp + ' | ' + $pr.Name + ' | Ver=' + $pr.Version + ' | Publisher=' + $pr.Publisher)
+        }
+    }
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 16: EVTX EXPORT MANIFEST & COLLECTION NOTES
+    [void]$aiSb.AppendLine('[SECTION 16: EVTX EXPORT MANIFEST & COLLECTION NOTES]')
+    if ((Get-ToolkitItemCount $EvtxManifest) -eq 0) {
+        [void]$aiSb.AppendLine('EVTX Export: Not requested in this export mode (Mode 2 - CSV + Full AI Report only).')
+    } else {
+        [void]$aiSb.AppendLine('EVTX Exported Channels:')
+        foreach ($em in $EvtxManifest) {
+            [void]$aiSb.AppendLine('  - ' + $em.Channel + ' | Status=' + $em.Status + ' | Enabled=' + $em.Enabled + ' | Size=' + $em.SizeMB + ' MB | epl=' + $em.ExportExitCode + ' | al=' + $em.ArchiveExitCode)
+        }
+    }
+    [void]$aiSb.AppendLine('Collection Notes & Warnings:')
+    if ($null -eq $Notes -or (Get-ToolkitItemCount $Notes) -eq 0) {
+        [void]$aiSb.AppendLine('  (None)')
+    } else {
+        foreach ($n in $Notes) {
+            [void]$aiSb.AppendLine('  - ' + $n)
+        }
+    }
+
+    $aiReportText = $aiSb.ToString()
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $reportByteCount = $utf8NoBom.GetByteCount($aiReportText)
+    [System.IO.File]::WriteAllText($PrimaryOutputPath, $aiReportText, $utf8NoBom)
+    $secondaryWritten = $false
+    if (-not [string]::IsNullOrWhiteSpace($SecondaryOutputPath)) {
+        try {
+            [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom)
+            $secondaryWritten = $true
+        } catch {
+            Write-Host ('[WARN] Could not write the AI report sidecar copy (' + $SecondaryOutputPath + '): ' + $_.Exception.Message + ' The copy inside the bundle is still complete.') -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('AI report sidecar write failed: ' + $_.Exception.Message) }
+        }
+    }
+
+    return [PSCustomObject]@{
+        OverallBanner = $overallBanner
+        CritFlags     = $critFlags
+        WarnFlags     = $warnFlags
+        CritCount     = $critCount
+        ErrCount      = $errCount
+        WarnCount     = $warnCount
+        P0Count       = $p0Count
+        P1Count       = $p1Count
+        P2Count       = $p2Count
+        P3Count       = $p3Count
+        ReportBytes   = $reportByteCount
+        PrimaryPath   = $PrimaryOutputPath
+        SecondaryWritten = $secondaryWritten
+    }
+}
+
+# ============================================================================
+# MODULE 9: ARCHIVE PACKAGING (COMPRESS-ARCHIVE / .NET ZIPFILE / TAR.EXE)
+# ============================================================================
+function Compress-DiagnosticBundle {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$StagingDir,
+        [Parameter(Mandatory = $true)]
+        [string]$ZipPath,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    Enter-EvdStep -Label 'Packaging the ZIP bundle (Compress-Archive, .NET ZipFile or tar.exe)'
+
+    # Guard against Windows PowerShell 5.1 (.NET Framework 4.x) ZipArchive 2 GB per-file limit
+    $maxSafeBytes = [int64]1932735283
+    [object[]]$oversized = @(Get-ChildItem -LiteralPath $StagingDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -ge $maxSafeBytes })
+    $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+    $zipped = $false
+
+    if ((Get-ToolkitItemCount $oversized) -gt 0) {
+        $names = ($oversized | ForEach-Object { $_.Name + ' (' + [math]::Round($_.Length / 1GB, 2) + ' GB)' }) -join ', '
+        if ($null -ne $Notes) { $Notes.Add("Large file(s) detected ($names); routing archive creation through tar.exe (if present) to bypass PS 5.x 2 GB limit.") }
+        Write-Host ('  - [INFO] Large file(s) detected; checking tar.exe for ZIP64 packaging: ' + $names) -ForegroundColor Cyan
+    }
+
+    $hasCompressCmdlet = ($null -ne (Get-Command -Name 'Compress-Archive' -ErrorAction SilentlyContinue))
+    if ((Get-ToolkitItemCount $oversized) -eq 0 -and $hasCompressCmdlet) {
+        try {
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction Stop }
+            [string[]]$childPaths = @(Get-ChildItem -LiteralPath $StagingDir -Force | Select-Object -ExpandProperty FullName)
+            if ((Get-ToolkitItemCount $childPaths) -eq 0) { throw 'Staging directory is empty.' }
+            Compress-Archive -LiteralPath $childPaths -DestinationPath $ZipPath -CompressionLevel Optimal -Force -ErrorAction Stop
+            $zipped = (Test-Path -LiteralPath $ZipPath)
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('Compress-Archive fell back to .NET ZipFile: ' + $_.Exception.Message) }
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        }
+    } elseif ((Get-ToolkitItemCount $oversized) -eq 0) {
+        if ($null -ne $Notes) { $Notes.Add('Compress-Archive cmdlet unavailable; using .NET System.IO.Compression.ZipFile fallback.') }
+    }
+
+    # Compatibility fallback: .NET Framework 4.5+ System.IO.Compression.ZipFile (used when Compress-Archive is missing or fails)
+    if (-not $zipped -and (Get-ToolkitItemCount $oversized) -eq 0) {
+        try {
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction Stop }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($StagingDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            $zipped = (Test-Path -LiteralPath $ZipPath)
+            if ($zipped) { Write-Host '[INFO] Packaged diagnostic archive via .NET System.IO.Compression.ZipFile fallback.' -ForegroundColor Cyan }
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('.NET ZipFile fallback failed: ' + $_.Exception.Message) }
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    if (-not $zipped -and (Test-Path -LiteralPath $tarExe)) {
+        if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        $tarRes = Invoke-ToolkitNativeCommand -FilePath $tarExe -Arguments @('-a', '-c', '-f', $ZipPath, '-C', $StagingDir, '.')
+        if ($tarRes.ExitCode -eq 0 -and (Test-Path -LiteralPath $ZipPath)) {
+            $zipped = $true
+            Write-Host '[INFO] Packaged diagnostic archive via inbox System32\tar.exe.' -ForegroundColor Cyan
+        } else {
+            $tarErr = ($tarRes.Output -join ' ').Trim()
+            if ($null -ne $Notes) { $Notes.Add("tar.exe packaging failed (exit $($tarRes.ExitCode)): $tarErr") }
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    if ($zipped) {
+        $zipSizeMB = [math]::Round((Get-Item -LiteralPath $ZipPath).Length / 1MB, 2)
+        Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host ('[EXPORT] Portable diagnostic bundle saved (' + $zipSizeMB + ' MB): ' + $ZipPath) -ForegroundColor Green
+        return [PSCustomObject]@{ Zipped = $true; OutputPath = $ZipPath }
+    }
+
+    Write-Host ('[WARN] Archive compression could not complete; uncompressed diagnostic folder retained at: ' + $StagingDir) -ForegroundColor Yellow
+    return [PSCustomObject]@{ Zipped = $false; OutputPath = $StagingDir }
+}
+
+# ============================================================================
+# EXPORT SPACE CHECK (typed confirmation when the full export could fill the drive)
+# ============================================================================
+function Confirm-EvdExportSpace {
+    # Returns the export mode to use: '1' (full bundle) or '2' (CSV + report, no .evtx copies).
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PreferredDir,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    $channels = @('System', 'Application', 'Setup', 'Microsoft-Windows-WindowsUpdateClient/Operational', 'Microsoft-Windows-Ntfs/Operational', 'Microsoft-Windows-Diagnostics-Performance/Operational', 'Microsoft-Windows-DriverFrameworks-UserMode/Operational')
+    $logBytes = [int64]0
+    foreach ($ch in $channels) {
+        try { $logBytes += [int64](Get-ToolkitSafeProperty -InputObject (Get-WinEvent -ListLog $ch -ErrorAction Stop) -PropertyName 'FileSize' -DefaultValue 0) } catch {}
+    }
+    # Staging copy + ZIP + companion files and report (about 64 MB)
+    $needBytes = ($logBytes * 2) + 64MB
+    $outDir = $PreferredDir
+    try { $outDir = Resolve-ToolkitWritableDir -PreferredDir $PreferredDir -Notes $Notes } catch { return '1' }
+    $drive = $null
+    try { $drive = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($outDir)) } catch { return '1' }
+    if ($null -eq $drive -or -not $drive.IsReady) { return '1' }
+    $freeAfter = [int64]$drive.AvailableFreeSpace - $needBytes
+    $reserve = [int64][math]::Max(2GB, [double]$drive.TotalSize * 0.05)
+    $needMb = [math]::Round($needBytes / 1MB)
+    $freeMb = [math]::Round([double]$drive.AvailableFreeSpace / 1MB)
+    if ($freeAfter -ge $reserve) { return '1' }
+
+    $isSystemDrive = ($drive.Name.TrimEnd('\') -ieq ([string]$env:SystemDrive).TrimEnd('\'))
+    Write-Host ''
+    Write-Host ('[WARN] The full export needs about ' + $needMb + ' MB on ' + $drive.Name + ' but only ' + $freeMb + ' MB is free.') -ForegroundColor Yellow
+    if ($isSystemDrive) {
+        Write-Host '       This is the Windows drive. Filling it can stop updates and make Windows unstable.' -ForegroundColor Yellow
+    }
+    $ok = Read-ToolkitTypedConfirmation -Word 'EXPORT' -Prompt ('Write the full .evtx + ZIP export to ' + $drive.Name + ' anyway') -Details @(
+        ('Space needed: about ' + $needMb + ' MB; free now: ' + $freeMb + ' MB.'),
+        'Anything else skips the .evtx copies and writes the CSV and AI report only (Mode 2).',
+        'Tip: copy the script to a USB drive or another disk with more space and run it from there.'
+    ) -NonInteractive ($env:EVD_NONINTERACTIVE -eq '1')
+    if ($ok) {
+        if ($null -ne $Notes) { $Notes.Add('Low free space on ' + $drive.Name + ' (' + $freeMb + ' MB free, about ' + $needMb + ' MB needed); full export confirmed by typing EXPORT.') }
+        return '1'
+    }
+    Write-Host '[INFO] Switching to Mode 2: CSV + AI report, no .evtx copies.' -ForegroundColor Cyan
+    if ($null -ne $Notes) { $Notes.Add('Low free space on ' + $drive.Name + ' (' + $freeMb + ' MB free, about ' + $needMb + ' MB needed); switched to Mode 2 (no .evtx export).') }
+    return '2'
+}
+
+# ============================================================================
+# MAIN ENTRYPOINT
+# ============================================================================
+$exitCode = 0
+$notes = [System.Collections.Generic.List[string]]::new()
+$script:TranscriptActive = $false
+$script:TranscriptPath = ''
+
+try {
+    # Shared session guards: QuickEdit off, idle sleep blocked, no-scroll buffer (replayed at exit)
+    $guards = Enter-ToolkitSessionGuards -AllowScroll ($env:EVD_ALLOW_SCROLL -eq '1') -NonInteractive ($env:EVD_NONINTERACTIVE -eq '1')
+    Write-Host ('[SHIELD] Host=' + $guards.Host + ' | QuickEdit=' + $(if ($guards.QuickEditOff) { 'OFF' } else { 'Default' }) + ' | SleepGuard=' + $(if ($guards.SleepGuard) { 'ON' } else { 'OFF' }) + ' | NoScroll=' + $(if ($guards.NoScroll) { 'ON (output replayed at exit; /AllowScroll to disable)' } else { 'OFF' })) -ForegroundColor DarkCyan
+
+    if ($env:EVD_NO_LOG -ne '1') {
+        try {
+            $logBase = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
+            $logDir = Join-Path $logBase 'logs'
+            if (-not (Test-Path -LiteralPath $logDir)) { [void](New-Item -ItemType Directory -Path $logDir -Force) }
+            $script:TranscriptPath = Join-Path $logDir ('Invoke-EventViewerDiagnostics_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.log')
+            Start-Transcript -LiteralPath $script:TranscriptPath -Force | Out-Null
+            $script:TranscriptActive = $true
+        } catch {
+            $notes.Add('Default transcript logging could not start: ' + $_.Exception.Message)
+            $script:TranscriptActive = $false
+        }
+    }
+
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    $isCompatEdition = ($env:EVD_EDITION -like 'Compat*')
+    if ($isCompatEdition) {
+        Write-Host (' Windows Event Viewer & System Diagnostics Toolkit [Compat, 24H2 and older] (v' + $env:EVD_VERSION + ')') -ForegroundColor White
+        Write-Host ' Target: Windows 10 / Windows 11 24H2 and older / Server 2016-2025 | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
+    } else {
+        Write-Host (' Windows Event Viewer & System Diagnostics Toolkit [Main, 25H2 and newer] (v' + $env:EVD_VERSION + ')') -ForegroundColor White
+        Write-Host ' Target: Windows 11 25H2 and newer (build 26200+) | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
+    }
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    if ($script:TranscriptActive) { Write-Host ('[LOG] Session transcript: ' + $script:TranscriptPath) -ForegroundColor DarkGray }
+    Write-Host ''
+
+    # The shared components need Windows PowerShell 5.1 or PowerShell 7 (Windows 10 1607 and later ship 5.1)
+    if ($PSVersionTable.PSVersion -lt [version]'5.1') {
+        Write-Host ('[BLOCKED] PowerShell ' + $PSVersionTable.PSVersion + ' is too old. Windows PowerShell 5.1 or PowerShell 7 is required.') -ForegroundColor Red
+        Set-ToolkitTaskbarProgress -State 2 -Percent 100
+        $exitCode = 1
+        exit $exitCode
+    }
+
+    if (-not (Test-ToolkitAdministrator)) {
+        Write-Host '[BLOCKED] PowerShell session is not elevated as Administrator.' -ForegroundColor Red
+        Set-ToolkitTaskbarProgress -State 2 -Percent 100
+        $exitCode = 1
+        exit $exitCode
+    }
+
+    $hostInfo = Get-HostEnvironmentInfo
+    $systemProfile = Get-DetailedSystemProfile
+
+    # Free-RAM check (warns only). Large All Time / Level 3 runs hold every event in memory.
+    $memCheck = Test-ToolkitFreeMemory -MinimumMB 512 -RecommendedMB 1024 -Purpose 'Event Viewer Diagnostic'
+    if ($null -ne $memCheck -and [string]$memCheck.Level -in @('Low', 'BelowMinimum')) {
+        $notes.Add('Free memory at start: ' + [string]$memCheck.Message)
+        if ([string]$memCheck.Level -eq 'BelowMinimum') {
+            Write-Host '       Tip: close other programs, or pick a shorter lookback window and detail Level 1 or 2 below.' -ForegroundColor Yellow
+        }
+    }
+
+    # Edition advisory: both editions run the same payload and every fallback is runtime-detected,
+    # so running the "other" edition is safe; this only points the technician at the matching file.
+    $isNewClient = (($hostInfo.BuildInt -ge 26200) -and (-not $hostInfo.IsServer))
+    if ($isCompatEdition -and $isNewClient) {
+        $warnMsg = 'Detected ' + $hostInfo.Caption + ' (Build ' + $hostInfo.FullBuild + '). This Compat edition targets Windows 11 24H2 and older, Windows 10 and Windows Server 2016-2025. Invoke-EventViewerDiagnostics.cmd is the matching edition for Windows 11 25H2 and newer.'
+        Write-Host ('[INFO] ' + $warnMsg) -ForegroundColor Cyan
+        Write-Host '       Continuing: results are identical, only the edition label differs.' -ForegroundColor Gray
+        Write-Host ''
+        $notes.Add($warnMsg)
+    } elseif ((-not $isCompatEdition) -and ($hostInfo.BuildInt -gt 0) -and (-not $isNewClient)) {
+        $warnMsg = 'Detected ' + $hostInfo.Caption + ' (Build ' + $hostInfo.FullBuild + '). This Main edition targets Windows 11 25H2 and newer (build 26200+). Invoke-EventViewerDiagnostics-Compat.cmd is the matching edition for Windows 11 24H2 and older, Windows 10 and Windows Server 2016-2025.'
+        Write-Host ('[INFO] ' + $warnMsg) -ForegroundColor Cyan
+        Write-Host '       Continuing: every compatibility fallback is detected at runtime, so results are identical.' -ForegroundColor Gray
+        Write-Host ''
+        $notes.Add($warnMsg)
+    }
+
+    # Prompt 1: Lookback window (30s timeout, default 14 days / 336 hours, includes [6] All Time)
+    Write-Host 'Select Event Log triage lookback window:' -ForegroundColor White
+    Write-Host '  [1] Last 24 Hours  (1 Day)'
+    Write-Host '  [2] Last 72 Hours  (3 Days)'
+    Write-Host '  [3] Last 168 Hours (7 Days)'
+    Write-Host '  [4] Last 336 Hours (14 Days - Default)'
+    Write-Host '  [5] Last 720 Hours (30 Days)'
+    Write-Host '  [6] All Time       (Entire retained log history)'
+    $defaultWin = $(if ($env:EVD_ALL_TIME -eq '1') { '6' } else { '4' })
+    $winChoice = Read-TimedChoice -Prompt ('Choose lookback window [1-6] (Defaults to ' + $defaultWin + ' in 30s): ') -Choices '123456' -DefaultChoice $defaultWin -TimeoutSeconds 30
+    $lookbackHours = 336
+    $script:CurrentAllTime = $false
+    switch ($winChoice) {
+        '1' { $lookbackHours = 24 }
+        '2' { $lookbackHours = 72 }
+        '3' { $lookbackHours = 168 }
+        '4' { $lookbackHours = 336 }
+        '5' { $lookbackHours = 720 }
+        '6' { $lookbackHours = 0; $script:CurrentAllTime = $true }
+    }
+
+    # Prompt 2: Output detail level (30s timeout; CLI /Level1 -> '3', /Level2 -> '2', /Level3 -> '1')
+    Write-Host ''
+    Write-Host 'Select diagnostic output detail level:' -ForegroundColor White
+    Write-Host '  [1] Level 3 - Verbose Triage (maximum AI report detail, untruncated event messages)'
+    Write-Host '  [2] Level 2 - Medium Triage  (expanded AI report, top events & full CSV export) [Default]'
+    Write-Host '  [3] Level 1 - Summary Only   (compact console output, full AI report on export)'
+    $defaultLvlChoice = switch ($env:EVD_DETAIL_LEVEL) { '3' { '1' } '2' { '2' } '1' { '3' } default { '2' } }
+    $lvlChoice = Read-TimedChoice -Prompt ('Choose output detail level [1-3] (Defaults to ' + $defaultLvlChoice + ' in 30s): ') -Choices '123' -DefaultChoice $defaultLvlChoice -TimeoutSeconds 30
+    $script:DetailLevel = switch ($lvlChoice) { '1' { 3 } '2' { 2 } '3' { 1 } default { 2 } }
+
+    # Prompt 3: Export mode (30s timeout, default Full Portable ZIP Bundle)
+    Write-Host ''
+    Write-Host 'Select diagnostic export mode:' -ForegroundColor White
+    Write-Host '  [1] Most Detailed Export (Full Portable Bundle: .evtx + Full AI Report + Triage CSV + Companion Diagnostics -> .zip) [Default]'
+    Write-Host '  [2] Medium Export        (Triage CSV + Full AI Report sidecar, no .evtx bundle)'
+    Write-Host '  [3] Light Output         (Console Triage Only, read-only / minimal footprint)'
+    $modeChoice = Read-TimedChoice -Prompt 'Choose export mode [1-3] (Defaults to 1 in 30s): ' -Choices '123' -DefaultChoice '1' -TimeoutSeconds 30
+
+    Write-Host ''
+    $since = $(if ($script:CurrentAllTime) { [datetime]::MinValue } else { (Get-Date).AddHours(-$lookbackHours) })
+    $winDesc = $(if ($script:CurrentAllTime) { 'All Time (entire retained log)' } else { ($since.ToString('yyyy-MM-dd HH:mm:ss') + ' to now (' + $lookbackHours + 'h window)') })
+    Write-Host ('[INFO] Starting audit across: ' + $winDesc + ' | Detail Level: ' + $script:DetailLevel) -ForegroundColor Cyan
+    Write-Host ''
+
+    # Mode 1 writes .evtx copies plus a ZIP: check free space on the output drive first. Filling the
+    # system drive can stop Windows working properly, so a tight fit needs a typed confirmation.
+    if ($modeChoice -eq '1') {
+        $modeChoice = Confirm-EvdExportSpace -PreferredDir $env:SCRIPT_DIR -Notes $notes
+    }
+
+    $totalSteps = $(if ($modeChoice -eq '1') { 10 } elseif ($modeChoice -eq '2') { 8 } else { 6 })
+    Start-ToolkitActivity -Name 'Event Viewer Diagnostic' -TotalSteps $totalSteps
+
+    $triage = Invoke-EventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
+    if ($triage.Blocked) {
+        $exitCode = $triage.ExitCode
+        exit $exitCode
+    }
+
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $triagedEventCount = Get-ToolkitItemCount $triage.Events
+    $topProvCount = Get-ToolkitItemCount $triage.TopProviders
+
+    if ($modeChoice -eq '2') {
+        $outDir = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
+        $outCsv = Join-Path $outDir ('EventViewer_Triage_' + $stamp + '.csv')
+        Save-TriageCsv -Events $triage.Events -Path $outCsv
+        Write-Host ('[EXPORT] Saved ' + $triagedEventCount + ' triaged event(s) to: ' + $outCsv) -ForegroundColor Green
+
+        $compData = Export-CompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
+        $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
+        $aiResult = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath
+
+        Write-Host ''
+        Write-Host ('Overall Health    : ' + $aiResult.OverallBanner) -ForegroundColor $(if ($aiResult.CritFlags -gt 0) { 'Red' } elseif ($aiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
+        Write-Host ('Triaged CSV Rows  : ' + $triagedEventCount + ' ([CRITICAL-P0]=' + $aiResult.P0Count + ', [HIGH-P1]=' + $aiResult.P1Count + ', [MEDIUM-P2]=' + $aiResult.P2Count + ', [LOW-P3]=' + $aiResult.P3Count + ')')
+        Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiSidecarPath) -ForegroundColor Green
+
+        if ((Test-ToolkitInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
+            try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $aiSidecarPath + '"') -ErrorAction SilentlyContinue | Out-Null } catch {}
+        }
+    } elseif ($modeChoice -eq '1') {
+        $outDir = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
+        $bundleName = 'EventViewer_Diagnostics_' + $stamp
+        $stagingDir = Join-Path $outDir $bundleName
+        $zipPath = Join-Path $outDir ($bundleName + '.zip')
+        [void](New-Item -ItemType Directory -Path $stagingDir -Force)
+
+        $triageCsvPath = Join-Path $stagingDir 'priority_event_triage.csv'
+        Save-TriageCsv -Events $triage.Events -Path $triageCsvPath
+
+        $topProvPath = Join-Path $stagingDir 'top_error_providers.csv'
+        if ($topProvCount -gt 0) {
+            $triage.TopProviders | Export-Csv -LiteralPath $topProvPath -NoTypeInformation -Encoding UTF8
+        } else {
+            [System.IO.File]::WriteAllText($topProvPath, ('"LogName","ProviderName","CriticalErrorCount"' + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
+        }
+
+        $evtxDir = Join-Path $stagingDir 'evtx'
+        [object[]]$evtxManifest = @(Export-PortableEvtxLogs -EvtxDir $evtxDir -Notes $notes)
+
+        $compDir = Join-Path $stagingDir 'companion'
+        $compData = Export-CompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
+
+        $aiStagingPath = Join-Path $stagingDir 'AI_Noteworthy_Events_Report.txt'
+        $zipParentDir = [System.IO.Path]::GetDirectoryName($zipPath)
+        $aiSidecarPath = Join-Path $zipParentDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
+        $aiResult = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest $evtxManifest -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiStagingPath -SecondaryOutputPath $aiSidecarPath
+
+        Write-Host ''
+        Write-Host ('Overall Health    : ' + $aiResult.OverallBanner) -ForegroundColor $(if ($aiResult.CritFlags -gt 0) { 'Red' } elseif ($aiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
+        Write-Host ('Triaged CSV Rows  : ' + $triagedEventCount + ' ([CRITICAL-P0]=' + $aiResult.P0Count + ', [HIGH-P1]=' + $aiResult.P1Count + ', [MEDIUM-P2]=' + $aiResult.P2Count + ', [LOW-P3]=' + $aiResult.P3Count + ')')
+        $aiShownPath = $(if ($aiResult.SecondaryWritten) { $aiSidecarPath } else { $aiStagingPath })
+        Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiShownPath) -ForegroundColor Green
+
+        [void](Compress-DiagnosticBundle -StagingDir $stagingDir -ZipPath $zipPath -Notes $notes)
+        if ((Test-ToolkitInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
+            try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $aiSidecarPath + '"') -ErrorAction SilentlyContinue | Out-Null } catch {}
+        }
+    }
+
+    Write-Host ''
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host ' Diagnostic run complete.' -ForegroundColor Green
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    $exitCode = 0
+    Stop-ToolkitActivity -Result Completed
+} catch {
+    Set-ToolkitTaskbarProgress -State 2 -Percent 100
+    Write-Host ''
+    Write-Host ('[ERROR] Unhandled diagnostic error: ' + $_.Exception.Message) -ForegroundColor Red
+    if ($null -ne $_.InvocationInfo) {
+        Write-Host ('        At line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim()) -ForegroundColor DarkYellow
+    }
+    $exitCode = 1
+} finally {
+    # Runs on success, on error and on Ctrl+C. Order: stop the running indicator (restores the
+    # window title), stop the transcript, then the shared guards restore QuickEdit, leave the
+    # no-scroll buffer and replay the session into normal scrollback, THEN wait for ENTER/ESC in
+    # the normal buffer so the operator can scroll up and copy text before the window closes.
+    Stop-ToolkitActivity -Result $(if ($exitCode -eq 0) { 'Silent' } else { 'Failed' })
+    if ($script:TranscriptActive) {
+        try { Stop-Transcript | Out-Null } catch {}
+        $script:TranscriptActive = $false
+    }
+    Exit-ToolkitSessionGuards
+    if (Test-ToolkitInteractiveSession) {
+        Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
+    }
+}
+
+exit $exitCode
