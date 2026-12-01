@@ -146,7 +146,7 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
   <tr><td>0</td><td>Health scorecard (11 areas, each OK / INFO / WARN / CRITICAL) and top suspects; also printed at the end of the run</td></tr>
   <tr><td>1</td><td>System: model, BIOS, CPU clock sample, power plan, Fast Startup, RAM, disks, BitLocker, pending restart</td></tr>
   <tr><td>2-3</td><td>Event counts, filtered noise, top error providers</td></tr>
-  <tr><td>4-5</td><td>Event signatures and timeline</td></tr>
+  <tr><td>4-5</td><td>Event signatures (each with a recency label) and timeline</td></tr>
   <tr><td>6-7</td><td>Storage SMART counters, devices in error</td></tr>
   <tr><td>8</td><td>Crash dump list (names and dates only)</td></tr>
 </table>
@@ -155,7 +155,7 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
   <tr><td>9</td><td>Windows Recovery Environment (WinRE) and Secure Boot 2023</td></tr>
   <tr><td>10</td><td>Reliability Monitor</td></tr>
   <tr><td>11</td><td>Update and change timeline (11-A to 11-E)</td></tr>
-  <tr><td>12</td><td>Component-Based Servicing (CBS) and DISM log lines</td></tr>
+  <tr><td>12</td><td>Component-Based Servicing (CBS) and DISM log lines, with recency labels</td></tr>
   <tr><td>13-15</td><td>Driver store, in-use drivers, installed programs</td></tr>
   <tr><td>16</td><td><code>.evtx</code> manifest and collection notes</td></tr>
 </table>
@@ -163,6 +163,10 @@ Paste or attach it to an AI assistant with the symptom and the day it started.</
 <p>The instructions tell the assistant to start from the symptom date and the changes in the 7 days before it, name the provider and
 event ID for every claim, give a confidence for each conclusion, label commands as read-only or system-changing, and never suggest
 turning off Secure Boot, BitLocker, Microsoft Defender or Windows Update as a fix.</p>
+<p>Logs keep weeks of history, so each signature and the CBS / DISM lines carry a recency label: <b>ONGOING</b> or <b>RECENT</b>
+(seen in the last 2 days), <b>QUIET</b> (2-7 days) or <b>HISTORICAL</b> (over 7 days), with the last-seen date, the pattern and the
+count since the last boot. The assistant treats old and one-off entries as history, and recommends SFC, DISM, CHKDSK, reinstalls or a
+reset only for ongoing or recent evidence that points at that repair; otherwise it says no repair is needed.</p>
 
 <h3>Rolling back a change</h3>
 <ul>

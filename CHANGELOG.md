@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.8.0] - 2026-12-01
+
+The AI no longer recommends repairs for problems that have already stopped.
+
+### Added
+- **Recency labels in the AI report.** Every SECTION 4 signature has a `Recency:` line
+  (`Status`, `LastSeen`, `Pattern`, `ActiveDays`, `SinceLastBoot`), and SECTION 12 has
+  one for the CBS.log `[SR]` and dism.log highlight lines, taken from the date at the
+  start of each log line. Status is `ONGOING` or `RECENT` (seen in the last 2 days),
+  `QUIET` (2-7 days) or `HISTORICAL` (over 7 days). The CBS line also counts `Repaired`
+  and `Cannot repair` lines. New helpers `Get-EvdRecency` and `Get-EvdLogLineTimes`.
+- **AI instructions rule 2, "Current or historical?"**, with a repair gate: SFC
+  `/scannow`, DISM `/RestoreHealth`, CHKDSK, driver reinstalls, an in-place repair
+  upgrade or a reset are recommended only for `ONGOING` or `RECENT` evidence (or
+  evidence that matches the symptom in time) that points at that repair. Otherwise the
+  answer says "No repair needed" and at most offers `sfc /verifyonly` or
+  `DISM /Online /Cleanup-Image /CheckHealth`. Old, quiet and one-off findings go to the
+  ignore list; errors that stopped after an update, restart or repair are reported as
+  most likely fixed; the whole-window counts in SECTION 0, 2 and 3 must be checked
+  against the recency first.
+- Tests for the four statuses, log-line dates and the new report lines.
+
+### Changed
+- The rest of the instructions are renumbered (3-10). The verdict lists current
+  findings only and says "no action needed" when nothing is ongoing; each finding shows
+  its status and last-seen date; the ignore list includes historical items.
+
+### Fixed
+- A PC with an old System File Checker run in CBS.log was told to run SFC again. The
+  report copied the CBS.log tail without dates and the instructions did not say that
+  CBS.log keeps every earlier run (and logs `Repairing` even when a file is only
+  checked). Reported by the owner after a run on their own PC.
+
 ## [2.7.2] - 2026-12-01
 
 Final re-audit.
