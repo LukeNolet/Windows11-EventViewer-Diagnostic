@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- **Shared launcher (LAUNCHER v1):** the `.cmd` launcher part of every script is now the shared block from [Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-/tree/main/launcher), byte-identical across all five toolkit repos and kept in sync by `tools/sync-launcher.mjs`. Per-script settings live in `TOOL_*` variables above the block, and a `:TOOL_ADAPTER` section maps the shared `TOOLKIT_*` variables to the names the payload already reads, so the PowerShell payload is unchanged.
+- **Standard switches and help:** `/ForcePS5 /NonInteractive /NoWT /NoLog /AllowScroll /?` in every script, forwarded through UAC and Windows Terminal. Unknown switches now print a warning instead of being ignored.
+- **Standard exit codes:** `0` OK or warnings, `1` error / not admin / UAC declined / payload marker missing / PowerShell not found, `2` blocked or critical, `3`+ tool-specific.
+- **Crash-safe scroll restore:** if PowerShell ends while the no-scroll screen is active, the launcher leaves the alternate screen and reprints the captured output (`TOOLKIT_REPLAY_FILE`) so it can be scrolled and copied.
+- **PR check:** new `.github/workflows/verify-toolkit.yml` runs `tools/verify-toolkit.mjs` (ASCII/CRLF, launcher block identical to `tools/launcher-block.cmd`, version agreement, known-bad patterns) and `tools/Test-ToolkitLaunchers.ps1` on Windows (`/?` smoke test, payload and `.ps1` parse under PowerShell 5.1 and 7) on every pull request.
+- **Launcher fixes from the review:** admin fallback now uses the real High integrity SID `S-1-16-12288` (was `S-1-5-16-12288`), PowerShell 7 is found through `ProgramW6432` from 32-bit cmd, and elevation no longer needs `[Environment]::UserInteractive`.
+- **Exit codes:** a missing payload marker now exits `1` (was `99`) and a missing PowerShell exits `1` (was `9009`). `/NoScroll` is still accepted and ignored.
+- `SHA256SUMS.txt` regenerated for both launchers.
+
 ### Fixed
 - **No more false "ATTENTION NEEDED" on healthy PCs.** Secure Boot 2023 only warns when Secure Boot is disabled or servicing recorded an error (shared `Get-ToolkitSecureBootState`); `NotStarted`, `InProgress` and `PendingReboot` are info. Pending reboot only warns for CBS `RebootPending` or WU `RebootRequired`; `PendingFileRenameOperations` is shown as an info count. Trigger-start services are skipped and only stopped services with a non-zero exit code warn.
 - **Storage findings use one severity each.** SMART failures (Unhealthy / Pred Fail / uncorrected errors) are critical, SMART warnings, wear >= 80% and Disk/NVMe priority events are warnings, low space is a warning, and `HealthStatus=Unknown` (USB, virtual) is info instead of a SMART alert.

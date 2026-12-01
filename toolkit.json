@@ -1,0 +1,10 @@
+{
+  "tool": "Windows Event Viewer & System Diagnostics Toolkit",
+  "launcherFiles": [
+    "scripts/Invoke-EventViewerDiagnostics.cmd",
+    "scripts/Invoke-EventViewerDiagnostics-Compat.cmd"
+  ],
+  "versionFiles": ["CHANGELOG.md"],
+  "sha256sums": "SHA256SUMS.txt",
+  "ignore": ["node_modules/", "dist/"]
+}
