@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Main - 25H2 & Newer)
 :: File    : Invoke-EventViewerDiagnostics.cmd
-:: Version : 2.7.1
+:: Version : 2.7.2
 :: Target  : Windows 11 25H2 and Newer (OS Build 26200+)
 :: Note    : For Windows 11 24H2 & older, Windows 10, or Windows Server
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
@@ -13,7 +13,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
-set "TOOL_VERSION=2.7.1"
+set "TOOL_VERSION=2.7.2"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -173,13 +173,17 @@ if not "%ERRORLEVEL%"=="1" (
   "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
   "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
   "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
-  "try { Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
-if not "%ERRORLEVEL%"=="0" (
+  "try { $p = Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -ErrorAction Stop } catch { exit 1223 };" ^
+  "if ($null -eq $p) { exit 0 }; try { $null = $p.Handle; Write-Host '[INFO] Running in the elevated window. This window closes when it finishes.'; $p.WaitForExit(); $c = $p.ExitCode } catch { $c = 0 }; if ($null -eq $c -or [int]$c -eq 1223) { $c = 1 }; exit [int]$c"
+set "TK_ELEV_EXIT=%ERRORLEVEL%"
+if "%TK_ELEV_EXIT%"=="1223" (
     echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
     pause
     exit /b 1
 )
-exit /b 0
+:: The elevated window's exit code (0 when it handed off to Windows Terminal; see README)
+if "%TK_ELEV_EXIT%"=="-1073741510" set "TK_ELEV_EXIT=1"
+exit /b %TK_ELEV_EXIT%
 
 :TK_ADMIN_OK
 :: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
@@ -208,6 +212,7 @@ call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
   "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
+  "try { $tp = [System.IO.Path]::GetTempPath(); $old = [DateTime]::Now.AddDays(-1); foreach ($pat in @('tk_paused_*.tmp', 'tk_replay_*.txt', 'tk_proc_*.out', 'tk_proc_*.err')) { foreach ($f in [System.IO.Directory]::GetFiles($tp, $pat)) { if ([System.IO.File]::GetLastWriteTime($f) -lt $old) { try { [System.IO.File]::Delete($f) } catch {} } } } } catch {};" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
@@ -1236,7 +1241,7 @@ function Test-ToolkitFreeMemory {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.2
+# Version   : 1.0.3
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -1799,6 +1804,11 @@ function Invoke-ToolkitProcessWithActivity {
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+        # Ctrl+C reaches the program too; give it a moment to exit, so its redirected
+        # output files are no longer open and can be deleted below.
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            try { [void]$proc.WaitForExit(3000) } catch {}
+        }
         if ($null -ne $proc -and -not $proc.HasExited) {
             Write-Host ('[WARN] ' + $Label + ' is still running in the background (process id ' + $proc.Id + '). Let it finish before running repairs again.') -ForegroundColor Yellow
         }
@@ -5637,6 +5647,8 @@ function Confirm-EvdExportSpace {
 # ============================================================================
 $exitCode = 0
 $runCompleted = $false
+# Bundle folder and ZIP of a run in progress; removed if Ctrl+C stops it before packaging ends
+$script:EvdCancelCleanup = @()
 $notes = [System.Collections.Generic.List[string]]::new()
 $script:TranscriptActive = $false
 $script:TranscriptPath = ''
@@ -5802,6 +5814,7 @@ try {
         $bundleName = 'EventViewer_Diagnostics_' + $stamp
         $stagingDir = Join-Path $outDir $bundleName
         $zipPath = Join-Path $outDir ($bundleName + '.zip')
+        $script:EvdCancelCleanup = @($stagingDir, $zipPath)
         [void](New-Item -ItemType Directory -Path $stagingDir -Force)
 
         $triageCsvPath = Join-Path $stagingDir 'priority_event_triage.csv'
@@ -5830,6 +5843,7 @@ try {
         Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiShownPath) -ForegroundColor Green
 
         [void](Compress-DiagnosticBundle -StagingDir $stagingDir -ZipPath $zipPath -Notes $notes)
+        $script:EvdCancelCleanup = @()
         if ((Test-ToolkitInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
             try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $aiSidecarPath + '"') -ErrorAction SilentlyContinue | Out-Null } catch {}
         }
@@ -5859,7 +5873,25 @@ try {
     if ($exitCode -eq 0 -and -not $runCompleted) {
         $exitCode = 1
         Stop-ToolkitActivity -Result Cancelled
-        Write-Host '[CANCELLED] The run was stopped before it finished. Files written so far (an unzipped EventViewer_Diagnostics_* folder or a CSV) may be incomplete.' -ForegroundColor Yellow
+        # Ctrl+C during the bundle: its folder and any half-written ZIP are incomplete and
+        # are deleted. Only paths this run created (time-stamped names) are in the list.
+        $removedPartial = $false
+        foreach ($partial in @($script:EvdCancelCleanup)) {
+            try {
+                if (-not [string]::IsNullOrWhiteSpace($partial) -and (Test-Path -LiteralPath $partial)) {
+                    Remove-Item -LiteralPath $partial -Recurse -Force -ErrorAction Stop
+                    $removedPartial = $true
+                }
+            } catch {
+                Write-Host ('[WARN] Could not delete the incomplete ' + $partial + ': ' + $_.Exception.Message) -ForegroundColor Yellow
+            }
+        }
+        $script:EvdCancelCleanup = @()
+        if ($removedPartial) {
+            Write-Host '[CANCELLED] The run was stopped before it finished. The incomplete EventViewer_Diagnostics_* folder and ZIP were deleted; reports saved before the stop (a CSV or AI report next to the script) may be incomplete.' -ForegroundColor Yellow
+        } else {
+            Write-Host '[CANCELLED] The run was stopped before it finished. Files saved so far (a CSV or AI report) may be incomplete.' -ForegroundColor Yellow
+        }
     } else {
         Stop-ToolkitActivity -Result $(if ($exitCode -eq 0) { 'Silent' } else { 'Failed' })
     }
