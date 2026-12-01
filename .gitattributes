@@ -17,6 +17,8 @@
 LICENSE text eol=lf
 
 # GitHub language bar: every toolkit repository is shown as PowerShell.
+# Batch launchers carry an embedded PowerShell payload, so they count as
+# PowerShell; the Node check scripts and any viewer web app are not counted.
 *.cmd linguist-language=PowerShell
 *.bat linguist-language=PowerShell
 *.mjs linguist-detectable=false
