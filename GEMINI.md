@@ -86,7 +86,9 @@ Do:
 - Keep rule 2 (current or historical, and the repair gate) right after rule 1. Old or
   one-off entries are history; SFC, DISM, CHKDSK, reinstalls and resets are only
   recommended for ONGOING or RECENT evidence that points at that repair. Keep its
-  status names and thresholds equal to `Get-EvdRecency`.
+  status names and thresholds equal to `Get-EvdRecency`. Keep the "resolved by a later
+  change" part: the AI must read `AfterLastSeen:` (`Get-EvdChangesAfter`) and SECTION 11
+  and 15 before it suggests a fix for an old item.
 - Keep every section number in the section map equal to the real `[SECTION n:` headers.
 - Keep the file list equal to the files the script really writes.
 
