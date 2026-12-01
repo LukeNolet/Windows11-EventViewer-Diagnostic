@@ -5,6 +5,70 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.10.0] - 2026-12-01
+
+Deep audit of the AI report: the AI is no longer pushed towards System File Checker (SFC)
+or DISM by routine log lines, old crashes or update installs that worked on a retry.
+
+### Fixed
+- **A clean SFC run looked like a recent repair.** SECTION 12 counted the routine lines
+  every SFC run writes (`Verifying 100 components`, `Repairing 0 components`, `Repair
+  complete` and the closing "... have been successfully repaired" line) as highlights,
+  so a clean scan (for example by the System Repair Toolkit) showed up as a RECENT or
+  ONGOING `Repaired` finding and the AI suggested running SFC again. These lines are no
+  longer highlights.
+- **Only the last 500 `[SR]` lines were read**, less than one full SFC run (about 6 lines
+  per group of 100 components), so the newest run was usually cut off. The CBS.log tail
+  now keeps the last 5000 `[SR]` lines (`companion\cbs_sr_tail.txt`).
+- **dism.log noise.** Every DISM session, including the ones Windows Update and
+  maintenance tasks start, logs `Warning` lines such as `Failed to Load the provider` and
+  `Failed to get and initialize the PE Provider`. They matched `Failed` / `Warning` and
+  were dated RECENT. Only Error-level lines and corruption / component store codes
+  (`0x800F08xx`, `0x80073712`) are highlighted now.
+- **Old evidence raised current flags.** With the default 14-day window, a crash, WHEA
+  error, storage event, app crash or update error from 8-14 days ago still made the
+  scorecard `[CRITICAL]` / `[WARN]`, set the overall health and led `[QUICK FACTS]` as
+  "Top suspect 1", which the AI read before any recency rule.
+- **Failed updates that installed on a retry kept warning.** `FailedInWindow` lists
+  every failed attempt, so an update that failed once and installed an hour later was
+  reported as an update problem (a common reason for an AI to suggest DISM / SFC).
+- SECTION 4 showed `Latest=Unknown` when a signature had an event without a readable
+  time; such events now sort last.
+- SECTION 1 wrote the last boot time in the US date format; it is now
+  `yyyy-MM-dd HH:mm:ss` like every other time the AI compares it with.
+
+### Added
+- **SFC verdict** at the top of SECTION 12 (`Get-EvdSfcRuns`): the `[SR]` lines are split
+  into runs (new run after a 20-minute gap), each run is `CLEAN`, `REPAIRED` or
+  `UNREPAIRED`, the newest 5 are listed, and the newest run decides: `NOT NEEDED` (clean,
+  repaired everything, or no run) or `CHECK` (files the newest run could not repair, by
+  name). The verdict is also printed in the console summary.
+- **Recency in the scorecard** (`Get-EvdAreaRecency`, `Format-EvdAreaRecency`): every
+  event-based area shows `newest <date> (<n>d ago, <Status>)`. An area whose newest
+  evidence is over 7 days old is `[INFO] ... none in the last 7 days`, is not counted in
+  the overall health, and its suspect moves to a new **PAST FINDINGS** list in SECTION 0
+  (tagged `[PAST]`). SMART health and free space are live and always count. The console
+  summary prints the number of past findings (each one at Detail Level 3).
+- **Retried updates** (`Get-EvdFailedUpdateStatus`): each failed install is paired with
+  a later successful install of the same KB (or title). Only updates still not installed
+  warn; SECTION 11-C marks each entry `later installed <date> (no fix needed)` or
+  `NOT INSTALLED SINCE`, and `[QUICK FACTS]` shows how many are still not installed.
+- **AI instructions, rule 2 "SFC and DISM":** the SFC verdict decides; `NOT NEEDED` means
+  no `sfc /scannow` and no `DISM /RestoreHealth`, and they must never be suggested as a
+  general health check, "just in case", or for app crashes, blue screens, WHEA, disk,
+  driver, device, Secure Boot, network, performance or update errors. The only
+  exceptions are `CHECK` for protected Windows files or a current component store error
+  code (`0x80073712`, `0x800F081F`, `0x800F0831`) whose update is still not installed.
+  dism.log Error lines alone are no reason to run DISM. `[PAST]` findings and updates
+  installed on a retry need no fix, and a "no action needed" verdict must not be padded
+  with repair commands.
+- Tests for SFC runs and verdicts, routine CBS and dism.log lines, scorecard recency and
+  past findings, retried updates, and the last boot format.
+
+### Changed
+- README, script reference and PDF guide document the SFC verdict, past findings,
+  scorecard recency and retried updates.
+
 ## [2.9.0] - 2026-12-01
 
 Old errors are matched to the updates, drivers and programs that most likely fixed them.

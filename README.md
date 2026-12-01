@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.9.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.10.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -165,9 +165,11 @@ In order, a run shows:
 8. `[CHANGE]` lines for problems that started within 72 hours after an update or driver
    install (time match only).
 9. For Mode 1 and 2, the companion data lines and then the **health scorecard**: the
-   overall health line, the same 11 areas as SECTION 0 of the report, the top suspects
-   and the number of triaged CSV rows per priority. Mode 3 has no report, so it ends
-   after the checks without a scorecard.
+   overall health line, the same 11 areas as SECTION 0 of the report, the current top
+   suspects, a `Past findings` count (areas not seen in the last 7 days; listed one by
+   one at Detail Level 3), the `SFC verdict` line from SECTION 12 and the number of
+   triaged CSV rows per priority. Mode 3 has no report, so it ends after the checks
+   without a scorecard.
 10. Where the report, CSV and ZIP were saved. The report opens in Notepad (not on Server
     Core and not in `/NonInteractive` runs).
 
@@ -205,14 +207,16 @@ Time-Service 129/134 warnings.
   `CRITICAL ISSUES FOUND (n Critical, n Warning)`.
 - `[QUICK FACTS]`: Windows version and how long it has been installed, last feature and
   quality update, update problems, uptime, Fast Startup, power plan, pending restart,
-  linked changes and the top 3 suspects.
+  linked changes and the top 3 current suspects. `Update problems` counts failed
+  installs and how many of them are still not installed; with no current suspect the
+  line says how many past findings SECTION 0 lists.
 - `[AI_INSTRUCTIONS]`: how an AI assistant should read the report (see below).
 - SECTION 0 to 16:
 
 | Section | Content |
 | --- | --- |
-| 0 | **Health scorecard** with 11 areas, each `[OK]`, `[INFO]`, `[WARN]` or `[CRITICAL]`: hardware (WHEA), crashes and dumps, disk / SMART / free space, app crashes, Windows Update and Setup, Secure Boot 2023 and TPM, devices in error, general error volume, pending restart and failed automatic services, BitLocker, updates and changes. Then the numbered **top root-cause suspects**. |
-| 1 | System snapshot: edition, Windows build, PowerShell, uptime, model and SKU, BIOS, CPU and a CPU clock sample, power plan, Fast Startup, RAM, BitLocker (protection, encryption, key protectors), pending restart and its reasons, fixed drives with free space, GPUs and driver versions, stopped automatic services |
+| 0 | **Health scorecard** with 11 areas, each `[OK]`, `[INFO]`, `[WARN]` or `[CRITICAL]`: hardware (WHEA), crashes and dumps, disk / SMART / free space, app crashes, Windows Update and Setup, Secure Boot 2023 and TPM, devices in error, general error volume, pending restart and failed automatic services, BitLocker, updates and changes. Event-based areas end with `newest <date> (<n>d ago, <Status>)`. Then the numbered **top root-cause suspects** (current only) and **past findings** (areas not seen in the last 7 days, tagged `[PAST]`; history, no repair). |
+| 1 | System snapshot: edition, Windows build, PowerShell, last boot (`yyyy-MM-dd HH:mm:ss`) and uptime, model and SKU, BIOS, CPU and a CPU clock sample, power plan, Fast Startup, RAM, BitLocker (protection, encryption, key protectors), pending restart and its reasons, fixed drives with free space, GPUs and driver versions, stopped automatic services |
 | 2 | Event counts by priority and severity, noise suppressed, per-check statistics |
 | 3 | Top recurring error providers in System and Application |
 | 4 | Event signatures (provider + ID) with counts, rating, first and last time and a `Recency:` line; signatures that have stopped also get an `AfterLastSeen:` line (see [Current or historical](#current-or-historical-recency-labels)) |
@@ -222,18 +226,61 @@ Time-Service 129/134 warnings.
 | 8 | Crash dump files (names, sizes, dates; not the dumps) |
 | 9 | Secure Boot 2023 certificate values and `reagentc /info` |
 | 10 | Reliability Monitor records |
-| 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs, 11-D driver installs, 11-E change correlation and daily error rates before and after each update |
-| 12 | CBS.log `[SR]` and dism.log lines with errors or repairs, each list with a `Highlights Recency:` line; the CBS line also counts `Repaired` and `Cannot repair` lines |
+| 11 | Update and change timeline: 11-A Windows versions, 11-B updates, 11-C failed installs (each marked `later installed <date> (no fix needed)` or `NOT INSTALLED SINCE`), 11-D driver installs, 11-E change correlation and daily error rates before and after each update |
+| 12 | The **SFC verdict** and the newest System File Checker runs (see [SFC verdict](#sfc-verdict-section-12)), then CBS.log `[SR]` lines with errors or repairs and dism.log Error-level or corruption lines, each list with a `Highlights Recency:` line; the CBS line also counts `Repaired` and `Cannot repair` lines |
 | 13 | Third-party driver packages in the driver store |
 | 14 | Devices and the driver version each one uses |
 | 15 | Installed programs with install dates |
 | 16 | `.evtx` export results and every collection note or warning from the run |
 
-A scorecard area turns `[WARN]` or `[CRITICAL]` only on real evidence inside the
-lookback window. For example, crash dump files older than the window are listed in
-SECTION 8 and shown as `[INFO]`, and a Secure Boot 2023 update that has not started yet
-is `[INFO]` (Windows Update applies it). The same scorecard and suspects are printed in
+A scorecard area turns `[WARN]` or `[CRITICAL]` only on real, current evidence inside
+the lookback window:
+
+- Crash dump files older than the window are listed in SECTION 8 and shown as `[INFO]`.
+- A Secure Boot 2023 update that has not started yet is `[INFO]` (Windows Update
+  applies it).
+- **Old evidence is history.** For the event-based areas (WHEA hardware errors, crashes
+  and dumps in the window, storage events, app crashes, Windows Update and Setup, and
+  the general error volume) the newest event decides: last seen more than 7 days ago
+  (`HISTORICAL`) makes the area `[INFO] ... none in the last 7 days | newest ...`, it is
+  not counted in the overall health, and its suspect moves to **past findings** with a
+  `[PAST]` tag. SMART health and free space are live readings and always count.
+- **Retried updates.** A failed or aborted update install that was installed later
+  (same KB, or same title when there is no KB) is counted as installed. Only updates
+  still not installed raise the `[WARN]`; otherwise area 11 is `[INFO] ... (all
+  installed later)`.
+
+The same scorecard, current suspects, past-findings count and SFC verdict are printed in
 the console at the end of the run.
+
+### SFC verdict (SECTION 12)
+
+SECTION 12 starts with one line that says whether System File Checker is needed, so an
+AI assistant does not have to guess from a mix of old and new CBS.log lines:
+
+```
+SFC verdict    : NOT NEEDED - newest run 2026-11-30 10:05 (1.3d ago) found no integrity violations.
+  SFC run 2026-10-02 18:40 to 18:52 | UNREPAIRED | Repaired=0 | CannotRepair=1 | 812 [SR] line(s)
+  SFC run 2026-11-30 10:05 to 10:19 | CLEAN | Repaired=0 | CannotRepair=0 | 905 [SR] line(s)
+```
+
+- The `[SR]` lines (the last 5000 in CBS.log) are split into runs: a new run starts after
+  more than 20 minutes without an `[SR]` line. The newest 5 runs are listed.
+- Each run is `UNREPAIRED` (`Cannot repair member file` or `Could not reproject corrupted
+  file`), `REPAIRED` (`Repaired file` or `Repairing corrupted file`, nothing left
+  unrepaired; `sfc /verifyonly` logs the same text without changing files) or `CLEAN`.
+- The newest run decides: `NOT NEEDED` for a clean run, a run that repaired everything
+  or no run at all; `CHECK` when the newest run could not repair files (they are named,
+  so you can see whether they are protected Windows files).
+- Routine lines that every run writes (`Verifying 100 components`, `Verify complete`,
+  `Repairing 0 components`, `Repair complete` and the closing "successfully repaired"
+  line) are no longer counted as highlights, so a clean run no longer looks like a recent
+  repair.
+- dism.log is also written by Windows Update and maintenance tasks. Only its Error-level
+  lines and corruption or component store codes (`0x800F08xx`, `0x80073712`) are
+  highlighted; `Warning` lines and the provider-load messages every DISM session logs
+  (`Failed to Load the provider`, `Failed to get and initialize the PE Provider`) are
+  left out.
 
 ### Current or historical: recency labels
 
@@ -282,9 +329,11 @@ AfterLastSeen  : 3 change(s) since it stopped: 2026-10-04 Program Contoso Photo 
 - `no update, driver or program change recorded since it stopped` means the cause went
   away without a recorded change, or it was a one-off.
 
-The thresholds (2 and 7 days) are guidance for the AI, not a verdict. The scorecard in
-SECTION 0 and the counts in SECTION 2 and 3 still cover the whole lookback window, so the
-instructions tell the AI to check the recency before relying on them.
+The thresholds (2 and 7 days) are guidance for the AI, not a verdict. The counts in
+SECTION 0, 2 and 3 still cover the whole lookback window; the scorecard shows each
+area's newest date and status and moves areas not seen in the last 7 days to past
+findings (see above), and the instructions tell the AI to check the recency before
+relying on any count.
 
 ## Output
 
@@ -306,7 +355,7 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 | `companion\crash_dump_inventory.csv` | Crash dump names, sizes and dates (not the dumps) |
 | `companion\secure_boot_servicing.csv` | Secure Boot 2023 certificate status and verdict |
 | `companion\winre_status.txt` | `reagentc /info` (Windows Recovery Environment status only) |
-| `companion\cbs_sr_tail.txt`, `companion\dism_log_tail.txt` | Recent Component-Based Servicing (CBS) and DISM log errors |
+| `companion\cbs_sr_tail.txt`, `companion\dism_log_tail.txt` | The last 5000 Component-Based Servicing (CBS) `[SR]` lines (System File Checker runs) and the last 500 dism.log lines |
 | `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Third-party driver packages (`Get-WindowsDriver -Online`, `pnputil /enum-drivers` as fallback) and in-use driver versions |
 | `companion\installed_programs.csv` | Installed programs from the Uninstall registry keys |
 
@@ -352,9 +401,20 @@ recommending fixes for problems that have already stopped:
   evidence is `ONGOING` or `RECENT` (or matches the symptom in time) and points at that
   repair. Otherwise the answer says "No repair needed" and at most offers a read-only
   check: `sfc /verifyonly` or `DISM /Online /Cleanup-Image /CheckHealth`.
+- **SFC and DISM:** the `SFC verdict` line decides. `NOT NEEDED` means no
+  `sfc /scannow` and no `DISM /RestoreHealth`. The assistant must never suggest them as
+  a general health check, "just in case", or for app crashes, hangs, blue screens,
+  WHEA, disk, driver, device, Secure Boot, network, performance or Windows Update
+  errors. The only exceptions are `SFC verdict: CHECK` for protected Windows files, or a
+  current update error with a component store code (`0x80073712`, `0x800F081F`,
+  `0x800F0831`) whose update is still not installed. dism.log Error lines alone are not
+  a reason to run DISM.
+- `[PAST]` findings in SECTION 0 and failed updates marked `later installed` in
+  SECTION 11-C need no fix.
 - The verdict lists current findings only and says "no action needed" when nothing is
-  ongoing; each finding shows its status and last-seen date. The ignore list gives each
-  historical item its last-seen date and the change that most likely resolved it.
+  ongoing, without adding repair commands to fill the answer; each finding shows its
+  status and last-seen date. The ignore list gives each historical item its last-seen
+  date and the change that most likely resolved it.
 
 ## How the scripts are built
 

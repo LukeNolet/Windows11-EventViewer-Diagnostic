@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Compat - 24H2 & Older)
 :: File    : Invoke-EventViewerDiagnostics-Compat.cmd
-:: Version : 2.9.0
+:: Version : 2.10.0
 :: Target  : Windows 10 (1507-22H2), Windows 11 (21H2-24H2 & LTSC 2024),
 ::           Windows Server 2016-2025 Desktop Experience & Server Core
 ::           (OS Build <= 26100)
@@ -15,7 +15,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Compat, 24H2 and older"
-set "TOOL_VERSION=2.9.0"
+set "TOOL_VERSION=2.10.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (Compat <=24H2)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -4518,7 +4518,9 @@ function Export-CompanionDiagnostics {
     Write-ToolkitActivityStatus -Text 'CBS.log [SR] tail & dism.log tail'
     $cbsSrc = Join-Path $env:SystemRoot 'Logs\CBS\CBS.log'
     $cbsDst = $(if ($doWrite) { Join-Path $CompDir 'cbs_sr_tail.txt' } else { '' })
-    $cbsRes = Read-SharedLogTail -SourcePath $cbsSrc -DestPath $cbsDst -ContainsFilter '[SR]' -TailLines 500
+    # One sfc /scannow writes several thousand [SR] lines (about 6 per group of 100 components),
+    # so 5000 lines keep at least the newest whole run for the SFC verdict in SECTION 12.
+    $cbsRes = Read-SharedLogTail -SourcePath $cbsSrc -DestPath $cbsDst -ContainsFilter '[SR]' -TailLines 5000
     if ($cbsRes.Found -and $cbsRes.Note -eq 'OK') {
         Write-Host ('  - [OK]   CBS.log [SR] Tail            : ' + $cbsRes.LinesWritten + ' line(s) captured') -ForegroundColor Green
     } else {
@@ -4768,6 +4770,173 @@ function Get-EvdLogLineTimes {
     return @($out.ToArray())
 }
 
+# Get-EvdAreaRecency: recency of one scorecard area (for example every Crash/Power row)
+# from the triaged events of the given categories (and event IDs), plus extra times such
+# as crash dump dates. The scorecard uses it so an area whose newest evidence is more
+# than 7 days old is shown as history ([INFO] + [PAST] suspect), not as a current fault.
+function Get-EvdAreaRecency {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$Events = @(),
+        [Parameter(Mandatory = $true)]
+        [string[]]$Categories,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [int[]]$EventIds = @(),
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$ExtraTimes = @(),
+        [Parameter(Mandatory = $false)]
+        [datetime]$Now = (Get-Date),
+        [Parameter(Mandatory = $false)]
+        $LastBoot = $null
+    )
+    $times = [System.Collections.Generic.List[object]]::new()
+    foreach ($ev in @($Events)) {
+        if ($null -eq $ev) { continue }
+        if ([string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Category' -DefaultValue '') -notin $Categories) { continue }
+        if ((Get-ToolkitItemCount $EventIds) -gt 0) {
+            $eid = 0
+            [void][int]::TryParse([string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'EventId' -DefaultValue ''), [ref]$eid)
+            if ($eid -notin $EventIds) { continue }
+        }
+        $times.Add([string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue ''))
+    }
+    foreach ($x in @($ExtraTimes)) { if ($null -ne $x) { $times.Add($x) } }
+    return (Get-EvdRecency -Times @($times.ToArray()) -Now $Now -LastBoot $LastBoot)
+}
+
+# Format-EvdAreaRecency: " | newest 2026-11-30 14:10 (1.2d ago, ONGOING)" for a scorecard line
+function Format-EvdAreaRecency {
+    param($Recency)
+    if ($null -eq $Recency -or [string]$Recency.Status -eq 'UNKNOWN' -or $null -eq $Recency.LastSeen) { return '' }
+    return (' | newest ' + ([datetime]$Recency.LastSeen).ToString('yyyy-MM-dd HH:mm') + ' (' + $Recency.DaysSinceLast + 'd ago, ' + $Recency.Status + ')')
+}
+
+# Get-EvdSfcRuns: splits the CBS.log [SR] lines into System File Checker runs and reads
+# the outcome of each, so the report states plainly whether SFC is needed instead of
+# leaving the AI to guess from mixed old and new lines. A new run starts after a gap of
+# more than 20 minutes (one run verifies groups of 100 components back to back).
+#   UNREPAIRED : "Cannot repair member file" / "Could not reproject corrupted file"
+#   REPAIRED   : "Repaired file" / "Repairing corrupted file" and nothing left unrepaired
+#                (sfc /verifyonly logs the same "Repairing" text without changing files)
+#   CLEAN      : only routine lines (Verifying, Verify complete, Repairing 0 components)
+# The newest run decides the verdict: NOT NEEDED (CLEAN, REPAIRED or no run in the log)
+# or CHECK (UNREPAIRED: an unprotected file can log this while SFC reports success).
+function Get-EvdSfcRuns {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$Lines = @(),
+        [Parameter(Mandatory = $false)]
+        [datetime]$Now = (Get-Date),
+        [Parameter(Mandatory = $false)]
+        [int]$GapMinutes = 20
+    )
+    $raw = [System.Collections.Generic.List[object]]::new()
+    $cur = $null
+    $prev = [datetime]::MinValue
+    foreach ($ln in @($Lines)) {
+        if ([string]::IsNullOrEmpty($ln)) { continue }
+        $srAt = $ln.IndexOf('[SR]')
+        if ($srAt -lt 0) { continue }
+        $m = [regex]::Match($ln, '^\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})')
+        if (-not $m.Success) { continue }
+        $t = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$t)) { continue }
+        if ($null -eq $cur -or ($t - $prev).TotalMinutes -gt $GapMinutes) {
+            $cur = [PSCustomObject]@{
+                Start    = $t
+                End      = $t
+                Lines    = 0
+                Cannot   = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                Repaired = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+            $raw.Add($cur)
+        }
+        $cur.End = $t
+        $cur.Lines++
+        $prev = $t
+        $txt = $ln.Substring($srAt + 4).Trim()
+        $key = $(if ($txt -match '"([^"]+)"') { $Matches[1] } else { $txt })
+        if ($txt -match '(?i)^(Cannot repair member file|Could not reproject corrupted file)') { [void]$cur.Cannot.Add($key) }
+        elseif ($txt -match '(?i)^(Repaired file|Repairing corrupted file)') { [void]$cur.Repaired.Add($key) }
+    }
+    $runs = [System.Collections.Generic.List[object]]::new()
+    foreach ($r in $raw) {
+        [string[]]$cannot = @($r.Cannot)
+        [string[]]$fixed = @($r.Repaired | Where-Object { -not $r.Cannot.Contains($_) })
+        $outcome = $(if ((Get-ToolkitItemCount $cannot) -gt 0) { 'UNREPAIRED' } elseif ((Get-ToolkitItemCount $fixed) -gt 0) { 'REPAIRED' } else { 'CLEAN' })
+        $runs.Add([PSCustomObject]@{
+            Start         = $r.Start
+            End           = $r.End
+            Lines         = $r.Lines
+            Outcome       = $outcome
+            CannotFiles   = $cannot
+            RepairedFiles = $fixed
+            Label         = ('SFC run ' + $r.Start.ToString('yyyy-MM-dd HH:mm') + ' to ' + $r.End.ToString('HH:mm') + ' | ' + $outcome + ' | Repaired=' + (Get-ToolkitItemCount $fixed) + ' | CannotRepair=' + (Get-ToolkitItemCount $cannot) + ' | ' + $r.Lines + ' [SR] line(s)')
+        })
+    }
+    $newest = $(if ($runs.Count -gt 0) { $runs[$runs.Count - 1] } else { $null })
+    $verdict = 'NONE'
+    $label = 'SFC verdict    : NOT NEEDED - no System File Checker run in the CBS.log lines read; nothing here points to SFC.'
+    if ($null -ne $newest) {
+        $ago = [math]::Round([math]::Max([double]0, [double]($Now - $newest.End).TotalDays), 1)
+        $when = 'newest run ' + $newest.Start.ToString('yyyy-MM-dd HH:mm') + ' (' + $ago + 'd ago)'
+        $shortList = {
+            param([string[]]$Names)
+            ((@($Names) | Select-Object -First 5) -join ', ') + $(if ((Get-ToolkitItemCount $Names) -gt 5) { ', +' + ((Get-ToolkitItemCount $Names) - 5) + ' more' } else { '' })
+        }
+        $verdict = $newest.Outcome
+        if ($newest.Outcome -eq 'UNREPAIRED') {
+            $label = 'SFC verdict    : CHECK - ' + $when + ' could not repair ' + (Get-ToolkitItemCount $newest.CannotFiles) + ' file(s): ' + (& $shortList $newest.CannotFiles) + '. Confirm they are protected Windows files and the problem is current before any repair (rule 2).'
+        } elseif ($newest.Outcome -eq 'REPAIRED') {
+            $label = 'SFC verdict    : NOT NEEDED - ' + $when + ' repaired ' + (Get-ToolkitItemCount $newest.RepairedFiles) + ' file(s) (' + (& $shortList $newest.RepairedFiles) + ') and left none unrepaired. At most confirm with sfc /verifyonly.'
+        } else {
+            $label = 'SFC verdict    : NOT NEEDED - ' + $when + ' found no integrity violations.'
+        }
+    }
+    return [PSCustomObject]@{
+        Runs           = @($runs.ToArray())
+        Newest         = $newest
+        Verdict        = $verdict
+        NeedsAttention = ($verdict -eq 'UNREPAIRED')
+        Label          = $label
+    }
+}
+
+# Get-EvdFailedUpdateStatus: a failed or aborted install is often retried and installed a
+# few hours or days later. Each failed entry in the window is paired with a later
+# successful install of the same KB (or the same title when there is no KB number), so
+# only updates that are STILL not installed raise a warning.
+function Get-EvdFailedUpdateStatus {
+    param($Timeline = $null)
+    $out = [System.Collections.Generic.List[object]]::new()
+    if ($null -eq $Timeline) { return @() }
+    [object[]]$ok = @(@(Get-ToolkitSafeProperty -InputObject $Timeline -PropertyName 'Updates' -DefaultValue @()) | Where-Object {
+        $null -ne $_ -and $null -ne $_.Date -and [string]$_.Operation -ne 'Uninstall' -and [string]$_.Result -in @('Succeeded', 'SucceededWithErrors', 'Installed')
+    })
+    foreach ($f in @(Get-ToolkitSafeProperty -InputObject $Timeline -PropertyName 'FailedInWindow' -DefaultValue @())) {
+        if ($null -eq $f) { continue }
+        $later = $null
+        if ($null -ne $f.Date) {
+            $fKb = [string]$f.KB
+            $fTitle = [string]$f.Title
+            $later = @($ok | Where-Object {
+                [datetime]$_.Date -gt [datetime]$f.Date -and $(if (-not [string]::IsNullOrEmpty($fKb)) { [string]$_.KB -eq $fKb } else { [string]$_.Title -eq $fTitle -and -not [string]::IsNullOrEmpty($fTitle) })
+            } | Sort-Object -Property Date | Select-Object -First 1)
+            $later = $(if ((Get-ToolkitItemCount $later) -gt 0) { $later[0] } else { $null })
+        }
+        $out.Add([PSCustomObject]@{
+            Update         = $f
+            LaterInstalled = $later
+            StillFailing   = ($null -eq $later)
+        })
+    }
+    return @($out.ToArray())
+}
+
 # ============================================================================
 # MODULE 8: AI DIAGNOSTIC REPORT (17 SECTIONS)
 # ============================================================================
@@ -4881,33 +5050,51 @@ function Write-UnifiedAiDiagnosticReport {
     }
 
     $suspects = [System.Collections.Generic.List[string]]::new()
+    # Areas whose newest evidence is more than 7 days old (HISTORICAL): listed as history,
+    # never counted as a Critical or Warning flag, so an old crash cannot make a healthy PC
+    # look broken or send the AI after a repair (rule 2 of the instructions).
+    $pastSuspects = [System.Collections.Generic.List[string]]::new()
     $critFlags = 0; $warnFlags = 0
+    $reportNow = Get-Date
+    $pastNote = ' Not seen in the last 7 days: history, no repair.'
 
-    $sc1 = if ($wheaCount -gt 0) {
-        $critFlags++; $suspects.Add('[CRITICAL-P0] Hardware/WHEA errors detected (' + $wheaCount + ' priority fault(s)).')
-        '[CRITICAL] ' + $wheaCount + ' WHEA priority hardware error(s)'
+    $wheaRec = Get-EvdAreaRecency -Events $evList -Categories @('WHEA-Hardware') -EventIds @(17, 18, 19, 20, 47) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+    $wheaRecTxt = Format-EvdAreaRecency -Recency $wheaRec
+    $sc1 = if ($wheaCount -gt 0 -and $wheaRec.Status -eq 'HISTORICAL') {
+        $pastSuspects.Add('[PAST] Hardware/WHEA errors (' + $wheaCount + ' priority fault(s))' + $wheaRecTxt + '.' + $pastNote)
+        '[INFO]     ' + $wheaCount + ' WHEA priority hardware error(s), none in the last 7 days' + $wheaRecTxt
+    } elseif ($wheaCount -gt 0) {
+        $critFlags++; $suspects.Add('[CRITICAL-P0] Hardware/WHEA errors detected (' + $wheaCount + ' priority fault(s))' + $wheaRecTxt + '.')
+        '[CRITICAL] ' + $wheaCount + ' WHEA priority hardware error(s)' + $wheaRecTxt
     } else { '[OK]       0 WHEA hardware errors' }
 
     # Dump files are an inventory of everything still on disk. Only dumps written inside the lookback
     # window raise a flag; an old minidump from months ago is listed in SECTION 8 as information.
     $dumpCount = Get-ToolkitItemCount $dumpRows
     $dumpInWindow = 0
+    $dumpTimes = [System.Collections.Generic.List[object]]::new()
     foreach ($dr in $dumpRows) {
         $dwt = [datetime]::MinValue
         if ([datetime]::TryParseExact([string](Get-ToolkitSafeProperty -InputObject $dr -PropertyName 'LastWriteTime' -DefaultValue ''), 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dwt)) {
-            if ($script:CurrentAllTime -or $dwt -ge $Since) { $dumpInWindow++ }
+            if ($script:CurrentAllTime -or $dwt -ge $Since) { $dumpInWindow++; $dumpTimes.Add($dwt) }
         } else {
             $dumpInWindow++
         }
     }
     $dumpOlder = $dumpCount - $dumpInWindow
     $dumpText = $dumpInWindow.ToString() + ' dump file(s) in window' + $(if ($dumpOlder -gt 0) { ' (+' + $dumpOlder + ' older)' } else { '' })
-    $sc2 = if ($kpCount -gt 0) {
-        $critFlags++; $suspects.Add('[CRITICAL-P0] Crash/Shutdown activity: ' + $kpCount + ' Kernel-Power/BugCheck/6008 event(s) and ' + $dumpText + '.')
-        '[CRITICAL] ' + $kpCount + ' Crash/Power event(s) | ' + $dumpText
+    # Crash events and the dumps written in the window share one recency (a new dump is new evidence)
+    $crashRec = Get-EvdAreaRecency -Events $evList -Categories @('Crash/Power') -ExtraTimes @($dumpTimes.ToArray()) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+    $crashRecTxt = Format-EvdAreaRecency -Recency $crashRec
+    $sc2 = if (($kpCount -gt 0 -or $dumpInWindow -gt 0) -and $crashRec.Status -eq 'HISTORICAL') {
+        $pastSuspects.Add('[PAST] Crash/Shutdown activity: ' + $kpCount + ' Kernel-Power/BugCheck/6008 event(s) and ' + $dumpText + $crashRecTxt + '.' + $pastNote)
+        '[INFO]     ' + $kpCount + ' Crash/Power event(s) | ' + $dumpText + ', none in the last 7 days' + $crashRecTxt
+    } elseif ($kpCount -gt 0) {
+        $critFlags++; $suspects.Add('[CRITICAL-P0] Crash/Shutdown activity: ' + $kpCount + ' Kernel-Power/BugCheck/6008 event(s) and ' + $dumpText + $crashRecTxt + '.')
+        '[CRITICAL] ' + $kpCount + ' Crash/Power event(s) | ' + $dumpText + $crashRecTxt
     } elseif ($dumpInWindow -gt 0) {
-        $warnFlags++; $suspects.Add('[HIGH-P1] Crash dump files written in the window (' + $dumpInWindow + ' .dmp file(s)) with 0 Crash/Power events in the event log.')
-        '[WARN]     0 Crash/Power events | ' + $dumpText
+        $warnFlags++; $suspects.Add('[HIGH-P1] Crash dump files written in the window (' + $dumpInWindow + ' .dmp file(s)) with 0 Crash/Power events in the event log' + $crashRecTxt + '.')
+        '[WARN]     0 Crash/Power events | ' + $dumpText + $crashRecTxt
     } elseif ($dumpOlder -gt 0) {
         '[INFO]     0 Crash/Power events | 0 dump files in window (' + $dumpOlder + ' older dump file(s) in SECTION 8)'
     } else { '[OK]       0 Crash/Power events | 0 crash dumps' }
@@ -4918,24 +5105,42 @@ function Write-UnifiedAiDiagnosticReport {
     $unknownHealthCount = Get-ToolkitItemCount $unknownHealthDisks
     $lowSpaceCount = Get-ToolkitItemCount $lowSpaceDrives
     $storUnknownSuffix = $(if ($unknownHealthCount -gt 0) { ' | HealthUnknown=' + $unknownHealthCount + ' (info)' } else { '' })
+    # SMART health and free space are live readings; only the storage EVENTS can be history
+    $storRec = Get-EvdAreaRecency -Events $evList -Categories @('Storage-Priority') -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+    $storRecTxt = Format-EvdAreaRecency -Recency $storRec
+    $storCurrent = $(if ($storCount -gt 0 -and $storRec.Status -eq 'HISTORICAL') { 0 } else { $storCount })
     if ($unhealthyCount -gt 0) { $critFlags++; $suspects.Add('[CRITICAL-P0] SMART/Storage health failure: ' + ($unhealthyDisks -join '; ')) }
     if ($degradedCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] SMART/Storage health warning: ' + ($degradedDisks -join '; ')) }
-    if ($storCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] Storage/NVMe/NTFS priority events (IDs 7/11/51/129/153) detected (' + $storCount + ' event(s)). Correlate with SMART counters before treating as disk failure.') }
+    if ($storCurrent -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] Storage/NVMe/NTFS priority events (IDs 7/11/51/129/153) detected (' + $storCount + ' event(s))' + $storRecTxt + '. Correlate with SMART counters before treating as disk failure.') }
+    elseif ($storCount -gt 0) { $pastSuspects.Add('[PAST] Storage/NVMe/NTFS priority events (IDs 7/11/51/129/153): ' + $storCount + ' event(s)' + $storRecTxt + '.' + $pastNote) }
     if ($lowSpaceCount -gt 0) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Low disk free space (<10%): ' + ($lowSpaceDrives -join ', ')) }
+    $storEvTxt = 'StorageEvents=' + $storCount + $storRecTxt
     $sc3 = if ($unhealthyCount -gt 0) {
-        '[CRITICAL] StorageEvents=' + $storCount + ' | SmartFailures=' + $unhealthyCount + ' | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
-    } elseif ($storCount -gt 0 -or $degradedCount -gt 0 -or $lowSpaceCount -gt 0) {
-        '[WARN]     StorageEvents=' + $storCount + ' | SmartFailures=0 | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+        '[CRITICAL] ' + $storEvTxt + ' | SmartFailures=' + $unhealthyCount + ' | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } elseif ($storCurrent -gt 0 -or $degradedCount -gt 0 -or $lowSpaceCount -gt 0) {
+        '[WARN]     ' + $storEvTxt + ' | SmartFailures=0 | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } elseif ($storCount -gt 0) {
+        '[INFO]     ' + $storEvTxt + ', none in the last 7 days | SMART Healthy | Disk space OK' + $storUnknownSuffix
     } else { '[OK]       0 Storage priority errors | SMART Healthy | Disk space OK' + $storUnknownSuffix }
 
-    $sc4 = if ($appCount -gt 0) {
-        $warnFlags++; $suspects.Add('[HIGH-P1] Application crashes or hangs detected (' + $appCount + ' event(s)).')
-        '[WARN]     ' + $appCount + ' App crash/hang event(s)'
+    $appRec = Get-EvdAreaRecency -Events $evList -Categories @('AppCrash') -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+    $appRecTxt = Format-EvdAreaRecency -Recency $appRec
+    $sc4 = if ($appCount -gt 0 -and $appRec.Status -eq 'HISTORICAL') {
+        $pastSuspects.Add('[PAST] Application crashes or hangs (' + $appCount + ' event(s))' + $appRecTxt + '.' + $pastNote)
+        '[INFO]     ' + $appCount + ' App crash/hang event(s), none in the last 7 days' + $appRecTxt
+    } elseif ($appCount -gt 0) {
+        $warnFlags++; $suspects.Add('[HIGH-P1] Application crashes or hangs detected (' + $appCount + ' event(s))' + $appRecTxt + '.')
+        '[WARN]     ' + $appCount + ' App crash/hang event(s)' + $appRecTxt
     } else { '[OK]       0 App crashes/hangs' }
 
-    $sc5 = if ($wuCount -gt 0 -or $setupCount -gt 0) {
-        $warnFlags++; $suspects.Add('[MEDIUM-P2] Windows Update/Setup servicing issues: WU=' + $wuCount + ', Setup=' + $setupCount + '.')
-        '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount
+    $wuRec = Get-EvdAreaRecency -Events $evList -Categories @('WindowsUpdate', 'Setup-Servicing') -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+    $wuRecTxt = Format-EvdAreaRecency -Recency $wuRec
+    $sc5 = if (($wuCount -gt 0 -or $setupCount -gt 0) -and $wuRec.Status -eq 'HISTORICAL') {
+        $pastSuspects.Add('[PAST] Windows Update/Setup servicing warnings or errors: WU=' + $wuCount + ', Setup=' + $setupCount + $wuRecTxt + '.' + $pastNote)
+        '[INFO]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount + ', none in the last 7 days' + $wuRecTxt
+    } elseif ($wuCount -gt 0 -or $setupCount -gt 0) {
+        $warnFlags++; $suspects.Add('[MEDIUM-P2] Windows Update/Setup servicing issues: WU=' + $wuCount + ', Setup=' + $setupCount + $wuRecTxt + '.')
+        '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount + $wuRecTxt
     } else { '[OK]       0 Windows Update / Setup errors' }
 
     # Secure Boot 2023 CA verdict comes from the shared Toolkit-SecureBootStatus component, so every tool in
@@ -4959,12 +5164,14 @@ function Write-UnifiedAiDiagnosticReport {
         '[WARN]     ' + $pnpCount + ' PnP device(s) in Error/Degraded state'
     } else { '[OK]       0 PnP device errors' }
 
+    $genRec = Get-EvdAreaRecency -Events $evList -Categories @('System-CriticalError', 'Application-CriticalError') -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
+    $genRecTxt = Format-EvdAreaRecency -Recency $genRec
     $sc8 = if (($sysErrTotal + $appErrTotal) -gt 0) {
-        if ($sysErrTotal -ge 50 -or $appErrTotal -ge 50) {
-            $warnFlags++; $suspects.Add('[MEDIUM-P2] High general Critical/Error volume: System=' + $sysErrTotal + ', Application=' + $appErrTotal + '.')
-            '[WARN]     System Crit/Err=' + $sysErrTotal + ' | Application Crit/Err=' + $appErrTotal
+        if (($sysErrTotal -ge 50 -or $appErrTotal -ge 50) -and $genRec.Status -ne 'HISTORICAL') {
+            $warnFlags++; $suspects.Add('[MEDIUM-P2] High general Critical/Error volume: System=' + $sysErrTotal + ', Application=' + $appErrTotal + $genRecTxt + '.')
+            '[WARN]     System Crit/Err=' + $sysErrTotal + ' | Application Crit/Err=' + $appErrTotal + $genRecTxt
         } else {
-            '[INFO]     System Crit/Err=' + $sysErrTotal + ' | Application Crit/Err=' + $appErrTotal
+            '[INFO]     System Crit/Err=' + $sysErrTotal + ' | Application Crit/Err=' + $appErrTotal + $genRecTxt
         }
     } else { '[OK]       0 System / Application Critical or Error events' }
 
@@ -4988,12 +5195,18 @@ function Write-UnifiedAiDiagnosticReport {
     $sc10 = '[INFO]     ' + $SystemProfile.BitLockerStatus
 
     # 11. Recent changes: failed updates warn; problems that began right after a change are listed as suspects
-    $failedUpdCount = $(if ($null -ne $updTl) { Get-ToolkitItemCount $updTl.FailedInWindow } else { 0 })
+    # A failed install that Windows retried and installed later needs no fix: only the
+    # updates still not installed warn (the rest are counted as FailedThenInstalled).
+    [object[]]$failStatus = @(Get-EvdFailedUpdateStatus -Timeline $updTl)
+    $failedUpdCount = Get-ToolkitItemCount $failStatus
+    [object[]]$stillFailing = @($failStatus | Where-Object { $_.StillFailing })
+    $stillFailCount = Get-ToolkitItemCount $stillFailing
+    $failedFixedCount = $failedUpdCount - $stillFailCount
     $linkedCount = $(if ($null -ne $corr) { Get-ToolkitItemCount $corr.Linked } else { 0 })
-    if ($failedUpdCount -gt 0) {
+    if ($stillFailCount -gt 0) {
         $warnFlags++
-        $failNames = @($updTl.FailedInWindow | Select-Object -First 5 | ForEach-Object { $(if ($_.KB) { $_.KB } else { $_.Title }) + ' (' + $_.HResult + ', ' + $_.DateText + ')' })
-        $suspects.Add('[MEDIUM-P2] ' + $failedUpdCount + ' update install(s) failed in the window: ' + ($failNames -join '; '))
+        $failNames = @($stillFailing | Select-Object -First 5 | ForEach-Object { $u = $_.Update; $(if ($u.KB) { $u.KB } else { $u.Title }) + ' (' + $u.HResult + ', ' + $u.DateText + ')' })
+        $suspects.Add('[MEDIUM-P2] ' + $stillFailCount + ' update install(s) failed in the window and are not installed since: ' + ($failNames -join '; '))
     }
     if ($linkedCount -gt 0) {
         foreach ($lk in @($corr.Linked | Select-Object -First 3)) {
@@ -5001,10 +5214,10 @@ function Write-UnifiedAiDiagnosticReport {
             $suspects.Add('[CHANGE] ' + $lk.Signature + ' (x' + $lk.Count + ', ' + $lk.Rating + ') first appeared ' + [math]::Round(($lk.FirstSeen - $nc.Date).TotalHours, 1) + 'h after: ' + $nc.Label + ' (' + $nc.Date.ToString('yyyy-MM-dd HH:mm') + '). Time match only; verify.')
         }
     }
-    $sc11 = if ($failedUpdCount -gt 0) {
-        '[WARN]     FailedUpdatesInWindow=' + $failedUpdCount + ' | ProblemsStartedAfterAChange=' + $linkedCount
-    } elseif ($linkedCount -gt 0) {
-        '[INFO]     ProblemsStartedAfterAChange=' + $linkedCount + ' (see SECTION 11-E)'
+    $sc11 = if ($stillFailCount -gt 0) {
+        '[WARN]     FailedUpdatesInWindow=' + $failedUpdCount + ' (StillNotInstalled=' + $stillFailCount + ', FailedThenInstalled=' + $failedFixedCount + ') | ProblemsStartedAfterAChange=' + $linkedCount
+    } elseif ($failedUpdCount -gt 0 -or $linkedCount -gt 0) {
+        '[INFO]     FailedUpdatesInWindow=' + $failedUpdCount + ' (all installed later) | ProblemsStartedAfterAChange=' + $linkedCount + $(if ($linkedCount -gt 0) { ' (see SECTION 11-E)' } else { '' })
     } else { '[OK]       No failed updates; no problem started right after an update' }
 
     $overallBanner = if ($critFlags -gt 0) { 'CRITICAL ISSUES FOUND (' + $critFlags + ' Critical, ' + $warnFlags + ' Warning)' }
@@ -5014,7 +5227,6 @@ function Write-UnifiedAiDiagnosticReport {
     $collectedAtIso = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')
     $lbSum = $(if ($script:CurrentAllTime) { 'All Time (entire retained log history)' } else { ($LookbackHours.ToString() + ' hours (since ' + $Since.ToString('yyyy-MM-dd HH:mm:ss') + ')') })
     $triagedEventCount = Get-ToolkitItemCount $evList
-    $reportNow = Get-Date
     [object[]]$reportChanges = @(Get-EvdChangeList -Timeline (Get-ToolkitSafeProperty -InputObject $Triage -PropertyName 'UpdateTimeline' -DefaultValue $null) -Programs @($CompanionData.InstalledPrograms) -SkipDefender)
 
     $aiSb = New-Object System.Text.StringBuilder
@@ -5038,7 +5250,7 @@ function Write-UnifiedAiDiagnosticReport {
         [void]$aiSb.AppendLine('  Last feature upd : ' + $qLfText)
         $qLq = $updTl.LastQuality
         [void]$aiSb.AppendLine('  Last quality upd : ' + $(if ($null -ne $qLq) { $qLq.Title + ' on ' + $qLq.DateText + $(if ($null -ne $qLq.Date) { ' (' + [int]((Get-Date) - [datetime]$qLq.Date).TotalDays + ' days ago)' } else { '' }) } else { 'none recorded' }))
-        [void]$aiSb.AppendLine('  Update problems  : FailedInWindow=' + (Get-ToolkitItemCount $updTl.FailedInWindow) + ' | UninstalledEver=' + (Get-ToolkitItemCount $updTl.Uninstalls) + ' | DriverInstallsInWindow=' + [int]$(if ($statsMap.Contains('DriverInstallsInWindow')) { $statsMap['DriverInstallsInWindow'] } else { 0 }))
+        [void]$aiSb.AppendLine('  Update problems  : FailedInWindow=' + $failedUpdCount + ' (still not installed: ' + $stillFailCount + ') | UninstalledEver=' + (Get-ToolkitItemCount $updTl.Uninstalls) + ' | DriverInstallsInWindow=' + [int]$(if ($statsMap.Contains('DriverInstallsInWindow')) { $statsMap['DriverInstallsInWindow'] } else { 0 }))
     }
     [void]$aiSb.AppendLine('  Uptime / power   : ' + $HostInfo.UptimeHours + 'h since last boot | FastStartup=' + $SystemProfile.FastStartup + ' | PowerPlan=' + $SystemProfile.PowerPlan + ' | PendingReboot=' + $SystemProfile.PendingReboot)
     [void]$aiSb.AppendLine('  Linked changes   : ' + $(if ($null -ne $corr) { (Get-ToolkitItemCount $corr.Linked).ToString() + ' problem signature(s) started within 72h after an update or driver install (SECTION 11-E)' } else { 'not evaluated' }))
@@ -5047,7 +5259,7 @@ function Write-UnifiedAiDiagnosticReport {
         $qIdx++
         [void]$aiSb.AppendLine('  Top suspect ' + $qIdx + '    : ' + $qs)
     }
-    if ($qIdx -eq 0) { [void]$aiSb.AppendLine('  Top suspects     : none in this window') }
+    if ($qIdx -eq 0) { [void]$aiSb.AppendLine('  Top suspects     : none current' + $(if ($pastSuspects.Count -gt 0) { ' (' + $pastSuspects.Count + ' past finding(s) in SECTION 0 were not seen in the last 7 days: history, no repair)' } else { '' })) }
     [void]$aiSb.AppendLine('')
 
     $aiInstructions = @'
@@ -5108,8 +5320,12 @@ brief and evidence-based. Write for a technician who will act on your answer.
      not listed. A missing program change is not proof that nothing changed.
    - A PC that was off or rarely used can look quiet. SinceLastBoot=0 after days of
      normal use is the stronger sign that a problem has stopped.
-   - SECTION 0, 2 and 3 counts cover the whole export window, so a high count or a
-     scorecard flag can be entirely old. Check the recency before relying on it.
+   - SECTION 0, 2 and 3 counts cover the whole export window. Scorecard lines and
+     suspects show "newest <date> (<n>d ago, <Status>)"; an area last seen over 7
+     days ago is [INFO] and listed under PAST FINDINGS, not as a current suspect.
+     PAST FINDINGS go in the Ignore list unless they match the symptom in time.
+   - A failed update that was installed on a later try (SECTION 11-C "later
+     installed") needs no fix. Only "NOT INSTALLED SINCE" entries are open.
    - CBS.log keeps the [SR] lines of EVERY earlier SFC run, so most are old.
      "Repairing ..." is also written when a file is only verified; "Repaired
      file" means that run fixed it. Only "Cannot repair member file" lines from
@@ -5123,6 +5339,17 @@ brief and evidence-based. Write for a technician who will act on your answer.
      SMART or disk errors for CHKDSK). Otherwise write "No repair needed" and, if
      useful, offer a read-only check instead: sfc /verifyonly or
      DISM /Online /Cleanup-Image /CheckHealth.
+   - SFC AND DISM: the "SFC verdict" line at the top of SECTION 12 has already
+     read the newest System File Checker run. "NOT NEEDED" (no run, a clean run,
+     or a run that repaired everything) means: do NOT recommend sfc /scannow or
+     DISM /RestoreHealth. Never suggest them as a general health check, "just in
+     case", "to be safe", or for app crashes, hangs, blue screens, WHEA, disk,
+     driver, device, Secure Boot, network, performance or Windows Update errors.
+     The only exceptions: "SFC verdict: CHECK" for protected Windows files, or an
+     ONGOING / RECENT update error with a component store code (0x80073712,
+     0x800F081F, 0x800F0831) that is not installed since (SECTION 11-C).
+     dism.log is also written by Windows Update and maintenance tasks, so dism.log
+     Error lines alone are not a reason to run DISM.
 
 3. EVIDENCE RULES
    - Back every claim with evidence: section, timestamp, provider + Event ID,
@@ -5173,7 +5400,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
 
 7. OUTPUT FORMAT
    (A) Verdict: overall state, window analysed, top 1-3 CURRENT findings in plain
-       words. If nothing is ongoing, say so plainly: "no action needed".
+       words. If nothing is ongoing, say so plainly: "no action needed", and do
+       not add repair commands to fill the answer.
    (B) For each current finding, most severe first: What happened (evidence) |
        Status (rule 2) and last seen | Likely cause(s) with confidence | Verify
        (read-only commands) | Fix (numbered steps) | How to confirm it is fixed.
@@ -5200,11 +5428,11 @@ brief and evidence-based. Write for a technician who will act on your answer.
    - Remind the user to read each command before running it.
 
 9. SECTION MAP
-   0 scorecard and suspects | 1 system context (NO) | 2 counts (window) |
+   0 scorecard, current suspects and past findings | 1 system context (NO) | 2 counts (window) |
    3 top providers (window) | 4 event signatures (YES) | 5 event timeline (YES) |
    6 storage SMART (NO) | 7 device errors (NO) | 8 crash dumps (YES) |
    9 WinRE and Secure Boot (NO) | 10 Reliability Monitor (YES) |
-   11 update and change timeline (HYBRID) | 12 CBS / DISM log lines (YES) |
+   11 update and change timeline (HYBRID) | 12 SFC verdict + CBS / DISM log lines (YES) |
    13 driver store (NO) | 14 device drivers (NO) | 15 programs (HYBRID) |
    16 export manifest and collection notes.
 
@@ -5239,13 +5467,19 @@ brief and evidence-based. Write for a technician who will act on your answer.
     [void]$aiSb.AppendLine('')
     [void]$aiSb.AppendLine('[TOP ROOT-CAUSE SUSPECTS]')
     if ((Get-ToolkitItemCount $suspects) -eq 0) {
-        [void]$aiSb.AppendLine('  - None detected in the selected time window.')
+        [void]$aiSb.AppendLine('  - None current in the selected time window.')
     } else {
         $sIdx = 1
         foreach ($sItem in $suspects) {
             [void]$aiSb.AppendLine('  ' + $sIdx + '. ' + $sItem)
             $sIdx++
         }
+    }
+    [void]$aiSb.AppendLine('[PAST FINDINGS - NOT SEEN IN THE LAST 7 DAYS (Ignore list unless they match the symptom in time; no repair)]')
+    if ($pastSuspects.Count -eq 0) {
+        [void]$aiSb.AppendLine('  - None.')
+    } else {
+        foreach ($pItem in $pastSuspects) { [void]$aiSb.AppendLine('  - ' + $pItem) }
     }
     [void]$aiSb.AppendLine('')
 
@@ -5257,7 +5491,9 @@ brief and evidence-based. Write for a technician who will act on your answer.
     [void]$aiSb.AppendLine('OS Caption        : ' + $HostInfo.Caption + ' | Release=' + $HostInfo.ReleaseDisplay + ' | InstallType=' + $HostInfo.InstallationType)
     [void]$aiSb.AppendLine('OS Build / Arch   : ' + $HostInfo.Version + ' (Build ' + $HostInfo.FullBuild + ', ' + $HostInfo.Architecture + ', ServerCore=' + $HostInfo.IsServerCore + ', Source=' + $HostInfo.ContextSource + ')')
     [void]$aiSb.AppendLine('PowerShell / Host : ' + $env:PS_ENGINE + ' (' + $HostInfo.PowerShellVersion + ', Edition=' + $HostInfo.PowerShellEdition + ') | Console=' + $HostInfo.HostTerminal)
-    [void]$aiSb.AppendLine('Last Boot / Uptime: ' + $(if ($null -ne $HostInfo.LastBootUpTime) { [string]$HostInfo.LastBootUpTime } else { 'Unknown' }) + ' | Uptime=' + $HostInfo.UptimeHours + 'h')
+    $lastBootText = 'Unknown'
+    if ($null -ne $HostInfo.LastBootUpTime) { try { $lastBootText = ([datetime]$HostInfo.LastBootUpTime).ToString('yyyy-MM-dd HH:mm:ss') } catch { $lastBootText = [string]$HostInfo.LastBootUpTime } }
+    [void]$aiSb.AppendLine('Last Boot / Uptime: ' + $lastBootText + ' | Uptime=' + $HostInfo.UptimeHours + 'h')
     [void]$aiSb.AppendLine('Hardware Model    : ' + $SystemProfile.Manufacturer + ' ' + $SystemProfile.Model + $(if (-not [string]::IsNullOrWhiteSpace($SystemProfile.SystemSKU)) { ' | SystemSKU=' + $SystemProfile.SystemSKU } else { '' }))
     [void]$aiSb.AppendLine('BIOS / UEFI       : ' + $SystemProfile.BiosVersion + $(if ($SystemProfile.BiosDate) { ' (' + $SystemProfile.BiosDate + ')' } else { '' }))
     [void]$aiSb.AppendLine('Processor         : ' + $SystemProfile.CpuSummary)
@@ -5333,7 +5569,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
 
         $sigList = [System.Collections.Generic.List[object]]::new()
         foreach ($grp in $groupedRaw) {
-            [object[]]$items = @($grp.Group | Sort-Object -Property TimeCreated -Descending)
+            [object[]]$items = @($grp.Group | Sort-Object -Property @{ Expression = { $t = [string]$_.TimeCreated; if ($t -eq 'Unknown') { '0000-00-00 00:00:00' } else { $t } }; Descending = $true })
             $maxScore = 2
             $maxRating = '2/5 [LOW-P3]'
             foreach ($it in $items) {
@@ -5539,9 +5775,11 @@ brief and evidence-based. Write for a technician who will act on your answer.
                 [void]$aiSb.AppendLine('  - ' + $u.DateText + ' | ' + $u.Kind + $op + $res + $bld + ' | ' + $u.Title + ' | via ' + $u.Source + $inWin)
             }
         }
-        [void]$aiSb.AppendLine('11-C. Failed or aborted update installs in window: ' + (Get-ToolkitItemCount $updTl.FailedInWindow))
-        foreach ($fu in @($updTl.FailedInWindow | Select-Object -First 25)) {
-            [void]$aiSb.AppendLine('  - ' + $fu.DateText + ' | ' + $fu.Result + ' ' + $fu.HResult + ' | ' + $fu.Title)
+        [void]$aiSb.AppendLine('11-C. Failed or aborted update installs in window: ' + $failedUpdCount + ' (still not installed: ' + $stillFailCount + '; installed on a later try: ' + $failedFixedCount + ')')
+        foreach ($fs in @($failStatus | Select-Object -First 25)) {
+            $fu = $fs.Update
+            $fLater = $(if ($fs.StillFailing) { ' | NOT INSTALLED SINCE' } else { ' | later installed ' + $fs.LaterInstalled.DateText + ' (no fix needed)' })
+            [void]$aiSb.AppendLine('  - ' + $fu.DateText + ' | ' + $fu.Result + ' ' + $fu.HResult + ' | ' + $fu.Title + $fLater)
         }
         [object[]]$drvList = @($updTl.Drivers)
         [void]$aiSb.AppendLine('11-D. Driver installs and updates (UserPnp 20001' + $(if ($script:CurrentAllTime) { ', all retained' } else { ', in window' }) + '): ' + (Get-ToolkitItemCount $drvList))
@@ -5578,13 +5816,21 @@ brief and evidence-based. Write for a technician who will act on your answer.
     [void]$aiSb.AppendLine('')
 
     # SECTION 12: CBS.LOG [SR] & DISM.LOG ERROR / REPAIR HIGHLIGHTS
-    [void]$aiSb.AppendLine('[SECTION 12: CBS.LOG [SR] & DISM.LOG ERROR / REPAIR HIGHLIGHTS | TIME-FILTERABLE: YES (Field=Log Timestamp)]')
+    [void]$aiSb.AppendLine('[SECTION 12: SFC VERDICT, CBS.LOG [SR] & DISM.LOG ERROR / REPAIR HIGHLIGHTS | TIME-FILTERABLE: YES (Field=Log Timestamp)]')
     [string[]]$cbsLines = @($CompanionData.CbsResult.Lines)
+    # Routine lines of every SFC run (also a clean one) are not highlights: "Verifying 100 components",
+    # "Verify complete", "Repairing 0 components", "Repair complete" and the closing "... have been
+    # successfully repaired" line. Matching them made a clean run look like a recent repair.
     [string[]]$cbsAlerts = @($cbsLines | Where-Object {
         ($_ -match '(?i)Cannot repair|Hashes for file member|HASH MISMATCH|corrupt|failed|error|0x800|Repairing|Repaired') -and
-        ($_ -notmatch 'DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C')
+        ($_ -notmatch 'DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C') -and
+        ($_ -notmatch '(?i)\[SR\] (Verifying \d+|Beginning Verify and Repair transaction|Verify complete|Repairing 0 (\(0x0+\) )?components|Repair complete|Committing transaction|Verify and Repair Transaction completed)')
     })
-    [void]$aiSb.AppendLine('CBS.log [SR] Tail (' + (Get-ToolkitItemCount $cbsLines) + ' lines scanned, ' + (Get-ToolkitItemCount $cbsAlerts) + ' highlight line(s)):')
+    $sfcRuns = Get-EvdSfcRuns -Lines $cbsLines -Now $reportNow
+    [void]$aiSb.AppendLine($sfcRuns.Label)
+    foreach ($sr in @($sfcRuns.Runs | Select-Object -Last 5)) { [void]$aiSb.AppendLine('  ' + $sr.Label) }
+    if ((Get-ToolkitItemCount $sfcRuns.Runs) -gt 5) { [void]$aiSb.AppendLine('  ... ' + ((Get-ToolkitItemCount $sfcRuns.Runs) - 5) + ' older SFC run(s) in companion\cbs_sr_tail.txt') }
+    [void]$aiSb.AppendLine('CBS.log [SR] Tail (' + (Get-ToolkitItemCount $cbsLines) + ' lines scanned, ' + (Get-ToolkitItemCount $cbsAlerts) + ' highlight line(s), routine verify lines left out):')
     if ((Get-ToolkitItemCount $cbsAlerts) -gt 0) {
         $cbsRec = Get-EvdRecency -Times @(Get-EvdLogLineTimes -Lines $cbsAlerts) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
         [void]$aiSb.AppendLine('  Highlights ' + $cbsRec.Label + ' | Repaired lines=' + (Get-ToolkitItemCount @($cbsAlerts | Where-Object { $_ -match '(?i)\bRepaired\b' })) + ' | Cannot repair lines=' + (Get-ToolkitItemCount @($cbsAlerts | Where-Object { $_ -match '(?i)Cannot repair' })))
@@ -5603,11 +5849,15 @@ brief and evidence-based. Write for a technician who will act on your answer.
     }
 
     [string[]]$dismLines = @($CompanionData.DismResult.Lines)
+    # dism.log is also written by Windows Update, servicing and maintenance tasks. Its Warning lines
+    # and the provider-load messages logged by every DISM session ("Failed to Load the provider",
+    # "Failed to get and initialize the PE Provider") are routine, so only Error-level lines and
+    # corruption / component store codes are highlighted.
     [string[]]$dismAlerts = @($dismLines | Where-Object {
-        ($_ -match '(?i)\bError\b|Failed|0x800|Corrupt|Warning') -and
-        ($_ -notmatch 'DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C')
+        ($_ -match '(?i)^\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\s*Error\s|corrupt|0x800f08[0-9a-f]{2}|0x80073712') -and
+        ($_ -notmatch '(?i)DummyPath-2BA51B78|DismInitializeInternal|Lookup in table by path failed for: DRIVE_C|Failed to Load the provider|Failed to get and initialize the PE Provider|Unable to load the provider|Unable to set the DLL search path')
     })
-    [void]$aiSb.AppendLine('dism.log Tail (' + (Get-ToolkitItemCount $dismLines) + ' lines scanned, ' + (Get-ToolkitItemCount $dismAlerts) + ' highlight line(s)):')
+    [void]$aiSb.AppendLine('dism.log Tail (' + (Get-ToolkitItemCount $dismLines) + ' lines scanned, ' + (Get-ToolkitItemCount $dismAlerts) + ' Error-level or corruption line(s); routine warnings and provider-load messages left out):')
     if ((Get-ToolkitItemCount $dismAlerts) -gt 0) {
         $dismRec = Get-EvdRecency -Times @(Get-EvdLogLineTimes -Lines $dismAlerts) -Now $reportNow -LastBoot $HostInfo.LastBootUpTime
         [void]$aiSb.AppendLine('  Highlights ' + $dismRec.Label)
@@ -5617,7 +5867,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
             [void]$aiSb.AppendLine('  ' + $dl)
         }
     } elseif ((Get-ToolkitItemCount $dismLines) -gt 0) {
-        [void]$aiSb.AppendLine('  (No DISM real error/warning keywords found; showing last 10 lines:)')
+        [void]$aiSb.AppendLine('  (No Error-level or corruption lines in the dism.log tail; showing last 10 lines:)')
         foreach ($dl in @($dismLines | Select-Object -Last 10)) {
             [void]$aiSb.AppendLine('  ' + $dl)
         }
@@ -5706,6 +5956,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
             ('PnP Device Errors     : ' + $sc7), ('General Sys/App Errors: ' + $sc8), ('Reboot / Auto Services: ' + $sc9),
             ('BitLocker Status      : ' + $sc10), ('Updates / Changes     : ' + $sc11))
         Suspects      = @($suspects.ToArray())
+        PastSuspects  = @($pastSuspects.ToArray())
+        SfcVerdict    = $sfcRuns.Label
         OverallBanner = $overallBanner
         CritFlags     = $critFlags
         WarnFlags     = $warnFlags
@@ -5742,13 +5994,22 @@ function Show-EvdRunSummary {
     }
     Write-Host 'Top suspects:' -ForegroundColor White
     $s = @($AiResult.Suspects)
-    if ($s.Count -eq 0) { Write-Host '  - None detected in the selected time window.' -ForegroundColor Green }
+    if ($s.Count -eq 0) { Write-Host '  - None current in the selected time window.' -ForegroundColor Green }
     $j = 0
     foreach ($item in @($s | Select-Object -First $(if ($script:DetailLevel -eq 3) { 25 } else { 5 }))) {
         $j++
         Write-Host ('  ' + $j + '. ' + $item) -ForegroundColor $(if ($item -like '*CRITICAL*') { 'Red' } elseif ($item -like '*CHANGE*') { 'Magenta' } else { 'Yellow' })
     }
     if ($s.Count -gt $j) { Write-Host ('  ... ' + ($s.Count - $j) + ' more in SECTION 0 of the AI report') -ForegroundColor DarkGray }
+    [object[]]$past = @(Get-ToolkitSafeProperty -InputObject $AiResult -PropertyName 'PastSuspects' -DefaultValue @())
+    if ($past.Count -gt 0) {
+        Write-Host ('Past findings     : ' + $past.Count + ' not seen in the last 7 days (history, no repair; SECTION 0)') -ForegroundColor Gray
+        if ($script:DetailLevel -eq 3) { foreach ($p in $past) { Write-Host ('  - ' + $p) -ForegroundColor Gray } }
+    }
+    $sfcLine = [string](Get-ToolkitSafeProperty -InputObject $AiResult -PropertyName 'SfcVerdict' -DefaultValue '')
+    if (-not [string]::IsNullOrEmpty($sfcLine)) {
+        Write-Host ($sfcLine -replace '^SFC verdict\s*:', 'SFC verdict       :') -ForegroundColor $(if ($sfcLine -like '*: CHECK*') { 'Yellow' } else { 'Gray' })
+    }
     Write-Host ('Triaged CSV Rows  : ' + $TriagedCount + ' ([CRITICAL-P0]=' + $AiResult.P0Count + ', [HIGH-P1]=' + $AiResult.P1Count + ', [MEDIUM-P2]=' + $AiResult.P2Count + ', [LOW-P3]=' + $AiResult.P3Count + ')')
 }
 
