@@ -49,3 +49,34 @@ jobs:
         if: always()
         shell: cmd
         run: '%SystemRoot%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-EventViewerPayload.ps1'
+
+  end-to-end-windows:
+    name: Full run of both editions on Windows (non-interactive)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [Invoke-EventViewerDiagnostics.cmd, Invoke-EventViewerDiagnostics-Compat.cmd]
+        engine: ['', '/ForcePS5']
+        level: ['/Level1', '/Level3']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run ${{ matrix.edition }} ${{ matrix.engine }} ${{ matrix.level }}
+        shell: cmd
+        run: |
+          call "%GITHUB_WORKSPACE%\${{ matrix.edition }}" /NonInteractive /NoWT ${{ matrix.engine }} ${{ matrix.level }} > run.log 2>&1
+          set "RC=%ERRORLEVEL%"
+          type run.log
+          echo Exit code %RC%
+          findstr /C:"Diagnostic run complete." run.log >nul || exit /b 1
+          findstr /C:"[ERROR]" run.log && exit /b 1
+          exit /b 0
+
+  double-click-launch:
+    name: Double-click launch path (Windows Terminal handoff) on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Both editions, launched the way a double-click launches them
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-InteractiveLaunch.ps1

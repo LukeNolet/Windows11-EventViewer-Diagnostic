@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.11.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.11.1-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -510,6 +510,13 @@ Every pull request runs:
   outside the window, the BitLocker summary line and the CSV byte order mark, on Windows PowerShell 5.1 (64-bit and 32-bit),
   PowerShell 7 on Windows and PowerShell 7 on Linux.
 - `tools/Test-ToolkitLaunchers.ps1`: `/?` help and payload parsing on Windows.
+- Full runs on Windows: both editions run end to end with `/NonInteractive /NoWT`
+  under PowerShell 7 and `/ForcePS5`, at `/Level1` and `/Level3`, and must print
+  "Diagnostic run complete." with no `[ERROR]` line.
+- `tests/Test-InteractiveLaunch.ps1`: both editions launched the way a double-click
+  launches them (Windows Terminal handoff through a stand-in `wt.exe`, a folder with
+  spaces, a `name (1).cmd` file name). The transcript must show a finished run, no
+  unhandled error, and every Write-Host line recorded for the end-of-run replay.
 - `npm test`, `npm run lint` and `npm run build` for the documentation viewer in `src/`.
 
 To browse the scripts and docs locally: `npm install` then `npm run dev`.
