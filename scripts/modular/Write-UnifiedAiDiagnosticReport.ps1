@@ -88,10 +88,15 @@ function Write-UnifiedAiDiagnosticReport {
     [object[]]$signedDrvRows = @($CompanionData.SignedDriverRows)
     [object[]]$progRows = @($CompanionData.InstalledPrograms)
 
-    # Check SMART unhealthy disks & low disk space (< 10% free)
+    # Classify SMART / storage health (one severity per finding):
+    #   CRITICAL : HealthStatus Unhealthy / Pred Fail / Error, or any uncorrected read/write errors
+    #   WARNING  : HealthStatus Warning / Degraded, or wear >= 80%
+    #   INFO     : HealthStatus Unknown or blank (USB bridges, virtual disks, RAID members) - not an alert
     $unhealthyDisks = New-Object System.Collections.Generic.List[string]
+    $degradedDisks = New-Object System.Collections.Generic.List[string]
+    $unknownHealthDisks = New-Object System.Collections.Generic.List[string]
     foreach ($sd in $storageRows) {
-        $hs = [string](Get-SafeProperty -InputObject $sd -PropertyName 'HealthStatus' -DefaultValue '')
+        $hs = ([string](Get-SafeProperty -InputObject $sd -PropertyName 'HealthStatus' -DefaultValue '')).Trim()
         $ru = [string](Get-SafeProperty -InputObject $sd -PropertyName 'ReadErrorsUncorrected' -DefaultValue '')
         $wu = [string](Get-SafeProperty -InputObject $sd -PropertyName 'WriteErrorsUncorrected' -DefaultValue '')
         $wr = [string](Get-SafeProperty -InputObject $sd -PropertyName 'Wear' -DefaultValue '')
@@ -99,8 +104,13 @@ function Write-UnifiedAiDiagnosticReport {
         [void][int]::TryParse($ru, [ref]$ruInt)
         [void][int]::TryParse($wu, [ref]$wuInt)
         [void][int]::TryParse($wr, [ref]$wrInt)
-        if (($hs -and $hs -notmatch '(?i)^(Healthy|OK)$') -or $ruInt -gt 0 -or $wuInt -gt 0 -or $wrInt -ge 80) {
-            $unhealthyDisks.Add(([string]$sd.FriendlyName + ' (Health=' + $hs + ', Wear=' + $wr + ', UncorrR=' + $ru + ', UncorrW=' + $wu + ')'))
+        $diskLabel = ([string](Get-SafeProperty -InputObject $sd -PropertyName 'FriendlyName' -DefaultValue 'Disk') + ' (Health=' + $hs + ', Wear=' + $wr + ', UncorrR=' + $ru + ', UncorrW=' + $wu + ')')
+        if ($hs -match '(?i)^(Unhealthy|Pred Fail|Error)$' -or $ruInt -gt 0 -or $wuInt -gt 0) {
+            $unhealthyDisks.Add($diskLabel)
+        } elseif ($hs -match '(?i)^(Warning|Degraded)$' -or $wrInt -ge 80) {
+            $degradedDisks.Add($diskLabel)
+        } elseif ($hs -notmatch '(?i)^(Healthy|OK)$') {
+            $unknownHealthDisks.Add($diskLabel)
         }
     }
     $lowSpaceDrives = New-Object System.Collections.Generic.List[string]
@@ -125,13 +135,21 @@ function Write-UnifiedAiDiagnosticReport {
         $(if ($kpCount -gt 0) { '[CRITICAL] ' } else { '[WARN]     ' }) + $kpCount + ' Crash/Power event(s) | ' + $dumpCount + ' dump file(s)'
     } else { '[OK]       0 Crash/Power events | 0 crash dumps' }
 
-    $sc3 = if ($storCount -gt 0 -or (Get-ItemCount $unhealthyDisks) -gt 0 -or (Get-ItemCount $lowSpaceDrives) -gt 0) {
-        $warnFlags++
-        if ($storCount -gt 0) { $suspects.Add('[CRITICAL-P0] Storage/NVMe/NTFS priority errors detected (' + $storCount + ' event(s)).') }
-        if ((Get-ItemCount $unhealthyDisks) -gt 0) { $suspects.Add('[CRITICAL-P0] SMART/Storage health alert: ' + ($unhealthyDisks -join '; ')) }
-        if ((Get-ItemCount $lowSpaceDrives) -gt 0) { $suspects.Add('[MEDIUM-P2] Low disk free space (<10%): ' + ($lowSpaceDrives -join ', ')) }
-        '[WARN]     StorageEvents=' + $storCount + ' | SmartAlerts=' + (Get-ItemCount $unhealthyDisks) + ' | LowSpaceDrives=' + (Get-ItemCount $lowSpaceDrives)
-    } else { '[OK]       0 Storage priority errors | SMART Healthy | Disk space OK' }
+    # Each storage finding raises exactly one flag whose severity matches its suspect tag
+    $unhealthyCount = Get-ItemCount $unhealthyDisks
+    $degradedCount = Get-ItemCount $degradedDisks
+    $unknownHealthCount = Get-ItemCount $unknownHealthDisks
+    $lowSpaceCount = Get-ItemCount $lowSpaceDrives
+    $storUnknownSuffix = $(if ($unknownHealthCount -gt 0) { ' | HealthUnknown=' + $unknownHealthCount + ' (info)' } else { '' })
+    if ($unhealthyCount -gt 0) { $critFlags++; $suspects.Add('[CRITICAL-P0] SMART/Storage health failure: ' + ($unhealthyDisks -join '; ')) }
+    if ($degradedCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] SMART/Storage health warning: ' + ($degradedDisks -join '; ')) }
+    if ($storCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] Storage/NVMe/NTFS priority events (IDs 7/11/51/129/153) detected (' + $storCount + ' event(s)). Correlate with SMART counters before treating as disk failure.') }
+    if ($lowSpaceCount -gt 0) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Low disk free space (<10%): ' + ($lowSpaceDrives -join ', ')) }
+    $sc3 = if ($unhealthyCount -gt 0) {
+        '[CRITICAL] StorageEvents=' + $storCount + ' | SmartFailures=' + $unhealthyCount + ' | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } elseif ($storCount -gt 0 -or $degradedCount -gt 0 -or $lowSpaceCount -gt 0) {
+        '[WARN]     StorageEvents=' + $storCount + ' | SmartFailures=0 | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } else { '[OK]       0 Storage priority errors | SMART Healthy | Disk space OK' + $storUnknownSuffix }
 
     $sc4 = if ($appCount -gt 0) {
         $warnFlags++; $suspects.Add('[HIGH-P1] Application crashes or hangs detected (' + $appCount + ' event(s)).')
@@ -143,16 +161,20 @@ function Write-UnifiedAiDiagnosticReport {
         '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount
     } else { '[OK]       0 Windows Update / Setup errors' }
 
-    $sbNeedsAttention = $false
-    $sbErrInt = 0
-    [void][int]::TryParse($sbError, [ref]$sbErrInt)
-    if ($sbStatus -match '(?i)^(Failed|PendingReboot|Error)$' -or $sbErrInt -ne 0 -or $sbEnabled -eq '0' -or ($sbStatus -eq 'NotStarted' -and $sbCapable -eq '0')) {
-        $sbNeedsAttention = $true
-    }
+    # Secure Boot 2023 CA verdict comes from the shared Toolkit-SecureBootStatus component, so every tool in
+    # the collection reports the same thing. Only Secure Boot disabled or a recorded servicing error needs
+    # attention; Staged (InProgress / PendingReboot) and NotStarted are normal and shown as info.
+    $sbState = Get-ToolkitSecureBootState
+    $sbNeedsAttention = [bool]$sbState.NeedsAttention
+    $sbDetail = 'Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
     $sc6 = if ($sbNeedsAttention) {
-        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + '.')
-        '[WARN]     Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
-    } else { '[OK]       Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | TPM-WMI=' + $tpmCount }
+        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: ' + $sbState.Summary + ' (Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + ')')
+        '[WARN]     ' + $sbDetail
+    } elseif ($sbState.Verdict -eq 'Updated') {
+        '[OK]       ' + $sbDetail
+    } else {
+        '[INFO]     ' + $sbDetail + ' (' + $sbState.Verdict + ': ' + $sbState.Summary + ')'
+    }
 
     $pnpCount = Get-ItemCount $pnpRows
     $sc7 = if ($pnpCount -gt 0) {
@@ -169,11 +191,21 @@ function Write-UnifiedAiDiagnosticReport {
         }
     } else { '[OK]       0 System / Application Critical or Error events' }
 
+    # Pending reboot warns only for CBS RebootPending / WU RebootRequired. PendingFileRenameOperations and
+    # stopped services that exited cleanly (ExitCode 0) are shown as info; only failed services (ExitCode<>0) warn.
     $stoppedSvcCount = Get-ItemCount $SystemProfile.StoppedAutoServices
-    $sc9 = if ($SystemProfile.PendingReboot -or $stoppedSvcCount -gt 0) {
-        if ($SystemProfile.PendingReboot) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Pending reboot detected: ' + ($SystemProfile.PendingReasons -join ', ')) }
-        if ($stoppedSvcCount -gt 0) { $warnFlags++; $suspects.Add('[MEDIUM-P2] ' + $stoppedSvcCount.ToString() + ' automatic-start service(s) are currently stopped.') }
-        '[WARN]     PendingReboot=' + $SystemProfile.PendingReboot + ' | StoppedAutoServices=' + $stoppedSvcCount
+    $failedSvcCount = Get-ItemCount @($SystemProfile.StoppedAutoServices | Where-Object { $null -ne $_ -and [bool](Get-SafeProperty -InputObject $_ -PropertyName 'Failed' -DefaultValue $false) })
+    $pfroCount = [int](Get-SafeProperty -InputObject $SystemProfile -PropertyName 'PendingFileRenames' -DefaultValue 0)
+    if ($SystemProfile.PendingReboot) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Pending reboot detected: ' + ($SystemProfile.PendingReasons -join ', ')) }
+    if ($failedSvcCount -gt 0) {
+        $failedNames = @($SystemProfile.StoppedAutoServices | Where-Object { $null -ne $_ -and [bool](Get-SafeProperty -InputObject $_ -PropertyName 'Failed' -DefaultValue $false) } | Select-Object -First 10 | ForEach-Object { [string]$_.Name + ' (exit ' + [string]$_.ExitCode + ')' })
+        $warnFlags++; $suspects.Add('[MEDIUM-P2] ' + $failedSvcCount.ToString() + ' automatic-start service(s) stopped with a failure exit code: ' + ($failedNames -join ', '))
+    }
+    $sc9Detail = 'PendingReboot=' + $SystemProfile.PendingReboot + ' | FailedAutoServices=' + $failedSvcCount + ' | StoppedAutoServices=' + $stoppedSvcCount + ' | PendingFileRenames=' + $pfroCount
+    $sc9 = if ($SystemProfile.PendingReboot -or $failedSvcCount -gt 0) {
+        '[WARN]     ' + $sc9Detail
+    } elseif ($stoppedSvcCount -gt 0 -or $pfroCount -gt 0) {
+        '[INFO]     ' + $sc9Detail + ' (no failures; clean stops and file renames are normal)'
     } else { '[OK]       No pending reboot | All monitored automatic services running' }
 
     $sc10 = '[INFO]     ' + $SystemProfile.BitLockerStatus
@@ -356,6 +388,7 @@ function Write-UnifiedAiDiagnosticReport {
     [void]$aiSb.AppendLine('Memory (RAM)      : Total=' + $SystemProfile.TotalRamGB + ' GB | Free=' + $SystemProfile.FreeRamGB + ' GB (' + $SystemProfile.RamFreePct + '% free)')
     [void]$aiSb.AppendLine('BitLocker         : ' + $SystemProfile.BitLockerStatus)
     [void]$aiSb.AppendLine('Pending Reboot    : ' + $(if ($SystemProfile.PendingReboot) { 'YES (' + ($SystemProfile.PendingReasons -join '; ') + ')' } else { 'No' }))
+    [void]$aiSb.AppendLine('Pending File Renames: ' + [int](Get-SafeProperty -InputObject $SystemProfile -PropertyName 'PendingFileRenames' -DefaultValue 0) + ' (SessionManager\PendingFileRenameOperations; informational, common on healthy PCs)')
     [void]$aiSb.AppendLine('Lookback / Detail : ' + $lbSum + ' | Detail Level ' + $script:DetailLevel)
     [void]$aiSb.AppendLine('Fixed Drives:')
     if ((Get-ItemCount $SystemProfile.LogicalDisks) -eq 0) {
@@ -374,12 +407,12 @@ function Write-UnifiedAiDiagnosticReport {
             [void]$aiSb.AppendLine('  - ' + $ga.Name + ' | Driver=' + $ga.DriverVersion + ' (' + $ga.DriverDate + ') | Status=' + $ga.Status + ' | ErrCode=' + $ga.ErrorCode)
         }
     }
-    [void]$aiSb.AppendLine('Stopped Automatic-Start Services (non-delayed):')
+    [void]$aiSb.AppendLine('Stopped Automatic-Start Services (non-delayed, non-trigger-start; Failed=True means non-zero exit code):')
     if ($stoppedSvcCount -eq 0) {
         [void]$aiSb.AppendLine('  (None)')
     } else {
         foreach ($ss in @($SystemProfile.StoppedAutoServices | Select-Object -First 30)) {
-            [void]$aiSb.AppendLine('  - ' + $ss.Name + ' (' + $ss.DisplayName + ') | State=' + $ss.State + ' | ExitCode=' + $ss.ExitCode)
+            [void]$aiSb.AppendLine('  - ' + $ss.Name + ' (' + $ss.DisplayName + ') | State=' + $ss.State + ' | ExitCode=' + $ss.ExitCode + ' | Failed=' + [bool](Get-SafeProperty -InputObject $ss -PropertyName 'Failed' -DefaultValue $false))
         }
     }
     [void]$aiSb.AppendLine('')
@@ -711,8 +744,15 @@ function Write-UnifiedAiDiagnosticReport {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $reportByteCount = $utf8NoBom.GetByteCount($aiReportText)
     [System.IO.File]::WriteAllText($PrimaryOutputPath, $aiReportText, $utf8NoBom)
+    $secondaryWritten = $false
     if (-not [string]::IsNullOrWhiteSpace($SecondaryOutputPath)) {
-        try { [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom) } catch {}
+        try {
+            [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom)
+            $secondaryWritten = $true
+        } catch {
+            Write-Host ('[WARN] Could not write the AI report sidecar copy (' + $SecondaryOutputPath + '): ' + $_.Exception.Message + ' The copy inside the bundle is still complete.') -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('AI report sidecar write failed: ' + $_.Exception.Message) }
+        }
     }
 
     return [PSCustomObject]@{
@@ -727,5 +767,7 @@ function Write-UnifiedAiDiagnosticReport {
         P2Count       = $p2Count
         P3Count       = $p3Count
         ReportBytes   = $reportByteCount
+        PrimaryPath   = $PrimaryOutputPath
+        SecondaryWritten = $secondaryWritten
     }
 }

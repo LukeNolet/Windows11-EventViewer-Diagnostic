@@ -24,7 +24,7 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.equal(analysis.hasStrictCrlf, true, `${label}: must use strict CRLF`);
   assert.ok(analysis.markerLine > 100, `${label}: marker line must follow CMD bootstrap`);
   assert.ok(analysis.maxCmdLineLength < 1000, `${label}: CMD line length must stay far below 8191`);
-  assert.equal(analysis.functionNames.length, 31, `${label}: expected 31 PowerShell functions`);
+  assert.equal(analysis.functionNames.length, 39, `${label}: expected 39 PowerShell functions (31 tool + Write-ProviderSkip + 7 shared component functions)`);
   assert.equal(analysis.sections.length, 10, `${label}: expected 10 sections (CMD + 8 modules + Main)`);
 
   const psPayload = raw.slice(raw.indexOf('#===PS1_START==='));
@@ -42,7 +42,11 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.ok(raw.includes('GetDirectoryName($zipPath)') && !psPayload.includes('Split-Path -Parent'), `${label}: must use wildcard-safe Path.GetDirectoryName instead of Split-Path -Parent`);
   assert.ok(raw.includes('wua_update_history.csv') && raw.includes('driver_store.csv') && raw.includes('hardware_signed_drivers.csv') && raw.includes('installed_programs.csv'), `${label}: must export all 4 deep inventory companion CSVs`);
   assert.ok(raw.includes('winre_status.txt'), `${label}: must export WinRE /info status only`);
-  assert.ok(raw.includes('& $choiceExe') && raw.includes('| Out-Host'), `${label}: Read-TimedChoice must pipe choice.exe to Out-Host`);
+  assert.ok(!raw.includes('& $choiceExe'), `${label}: Read-TimedChoice must not pipe choice.exe (the prompt stays hidden until a key is pressed)`);
+  assert.ok(raw.includes('Start-Process -FilePath $choiceExe') && raw.includes('-NoNewWindow -Wait -PassThru'), `${label}: Read-TimedChoice fallback must run choice.exe on the shared console via Start-Process`);
+  assert.ok(raw.includes('# >>> COMPONENT Toolkit-ScrollbackReplay') && raw.includes('# <<< COMPONENT Toolkit-ScrollbackReplay'), `${label}: must embed the shared Toolkit-ScrollbackReplay component`);
+  assert.ok(raw.includes('# >>> COMPONENT Toolkit-SecureBootStatus') && raw.includes('Get-ToolkitSecureBootState'), `${label}: must embed and use the shared Toolkit-SecureBootStatus component`);
+  assert.ok(raw.includes('Enter-ToolkitAltBuffer') && raw.includes('Exit-ToolkitAltBuffer') && raw.includes('Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG'), `${label}: must replay the session into scrollback before the exit prompt`);
   assert.ok(!raw.includes('.ps1'), `${label}: must never create temporary .ps1 files`);
   assert.ok(raw.includes("'/c call ' + [char]34 + $env:SCRIPT_PATH"), `${label}: UAC elevation must run signed System32 cmd.exe /c call to avoid MOTW warnings`);
   assert.ok(raw.includes('-- "%SystemRoot%\\System32\\cmd.exe" /c call "%SCRIPT_PATH%" %WT_EXTRA%'), `${label}: WT handoff must use -- delimiter and System32 cmd.exe /c call (never Sysnative)`);

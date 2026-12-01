@@ -1,6 +1,8 @@
 # Session-Guards.ps1 -- Module 1: Session-Only Win32 Guards, Universal VT No-Scroll & Terminal Progress
 # Version: 2.5.0 (Extracted from standalone Invoke-EventViewerDiagnostics.cmd)
 # Encoding: Pure 7-bit ASCII, strict CRLF, zero BOM. Dot-source in PowerShell 5.1+ / 7.x.
+# Requires: Toolkit-ScrollbackReplay.ps1 (dot-source it first; provides Enter-/Exit-ToolkitAltBuffer
+#           and Wait-ToolkitExitKey).
 Set-StrictMode -Version 2.0
 
 # ============================================================================
@@ -133,25 +135,36 @@ function Enter-SessionGuards {
     $interactiveOut = ($env:EVD_NONINTERACTIVE -ne '1') -and [Environment]::UserInteractive -and (-not [Console]::IsOutputRedirected)
     $wantNoScroll = ($env:EVD_ALLOW_SCROLL -ne '1') -and ($interactiveOut -and $vtOutputReady)
     if ($wantNoScroll) {
-        try {
-            [Console]::Write(([char]27 + '[?1049h'))
-            $script:AltBufferActive = $true
-        } catch {
-            $script:AltBufferActive = $false
-        }
+        # Shared component (Toolkit-ScrollbackReplay): enters the alternate buffer and starts capturing
+        # Write-Host output so it can be replayed into the normal scrollback at exit
+        $script:AltBufferActive = [bool](Enter-ToolkitAltBuffer)
     }
 
     $qe = $(if ($script:HasConsoleMode) { 'OFF' } else { 'Default' })
     $sl = $(if ($script:SleepGuardActive) { 'ON' } else { 'OFF' })
-    $ns = $(if ($script:AltBufferActive) { 'ON (/AllowScroll to disable)' } else { 'OFF' })
+    $ns = $(if ($script:AltBufferActive) { 'ON (scrollback restored at exit; /AllowScroll to disable)' } else { 'OFF' })
     $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
     Write-Host ("[SHIELD] Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
 }
 
 function Exit-SessionGuards {
+    # Restore order matters:
+    #   1. QuickEdit (input mode) first, so the replayed text can be selected with the mouse right away.
+    #   2. Leave the alternate buffer and replay the captured session output into the normal scrollback.
+    #      This must happen BEFORE the output mode is restored, because on conhost.exe the ESC[?1049l
+    #      sequence only works while ENABLE_VIRTUAL_TERMINAL_PROCESSING is still on.
+    #   3. Output console mode, then the idle sleep guard.
     Set-TerminalProgress -State 0 -Percent 0
+    if ($script:Win32Loaded -and $script:HasConsoleMode) {
+        try {
+            $restoreMode = [uint32]([uint32]$script:OriginalConsoleMode -bor [Win32ConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+            [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleInputHandle, $restoreMode)
+        } catch {}
+        $script:HasConsoleMode = $false
+    }
+
     if ($script:AltBufferActive) {
-        try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+        try { Exit-ToolkitAltBuffer } catch { try { [Console]::Write(([char]27 + '[?1049l')) } catch {} }
         $script:AltBufferActive = $false
     }
     if (-not $script:Win32Loaded) { return }
@@ -159,14 +172,6 @@ function Exit-SessionGuards {
     if ($script:HasOutputConsoleMode) {
         try { [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleOutputHandle, $script:OriginalOutputConsoleMode) } catch {}
         $script:HasOutputConsoleMode = $false
-    }
-
-    if ($script:HasConsoleMode) {
-        try {
-            $restoreMode = [uint32]([uint32]$script:OriginalConsoleMode -bor [Win32ConsoleGuard]::ENABLE_EXTENDED_FLAGS)
-            [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleInputHandle, $restoreMode)
-        } catch {}
-        $script:HasConsoleMode = $false
     }
 
     if ($script:SleepGuardActive) {

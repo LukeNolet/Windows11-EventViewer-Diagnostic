@@ -199,6 +199,336 @@ $global:ProgressPreference = 'SilentlyContinue'
 $VerbosePreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 
+# >>> COMPONENT Toolkit-ScrollbackReplay (verbatim copy of LukeNolet/Powershell-sub-components-/components/console/Toolkit-ScrollbackReplay - do not edit here)
+# ============================================================================
+# Component : Toolkit-ScrollbackReplay
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (self-contained)
+# Purpose   : Run the tool inside the VT alternate screen buffer ("no-scroll",
+#             so the window never scrolls into empty black space), then at
+#             finish / error / Ctrl+C return to the normal buffer and REPLAY
+#             everything that was printed, so the operator can scroll back and
+#             copy/paste the full session text.
+#
+# How it works
+#   1. Enter-ToolkitAltBuffer switches to the alternate buffer and turns on
+#      capture. While capture is on, the Write-Host proxy below records every
+#      Write-Host call (text, colors, -NoNewline) in memory and, when the
+#      launcher provides $env:TOOLKIT_REPLAY_FILE, appends the plain text to
+#      that file as a crash-safe copy.
+#   2. Exit-ToolkitAltBuffer switches back to the normal buffer and re-prints
+#      the captured output (with its colors) between two banner lines, then
+#      deletes TOOLKIT_REPLAY_FILE. Call it from the outermost finally block.
+#   3. Wait-ToolkitExitKey shows the close prompt in the normal buffer, after
+#      QuickEdit has been restored, so text can be selected and copied.
+#   4. Launcher contract (crash safety): if PowerShell dies before step 2,
+#      TOOLKIT_REPLAY_FILE still exists. The .cmd launcher then emits
+#      ESC[?1049l, types the file and pauses. See launcher/ in this repo.
+#
+# Recommended finally-block order
+#   Stop-Transcript (if used) -> restore console input mode (QuickEdit) ->
+#   Exit-ToolkitAltBuffer -> Wait-ToolkitExitKey -> other cleanup.
+#
+# Notes
+#   - Only Write-Host output is captured. Output written with
+#     [Console]::Write, native tools printing straight to the console, and
+#     prompt text typed by choice.exe / Read-Host are not captured.
+#   - The proxy is transparent: it forwards the exact bound parameters to
+#     Microsoft.PowerShell.Utility\Write-Host, so Start-Transcript still
+#     records the output as before.
+#   - Capture is capped (default 20000 records); the oldest records are
+#     dropped first and the replay banner says how many were dropped.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitCaptureEnabled  = $false
+$script:ToolkitCaptureMax      = 20000
+$script:ToolkitCaptureDropped  = 0
+$script:ToolkitCaptureBuffer   = New-Object System.Collections.Generic.List[object]
+$script:ToolkitAltBufferActive = $false
+$script:ToolkitReplayFileOk    = $false
+
+function Write-Host {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false, Position = 0, ValueFromPipeline = $true)]
+        [AllowNull()]
+        [object]$Object,
+        [Parameter(Mandatory = $false)]
+        [switch]$NoNewline,
+        [Parameter(Mandatory = $false)]
+        [object]$Separator,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$ForegroundColor,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$BackgroundColor
+    )
+    process {
+        if ($script:ToolkitCaptureEnabled) {
+            try { Add-ToolkitCaptureRecord -BoundParameters $PSBoundParameters } catch {}
+        }
+        Microsoft.PowerShell.Utility\Write-Host @PSBoundParameters
+    }
+}
+
+function Add-ToolkitCaptureRecord {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Collections.IDictionary]$BoundParameters
+    )
+    $text = ''
+    if ($BoundParameters.Contains('Object') -and $null -ne $BoundParameters['Object']) {
+        $obj = $BoundParameters['Object']
+        if (($obj -is [System.Collections.IEnumerable]) -and -not ($obj -is [string])) {
+            $sep = ' '
+            if ($BoundParameters.Contains('Separator') -and $null -ne $BoundParameters['Separator']) {
+                $sep = [string]$BoundParameters['Separator']
+            }
+            $parts = New-Object System.Collections.Generic.List[string]
+            foreach ($item in $obj) { $parts.Add([string]$item) }
+            $text = ($parts.ToArray() -join $sep)
+        } else {
+            $text = [string]$obj
+        }
+    }
+    $noNl = $false
+    if ($BoundParameters.Contains('NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
+    $fg = ''
+    if ($BoundParameters.Contains('ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
+    $bg = ''
+    if ($BoundParameters.Contains('BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
+
+    if ($script:ToolkitCaptureBuffer.Count -ge $script:ToolkitCaptureMax) {
+        $script:ToolkitCaptureBuffer.RemoveAt(0)
+        $script:ToolkitCaptureDropped++
+    }
+    $script:ToolkitCaptureBuffer.Add([PSCustomObject]@{
+        Text      = $text
+        NoNewline = $noNl
+        Fg        = $fg
+        Bg        = $bg
+    })
+
+    if ($script:ToolkitReplayFileOk) {
+        try {
+            $line = $text
+            if (-not $noNl) { $line = $line + [Environment]::NewLine }
+            [System.IO.File]::AppendAllText($env:TOOLKIT_REPLAY_FILE, $line, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+}
+
+function Enter-ToolkitAltBuffer {
+    if ($script:ToolkitAltBufferActive) { return $true }
+    try {
+        $esc = [char]27
+        [Console]::Write(($esc + '[?1049h' + $esc + '[2J' + $esc + '[H'))
+    } catch {
+        return $false
+    }
+    $script:ToolkitAltBufferActive = $true
+    $script:ToolkitCaptureBuffer.Clear()
+    $script:ToolkitCaptureDropped = 0
+    $script:ToolkitReplayFileOk = $false
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            [System.IO.File]::WriteAllText($env:TOOLKIT_REPLAY_FILE, '', (New-Object System.Text.UTF8Encoding($false)))
+            $script:ToolkitReplayFileOk = $true
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+    $script:ToolkitCaptureEnabled = $true
+    return $true
+}
+
+function Invoke-ToolkitCaptureReplay {
+    $count = $script:ToolkitCaptureBuffer.Count
+    if ($count -eq 0) { return }
+    $rule = '----------------------------------------------------------------------------'
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' SESSION OUTPUT (scrollback restored - scroll up, select and copy as needed)' -ForegroundColor DarkGray
+    if ($script:ToolkitCaptureDropped -gt 0) {
+        Microsoft.PowerShell.Utility\Write-Host (' Note: the first ' + $script:ToolkitCaptureDropped + ' line(s) were dropped from this replay; see the log file for the full text.') -ForegroundColor DarkGray
+    }
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    foreach ($rec in $script:ToolkitCaptureBuffer) {
+        $p = @{ Object = $rec.Text }
+        if ($rec.NoNewline) { $p['NoNewline'] = $true }
+        if (-not [string]::IsNullOrEmpty($rec.Fg)) { $p['ForegroundColor'] = $rec.Fg }
+        if (-not [string]::IsNullOrEmpty($rec.Bg)) { $p['BackgroundColor'] = $rec.Bg }
+        try {
+            Microsoft.PowerShell.Utility\Write-Host @p
+        } catch {
+            try { [Console]::WriteLine($rec.Text) } catch {}
+        }
+    }
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' END OF SESSION OUTPUT' -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+}
+
+function Exit-ToolkitAltBuffer {
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
+    )
+    if (-not $script:ToolkitAltBufferActive) { return }
+    $script:ToolkitCaptureEnabled = $false
+    try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+    $script:ToolkitAltBufferActive = $false
+    if (-not $NoReplay) {
+        try { Invoke-ToolkitCaptureReplay } catch {}
+    }
+    $script:ToolkitCaptureBuffer.Clear()
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            if (Test-Path -LiteralPath $env:TOOLKIT_REPLAY_FILE) {
+                Remove-Item -LiteralPath $env:TOOLKIT_REPLAY_FILE -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    $script:ToolkitReplayFileOk = $false
+}
+
+function Wait-ToolkitExitKey {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$PausedFlagPath = '',
+        [Parameter(Mandatory = $false)]
+        [string]$Message = 'Press ENTER or ESC to close this window...'
+    )
+    $prevCtrlC = $false
+    $ctrlCSet = $false
+    try {
+        Microsoft.PowerShell.Utility\Write-Host ''
+        Microsoft.PowerShell.Utility\Write-Host '============================================================================' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host 'Tip: select text with the mouse and press Ctrl+C or ENTER to copy it.' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host $Message -ForegroundColor White -NoNewline
+        try {
+            $prevCtrlC = [Console]::TreatControlCAsInput
+            [Console]::TreatControlCAsInput = $true
+            $ctrlCSet = $true
+        } catch {}
+        Start-Sleep -Milliseconds 250
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+        while ($true) {
+            $k = [Console]::ReadKey($true)
+            if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
+        }
+        Microsoft.PowerShell.Utility\Write-Host ''
+    } catch {
+        try { [void](Read-Host '') } catch {}
+    } finally {
+        if ($ctrlCSet) {
+            try { [Console]::TreatControlCAsInput = $prevCtrlC } catch {}
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PausedFlagPath)) {
+        try { [System.IO.File]::WriteAllText($PausedFlagPath, '1', [System.Text.Encoding]::ASCII) } catch {}
+    }
+}
+# <<< COMPONENT Toolkit-ScrollbackReplay
+
+# >>> COMPONENT Toolkit-SecureBootStatus (verbatim copy of LukeNolet/Powershell-sub-components-/components/secureboot/Toolkit-SecureBootStatus - do not edit here)
+# ============================================================================
+# Component : Toolkit-SecureBootStatus
+# Version   : 1.0.1
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (read-only registry access)
+# Purpose   : One shared, read-only interpretation of the Windows UEFI CA 2023
+#             (Secure Boot certificate) servicing state, so every tool reports
+#             the same verdict. Matches the logic of
+#             Windows11-SecureBoot2023-Audit-Enroll v3.1.0 (Check-SecureBoot2023):
+#               UEFICA2023Status  Updated                -> OK
+#                                 InProgress / PendingReboot -> Staged (info)
+#                                 NotStarted / not set   -> NotStarted (info:
+#                                                           Windows services it
+#                                                           automatically)
+#               WindowsUEFICA2023Capable 0 / 1 / 2       -> informational
+#               UEFICA2023Error   non-zero               -> Attention
+#               UEFICA2023Status  Failed                 -> Attention (1.0.1)
+#               UEFISecureBootEnabled 0                  -> Attention
+#             Only a disabled Secure Boot or a recorded servicing error is
+#             "needs attention". A PC that simply has not received the 2023
+#             certificates yet is NOT a fault (earlier Event Viewer builds
+#             flagged it, which produced false "ATTENTION NEEDED" banners).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitSecureBootState {
+    $result = [ordered]@{
+        Enabled        = 'Unknown'
+        Status         = ''
+        Capable        = ''
+        ErrorCode      = ''
+        ErrorEvent     = ''
+        Verdict        = 'Unknown'
+        NeedsAttention = $false
+        Summary        = ''
+        ReadError      = ''
+    }
+    try {
+        $statePath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State'
+        if (Test-Path -LiteralPath $statePath) {
+            $st = Get-ItemProperty -LiteralPath $statePath -ErrorAction Stop
+            $p = $st.PSObject.Properties['UEFISecureBootEnabled']
+            if ($null -ne $p -and $null -ne $p.Value) { $result.Enabled = [string]$p.Value }
+        } else {
+            $result.Enabled = 'NotSupported'
+        }
+        $svcPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
+        if (Test-Path -LiteralPath $svcPath) {
+            $sv = Get-ItemProperty -LiteralPath $svcPath -ErrorAction Stop
+            foreach ($pair in @(@('Status', 'UEFICA2023Status'), @('Capable', 'WindowsUEFICA2023Capable'), @('ErrorCode', 'UEFICA2023Error'), @('ErrorEvent', 'UEFICA2023ErrorEvent'))) {
+                $p = $sv.PSObject.Properties[$pair[1]]
+                if ($null -ne $p -and $null -ne $p.Value) { $result[$pair[0]] = [string]$p.Value }
+            }
+        }
+    } catch {
+        $result.ReadError = $_.Exception.Message
+    }
+
+    $errInt = [int64]0
+    $hasErr = $false
+    if (-not [string]::IsNullOrWhiteSpace($result.ErrorCode)) {
+        if ([int64]::TryParse($result.ErrorCode, [ref]$errInt)) { $hasErr = ($errInt -ne 0) } else { $hasErr = $true }
+    }
+
+    if ($result.Enabled -eq '0') {
+        $result.Verdict = 'SecureBootDisabled'
+        $result.NeedsAttention = $true
+        $result.Summary = 'Secure Boot is disabled in firmware.'
+    } elseif ($hasErr -or $result.Status -eq 'Failed') {
+        $result.Verdict = 'ServicingError'
+        $result.NeedsAttention = $true
+        if ($hasErr) {
+            $result.Summary = 'Secure Boot 2023 certificate servicing recorded error ' + $result.ErrorCode + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        } else {
+            $result.Summary = 'Secure Boot 2023 certificate servicing reported status Failed' + $(if ($result.ErrorEvent) { ' (event ' + $result.ErrorEvent + ')' } else { '' }) + '.'
+        }
+    } elseif ($result.Status -eq 'Updated') {
+        $result.Verdict = 'Updated'
+        $result.Summary = 'Windows UEFI CA 2023 certificates are applied.'
+    } elseif ($result.Status -eq 'InProgress' -or $result.Status -eq 'PendingReboot') {
+        $result.Verdict = 'Staged'
+        $result.Summary = 'Secure Boot 2023 certificate update is staged (' + $result.Status + '); it completes over the next reboot(s).'
+    } elseif ($result.Enabled -eq 'NotSupported') {
+        $result.Verdict = 'NotSupported'
+        $result.Summary = 'Secure Boot state key not present (legacy BIOS or unsupported VM).'
+    } else {
+        $result.Verdict = 'NotStarted'
+        $result.Summary = 'Secure Boot 2023 certificate update has not started yet; Windows Update services it automatically.'
+    }
+    return [PSCustomObject]$result
+}
+# <<< COMPONENT Toolkit-SecureBootStatus
+
 # ============================================================================
 # MODULE 1: SESSION-ONLY WIN32 GUARDS, ALTERNATE BUFFER & TERMINAL PROGRESS
 # ============================================================================
@@ -329,25 +659,36 @@ function Enter-SessionGuards {
     $interactiveOut = ($env:EVD_NONINTERACTIVE -ne '1') -and [Environment]::UserInteractive -and (-not [Console]::IsOutputRedirected)
     $wantNoScroll = ($env:EVD_ALLOW_SCROLL -ne '1') -and ($interactiveOut -and $vtOutputReady)
     if ($wantNoScroll) {
-        try {
-            [Console]::Write(([char]27 + '[?1049h'))
-            $script:AltBufferActive = $true
-        } catch {
-            $script:AltBufferActive = $false
-        }
+        # Shared component (Toolkit-ScrollbackReplay): enters the alternate buffer and starts capturing
+        # Write-Host output so it can be replayed into the normal scrollback at exit
+        $script:AltBufferActive = [bool](Enter-ToolkitAltBuffer)
     }
 
     $qe = $(if ($script:HasConsoleMode) { 'OFF' } else { 'Default' })
     $sl = $(if ($script:SleepGuardActive) { 'ON' } else { 'OFF' })
-    $ns = $(if ($script:AltBufferActive) { 'ON (/AllowScroll to disable)' } else { 'OFF' })
+    $ns = $(if ($script:AltBufferActive) { 'ON (scrollback restored at exit; /AllowScroll to disable)' } else { 'OFF' })
     $wt = $(if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
     Write-Host ("[SHIELD] Guards: Host=$wt | QuickEdit=$qe | SleepGuard=$sl | NoScroll=$ns") -ForegroundColor DarkCyan
 }
 
 function Exit-SessionGuards {
+    # Restore order matters:
+    #   1. QuickEdit (input mode) first, so the replayed text can be selected with the mouse right away.
+    #   2. Leave the alternate buffer and replay the captured session output into the normal scrollback.
+    #      This must happen BEFORE the output mode is restored, because on conhost.exe the ESC[?1049l
+    #      sequence only works while ENABLE_VIRTUAL_TERMINAL_PROCESSING is still on.
+    #   3. Output console mode, then the idle sleep guard.
     Set-TerminalProgress -State 0 -Percent 0
+    if ($script:Win32Loaded -and $script:HasConsoleMode) {
+        try {
+            $restoreMode = [uint32]([uint32]$script:OriginalConsoleMode -bor [Win32ConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+            [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleInputHandle, $restoreMode)
+        } catch {}
+        $script:HasConsoleMode = $false
+    }
+
     if ($script:AltBufferActive) {
-        try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+        try { Exit-ToolkitAltBuffer } catch { try { [Console]::Write(([char]27 + '[?1049l')) } catch {} }
         $script:AltBufferActive = $false
     }
     if (-not $script:Win32Loaded) { return }
@@ -355,14 +696,6 @@ function Exit-SessionGuards {
     if ($script:HasOutputConsoleMode) {
         try { [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleOutputHandle, $script:OriginalOutputConsoleMode) } catch {}
         $script:HasOutputConsoleMode = $false
-    }
-
-    if ($script:HasConsoleMode) {
-        try {
-            $restoreMode = [uint32]([uint32]$script:OriginalConsoleMode -bor [Win32ConsoleGuard]::ENABLE_EXTENDED_FLAGS)
-            [void][Win32ConsoleGuard]::SetConsoleMode($script:ConsoleInputHandle, $restoreMode)
-        } catch {}
-        $script:HasConsoleMode = $false
     }
 
     if ($script:SleepGuardActive) {
@@ -656,7 +989,8 @@ function Get-DetailedSystemProfile {
         }
     }
 
-    # Read-only official Windows Pending Reboot markers
+    # Read-only official Windows Pending Reboot markers (only CBS and Windows Update count as a real pending reboot)
+    $pendingFileRenames = 0
     try {
         if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
             $pendingReasons.Add('CBS\RebootPending')
@@ -668,13 +1002,18 @@ function Get-DetailedSystemProfile {
         if (Test-Path -LiteralPath $smPath) {
             $sm = Get-ItemProperty -LiteralPath $smPath -ErrorAction SilentlyContinue
             $pfro = Get-SafeProperty -InputObject $sm -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
+            # PendingFileRenameOperations is informational only: installers, AV and driver updates leave
+            # entries here on healthy PCs, so it never raises the PendingReboot warning on its own.
             if ($null -ne $pfro -and (Get-ItemCount @($pfro)) -gt 0) {
-                $pendingReasons.Add('SessionManager\PendingFileRenameOperations (' + (Get-ItemCount @($pfro)) + ' entries)')
+                $pendingFileRenames = (Get-ItemCount @($pfro))
             }
         }
     } catch {}
 
-    # Stopped Automatic-start services (excluding DelayedAutoStart and common trigger/one-shot services)
+    # Stopped Automatic-start services (excluding DelayedAutoStart, trigger-start and common one-shot services).
+    # Trigger-start services are detected from the locale-independent Services\<name>\TriggerInfo registry key
+    # (the same data 'sc qtriggerinfo' reads); Windows starts and stops these on demand, so 'stopped' is normal.
+    # A stopped service only counts as a fault when it exited with a non-zero Win32 exit code (Failed=True).
     $benignStopped = @('MapsBroker', 'sppsvc', 'WbioSrvc', 'RemoteRegistry', 'edgeupdate', 'gupdate', 'TrustedInstaller', 'UsoSvc', 'WaaSMedicSvc', 'DoSvc', 'CDPSvc', 'OneSyncSvc', 'clr_optimization_v4.0.30319_32', 'clr_optimization_v4.0.30319_64')
     try {
         [object[]]$svcs = @(Get-CimInstance -ClassName Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" -ErrorAction Stop)
@@ -683,11 +1022,18 @@ function Get-DetailedSystemProfile {
             if ($sName -in $benignStopped) { continue }
             $delayed = [bool](Get-SafeProperty -InputObject $s -PropertyName 'DelayedAutoStart' -DefaultValue $false)
             if ($delayed) { continue }
+            $isTriggerStart = $false
+            if (-not [string]::IsNullOrEmpty($sName)) {
+                try { $isTriggerStart = Test-Path -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $sName + '\TriggerInfo') } catch { $isTriggerStart = $false }
+            }
+            if ($isTriggerStart) { continue }
+            $sExit = [string](Get-SafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
             $stoppedAutoSvcs.Add([PSCustomObject]@{
                 Name        = $sName
                 DisplayName = [string](Get-SafeProperty -InputObject $s -PropertyName 'DisplayName' -DefaultValue '')
                 State       = [string](Get-SafeProperty -InputObject $s -PropertyName 'State' -DefaultValue '')
-                ExitCode    = [string](Get-SafeProperty -InputObject $s -PropertyName 'ExitCode' -DefaultValue '')
+                ExitCode    = $sExit
+                Failed      = (-not [string]::IsNullOrEmpty($sExit) -and $sExit -ne '0')
             })
         }
     } catch {}
@@ -707,6 +1053,7 @@ function Get-DetailedSystemProfile {
         GpuAdapters         = @($gpuAdapters.ToArray())
         PendingReboot       = ((Get-ItemCount $pendingReasons) -gt 0)
         PendingReasons      = @($pendingReasons.ToArray())
+        PendingFileRenames  = $pendingFileRenames
         StoppedAutoServices = @($stoppedAutoSvcs.ToArray())
     }
 }
@@ -725,16 +1072,63 @@ function Read-TimedChoice {
     if (-not (Test-IsInteractiveSession)) {
         return $DefaultChoice
     }
+    $validKeys = $Choices.ToUpperInvariant()
+
+    # Primary path: read keys straight from the console. The prompt is written with Write-Host first, so it
+    # is visible immediately (the old 'choice.exe | Out-Host' pipe buffered the newline-less prompt until a
+    # key was pressed or the timeout expired). ENTER accepts the default; invalid keys are ignored.
+    $consoleOk = $false
+    try {
+        if (-not [Console]::IsInputRedirected) {
+            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+            $consoleOk = $true
+        }
+    } catch {
+        $consoleOk = $false
+    }
+    if ($consoleOk) {
+        Write-Host $Prompt -NoNewline
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        try {
+            while ([DateTime]::UtcNow -lt $deadline) {
+                if (-not [Console]::KeyAvailable) {
+                    Start-Sleep -Milliseconds 50
+                    continue
+                }
+                $keyInfo = [Console]::ReadKey($true)
+                if ($keyInfo.Key -eq [ConsoleKey]::Enter) {
+                    Write-Host $DefaultChoice
+                    return $DefaultChoice
+                }
+                $typed = ([string]$keyInfo.KeyChar).ToUpperInvariant()
+                if ($typed.Length -eq 1 -and $validKeys.Contains($typed)) {
+                    Write-Host $typed
+                    return $Choices.Substring($validKeys.IndexOf($typed), 1)
+                }
+            }
+            Write-Host ($DefaultChoice + ' (timed out, using default)')
+            return $DefaultChoice
+        } catch {
+            Write-Host ''
+            Write-Host ('[INFO] Console key read failed; using default ' + $DefaultChoice + '.') -ForegroundColor DarkGray
+            return $DefaultChoice
+        }
+    }
+
+    # Fallback: choice.exe sharing this console (no pipe, so its prompt is shown immediately)
     $choiceExe = Join-Path $env:SystemRoot 'System32\choice.exe'
     if (-not (Test-Path -LiteralPath $choiceExe)) {
         return $DefaultChoice
     }
-    # Pipe choice.exe output to Out-Host so its prompt text never pollutes the return pipeline
-    & $choiceExe /C $Choices /T $TimeoutSeconds /D $DefaultChoice /N /M $Prompt | Out-Host
-    $code = $LASTEXITCODE
-    if ($code -ge 1 -and $code -le $Choices.Length) {
-        return $Choices.Substring($code - 1, 1)
-    }
+    try {
+        $safePrompt = $Prompt.Replace([string][char]34, [string][char]39)
+        $choiceArgs = '/C ' + $Choices + ' /T ' + $TimeoutSeconds + ' /D ' + $DefaultChoice + ' /N /M ' + [char]34 + $safePrompt + [char]34
+        $proc = Start-Process -FilePath $choiceExe -ArgumentList $choiceArgs -NoNewWindow -Wait -PassThru -ErrorAction Stop
+        $code = [int]$proc.ExitCode
+        if ($code -ge 1 -and $code -le $Choices.Length) {
+            return $Choices.Substring($code - 1, 1)
+        }
+    } catch {}
     return $DefaultChoice
 }
 
@@ -795,6 +1189,24 @@ $script:CommonErrorTranslations = @{
     '0x800F0954' = '0x800F0954 (WSUS_REPAIR_SOURCE_BLOCKED): WSUS policy blocked direct repair payload retrieval.'
 }
 
+# Provider regex each numeric Event ID translation applies to (IDs repeat across providers)
+$script:ErrorTranslationProviders = @{
+    '41'   = '(?i)Kernel-Power'
+    '6008' = '(?i)^EventLog$'
+    '1001' = '(?i)WER-SystemErrorReporting|BugCheck|Windows Error Reporting'
+    '1000' = '(?i)^Application Error$'
+    '1002' = '(?i)^Application Hang$'
+    '7'    = '(?i)^(disk|stornvme|storahci|storvsc)$'
+    '11'   = '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*)$'
+    '51'   = '(?i)^(disk|ntfs|Microsoft-Windows-Ntfs)$'
+    '129'  = '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*)$'
+    '153'  = '(?i)^(disk|stornvme|storahci|storvsc)$'
+    '18'   = '(?i)WHEA-Logger'
+    '19'   = '(?i)WHEA-Logger'
+    '7000' = '(?i)^Service Control Manager$'
+    '7031' = '(?i)^Service Control Manager$'
+}
+
 function Get-EventImportanceRating {
     param(
         [string]$ProviderName = '',
@@ -806,8 +1218,18 @@ function Get-EventImportanceRating {
     $prov = [string]$ProviderName
     $msg = [string]$Message
     $isBugCheck1001 = ($EventId -eq 1001 -and ($LogName -eq 'System' -or $prov -match '(?i)WER-SystemErrorReporting|BugCheck'))
+    # Event IDs are only unique per provider, so each CRITICAL ID is matched together with its provider
+    $isCriticalId = (
+        ($EventId -eq 41 -and $prov -match '(?i)Kernel-Power') -or
+        ($EventId -eq 6008 -and $prov -match '(?i)^EventLog$') -or
+        ($EventId -eq 18 -and $prov -match '(?i)WHEA-Logger') -or
+        ($EventId -in @(7, 51, 129, 153) -and $prov -match '(?i)^(disk|stornvme|storahci|storvsc|iaStor\w*|nvme\w*)$') -or
+        ($EventId -in @(55, 98) -and $prov -match '(?i)Ntfs') -or
+        ($EventId -eq 1102 -and $prov -match '(?i)Eventlog') -or
+        ($EventId -eq 1801 -and $prov -match '(?i)TPM-WMI')
+    )
 
-    if ($EventId -in @(41, 6008, 18, 7, 51, 55, 98, 129, 153, 1102, 1801) -or $isBugCheck1001 -or ($Level -eq 1) -or
+    if ($isCriticalId -or $isBugCheck1001 -or ($Level -eq 1) -or
         ($prov -match '(?i)WER-SystemErrorReporting|BugCheck|BitLocker') -or
         ($msg -match '(?i)bugcheck|machine check|unrecoverable|bad block|reset to device')) {
         return [PSCustomObject]@{ Score = 5; Tier = 'CRITICAL'; PriorityTag = '[CRITICAL-P0]'; Label = '5/5 [CRITICAL-P0]' }
@@ -835,13 +1257,9 @@ function Test-IsBenignEventNoise {
     if ($prov -eq 'Microsoft-Windows-DistributedCOM' -and $EventId -eq 10016 -and $Level -ge 2) { return $true }
     if ($msg -match '(?i)application-specific permission settings do not grant Local Activation') { return $true }
     if ($prov -eq 'Microsoft-Windows-DeviceSetupManager' -and $EventId -in @(131, 200, 201, 202) -and $Level -ge 3) { return $true }
-    if ($prov -eq 'Service Control Manager' -and $EventId -eq 7036 -and $Level -ge 4) { return $true }
-    if ($prov -eq 'EventLog' -and $EventId -in @(6005, 6006, 6013) -and $Level -ge 4) { return $true }
-    if ($prov -eq 'Microsoft-Windows-Kernel-General' -and $EventId -in @(1, 12, 13, 16) -and $Level -ge 4) { return $true }
+    # Only Check 6 calls this filter, and Check 6 queries Levels 1-2 only, so Information-level (Level 4)
+    # rules could never match and were removed. The SPP rule below still matches its known benign IDs.
     if ($prov -eq 'Microsoft-Windows-Security-SPP' -and ($Level -ge 3 -or $EventId -in @(16384, 16394))) { return $true }
-    if ($prov -eq 'Microsoft-Windows-WindowsUpdateClient' -and $EventId -in @(19, 43, 44) -and $Level -ge 4) { return $true }
-    if ($prov -eq 'Microsoft-Windows-UserModePowerService' -and $EventId -eq 12 -and $Level -ge 4) { return $true }
-    if ($prov -eq 'Microsoft-Windows-Winlogon' -and $EventId -in @(7001, 7002) -and $Level -ge 4) { return $true }
     if ($prov -eq 'Microsoft-Windows-Time-Service' -and $EventId -in @(129, 134) -and $Level -ge 3) { return $true }
     return $false
 }
@@ -858,7 +1276,13 @@ function Show-TerminalOnlyErrorTranslations {
         if ($null -eq $ev) { continue }
         $eid = ([string](Get-SafeProperty -InputObject $ev -PropertyName 'EventId' -DefaultValue '')).Trim()
         $msg = [string](Get-SafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
-        if (-not [string]::IsNullOrEmpty($eid) -and $script:CommonErrorTranslations.ContainsKey($eid)) {
+        $evProv = [string](Get-SafeProperty -InputObject $ev -PropertyName 'ProviderName' -DefaultValue '')
+        # Only translate an ID when the event comes from the provider the translation describes
+        $provOk = $true
+        if ($script:ErrorTranslationProviders.ContainsKey($eid)) {
+            $provOk = ($evProv -match $script:ErrorTranslationProviders[$eid])
+        }
+        if (-not [string]::IsNullOrEmpty($eid) -and $provOk -and $script:CommonErrorTranslations.ContainsKey($eid)) {
             $val = $script:CommonErrorTranslations[$eid]
             if ($seen.Add($val)) { $lines.Add($val) }
         }
@@ -907,6 +1331,21 @@ function Select-RegisteredProviders {
         }
     }
     return @($matched.ToArray())
+}
+
+function Write-ProviderSkip {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$What,
+        [Parameter(Mandatory = $true)]
+        [string]$LogName,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    # A check whose event provider is not registered was not run, so it must never print [PASS]
+    Write-Host ('[SKIP] ' + $What + ': provider not registered in the ' + $LogName + ' log on this host (check not run).') -ForegroundColor DarkGray
+    if ($null -ne $Notes) { $Notes.Add($What + ' check skipped: provider not registered in the ' + $LogName + ' log.') }
 }
 
 function Invoke-SafeWinEventQuery {
@@ -1036,7 +1475,9 @@ function Add-TriagedEvent {
     if (-not [string]::IsNullOrEmpty($recId) -and (-not $DedupKeys.Add($key))) {
         return
     }
-    $levelDisplay = [string](Get-SafeProperty -InputObject $EventRecord -PropertyName 'LevelDisplayName' -DefaultValue '')
+    # Derive the level name from the numeric Level (LevelDisplayName is localized, so on non-English
+    # Windows it never matched the English Critical/Error/Warning names used by the report tallies)
+    $levelDisplay = ''
     $levelNumRaw = Get-SafeProperty -InputObject $EventRecord -PropertyName 'Level' -DefaultValue 4
     $lvlNum = 4
     try { $lvlNum = [int](@($levelNumRaw) | Select-Object -Last 1) } catch { $lvlNum = 4 }
@@ -1164,6 +1605,8 @@ function Invoke-EventTriagePipeline {
             $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Yellow
         }
+    } elseif ((Get-ItemCount $kpProviders) -eq 0 -and (Get-ItemCount $bcProviders) -eq 0 -and (Get-ItemCount $elProviders) -eq 0) {
+        Write-ProviderSkip -What 'Kernel-Power / BugCheck / EventLog 6008' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero Kernel-Power (41), BugCheck (1001), or Dirty Shutdown (6008) events.' -ForegroundColor Green
     }
@@ -1195,6 +1638,8 @@ function Invoke-EventTriagePipeline {
             $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] WHEA ID ' + $eid + ': ' + $msg) -ForegroundColor Yellow
         }
+    } elseif ((Get-ItemCount $wheaProviders) -eq 0) {
+        Write-ProviderSkip -What 'WHEA-Logger hardware faults' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero WHEA-Logger hardware fault events.' -ForegroundColor Green
     }
@@ -1242,6 +1687,8 @@ function Invoke-EventTriagePipeline {
             $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Gray
         }
+    } elseif ((Get-ItemCount $diskProviders) -eq 0) {
+        Write-ProviderSkip -What 'Disk / NTFS / storage controller events' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero disk, NTFS, or storage controller warnings/errors.' -ForegroundColor Green
     }
@@ -2200,10 +2647,15 @@ function Write-UnifiedAiDiagnosticReport {
     [object[]]$signedDrvRows = @($CompanionData.SignedDriverRows)
     [object[]]$progRows = @($CompanionData.InstalledPrograms)
 
-    # Check SMART unhealthy disks & low disk space (< 10% free)
+    # Classify SMART / storage health (one severity per finding):
+    #   CRITICAL : HealthStatus Unhealthy / Pred Fail / Error, or any uncorrected read/write errors
+    #   WARNING  : HealthStatus Warning / Degraded, or wear >= 80%
+    #   INFO     : HealthStatus Unknown or blank (USB bridges, virtual disks, RAID members) - not an alert
     $unhealthyDisks = New-Object System.Collections.Generic.List[string]
+    $degradedDisks = New-Object System.Collections.Generic.List[string]
+    $unknownHealthDisks = New-Object System.Collections.Generic.List[string]
     foreach ($sd in $storageRows) {
-        $hs = [string](Get-SafeProperty -InputObject $sd -PropertyName 'HealthStatus' -DefaultValue '')
+        $hs = ([string](Get-SafeProperty -InputObject $sd -PropertyName 'HealthStatus' -DefaultValue '')).Trim()
         $ru = [string](Get-SafeProperty -InputObject $sd -PropertyName 'ReadErrorsUncorrected' -DefaultValue '')
         $wu = [string](Get-SafeProperty -InputObject $sd -PropertyName 'WriteErrorsUncorrected' -DefaultValue '')
         $wr = [string](Get-SafeProperty -InputObject $sd -PropertyName 'Wear' -DefaultValue '')
@@ -2211,8 +2663,13 @@ function Write-UnifiedAiDiagnosticReport {
         [void][int]::TryParse($ru, [ref]$ruInt)
         [void][int]::TryParse($wu, [ref]$wuInt)
         [void][int]::TryParse($wr, [ref]$wrInt)
-        if (($hs -and $hs -notmatch '(?i)^(Healthy|OK)$') -or $ruInt -gt 0 -or $wuInt -gt 0 -or $wrInt -ge 80) {
-            $unhealthyDisks.Add(([string]$sd.FriendlyName + ' (Health=' + $hs + ', Wear=' + $wr + ', UncorrR=' + $ru + ', UncorrW=' + $wu + ')'))
+        $diskLabel = ([string](Get-SafeProperty -InputObject $sd -PropertyName 'FriendlyName' -DefaultValue 'Disk') + ' (Health=' + $hs + ', Wear=' + $wr + ', UncorrR=' + $ru + ', UncorrW=' + $wu + ')')
+        if ($hs -match '(?i)^(Unhealthy|Pred Fail|Error)$' -or $ruInt -gt 0 -or $wuInt -gt 0) {
+            $unhealthyDisks.Add($diskLabel)
+        } elseif ($hs -match '(?i)^(Warning|Degraded)$' -or $wrInt -ge 80) {
+            $degradedDisks.Add($diskLabel)
+        } elseif ($hs -notmatch '(?i)^(Healthy|OK)$') {
+            $unknownHealthDisks.Add($diskLabel)
         }
     }
     $lowSpaceDrives = New-Object System.Collections.Generic.List[string]
@@ -2237,13 +2694,21 @@ function Write-UnifiedAiDiagnosticReport {
         $(if ($kpCount -gt 0) { '[CRITICAL] ' } else { '[WARN]     ' }) + $kpCount + ' Crash/Power event(s) | ' + $dumpCount + ' dump file(s)'
     } else { '[OK]       0 Crash/Power events | 0 crash dumps' }
 
-    $sc3 = if ($storCount -gt 0 -or (Get-ItemCount $unhealthyDisks) -gt 0 -or (Get-ItemCount $lowSpaceDrives) -gt 0) {
-        $warnFlags++
-        if ($storCount -gt 0) { $suspects.Add('[CRITICAL-P0] Storage/NVMe/NTFS priority errors detected (' + $storCount + ' event(s)).') }
-        if ((Get-ItemCount $unhealthyDisks) -gt 0) { $suspects.Add('[CRITICAL-P0] SMART/Storage health alert: ' + ($unhealthyDisks -join '; ')) }
-        if ((Get-ItemCount $lowSpaceDrives) -gt 0) { $suspects.Add('[MEDIUM-P2] Low disk free space (<10%): ' + ($lowSpaceDrives -join ', ')) }
-        '[WARN]     StorageEvents=' + $storCount + ' | SmartAlerts=' + (Get-ItemCount $unhealthyDisks) + ' | LowSpaceDrives=' + (Get-ItemCount $lowSpaceDrives)
-    } else { '[OK]       0 Storage priority errors | SMART Healthy | Disk space OK' }
+    # Each storage finding raises exactly one flag whose severity matches its suspect tag
+    $unhealthyCount = Get-ItemCount $unhealthyDisks
+    $degradedCount = Get-ItemCount $degradedDisks
+    $unknownHealthCount = Get-ItemCount $unknownHealthDisks
+    $lowSpaceCount = Get-ItemCount $lowSpaceDrives
+    $storUnknownSuffix = $(if ($unknownHealthCount -gt 0) { ' | HealthUnknown=' + $unknownHealthCount + ' (info)' } else { '' })
+    if ($unhealthyCount -gt 0) { $critFlags++; $suspects.Add('[CRITICAL-P0] SMART/Storage health failure: ' + ($unhealthyDisks -join '; ')) }
+    if ($degradedCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] SMART/Storage health warning: ' + ($degradedDisks -join '; ')) }
+    if ($storCount -gt 0) { $warnFlags++; $suspects.Add('[HIGH-P1] Storage/NVMe/NTFS priority events (IDs 7/11/51/129/153) detected (' + $storCount + ' event(s)). Correlate with SMART counters before treating as disk failure.') }
+    if ($lowSpaceCount -gt 0) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Low disk free space (<10%): ' + ($lowSpaceDrives -join ', ')) }
+    $sc3 = if ($unhealthyCount -gt 0) {
+        '[CRITICAL] StorageEvents=' + $storCount + ' | SmartFailures=' + $unhealthyCount + ' | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } elseif ($storCount -gt 0 -or $degradedCount -gt 0 -or $lowSpaceCount -gt 0) {
+        '[WARN]     StorageEvents=' + $storCount + ' | SmartFailures=0 | SmartWarnings=' + $degradedCount + ' | LowSpaceDrives=' + $lowSpaceCount + $storUnknownSuffix
+    } else { '[OK]       0 Storage priority errors | SMART Healthy | Disk space OK' + $storUnknownSuffix }
 
     $sc4 = if ($appCount -gt 0) {
         $warnFlags++; $suspects.Add('[HIGH-P1] Application crashes or hangs detected (' + $appCount + ' event(s)).')
@@ -2255,16 +2720,20 @@ function Write-UnifiedAiDiagnosticReport {
         '[WARN]     WU Warn/Err=' + $wuCount + ' | Setup Warn/Err=' + $setupCount
     } else { '[OK]       0 Windows Update / Setup errors' }
 
-    $sbNeedsAttention = $false
-    $sbErrInt = 0
-    [void][int]::TryParse($sbError, [ref]$sbErrInt)
-    if ($sbStatus -match '(?i)^(Failed|PendingReboot|Error)$' -or $sbErrInt -ne 0 -or $sbEnabled -eq '0' -or ($sbStatus -eq 'NotStarted' -and $sbCapable -eq '0')) {
-        $sbNeedsAttention = $true
-    }
+    # Secure Boot 2023 CA verdict comes from the shared Toolkit-SecureBootStatus component, so every tool in
+    # the collection reports the same thing. Only Secure Boot disabled or a recorded servicing error needs
+    # attention; Staged (InProgress / PendingReboot) and NotStarted are normal and shown as info.
+    $sbState = Get-ToolkitSecureBootState
+    $sbNeedsAttention = [bool]$sbState.NeedsAttention
+    $sbDetail = 'Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
     $sc6 = if ($sbNeedsAttention) {
-        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + '.')
-        '[WARN]     Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | Error=' + $sbError + ' | TPM-WMI=' + $tpmCount
-    } else { '[OK]       Enabled=' + $sbEnabled + ' | Status=' + $sbStatus + ' | Capable=' + $sbCapable + ' | TPM-WMI=' + $tpmCount }
+        $warnFlags++; $suspects.Add('[HIGH-P1] Secure Boot 2023 servicing requires attention: ' + $sbState.Summary + ' (Enabled=' + $sbEnabled + ', Status=' + $sbStatus + ', Capable=' + $sbCapable + ', Error=' + $sbError + ')')
+        '[WARN]     ' + $sbDetail
+    } elseif ($sbState.Verdict -eq 'Updated') {
+        '[OK]       ' + $sbDetail
+    } else {
+        '[INFO]     ' + $sbDetail + ' (' + $sbState.Verdict + ': ' + $sbState.Summary + ')'
+    }
 
     $pnpCount = Get-ItemCount $pnpRows
     $sc7 = if ($pnpCount -gt 0) {
@@ -2281,11 +2750,21 @@ function Write-UnifiedAiDiagnosticReport {
         }
     } else { '[OK]       0 System / Application Critical or Error events' }
 
+    # Pending reboot warns only for CBS RebootPending / WU RebootRequired. PendingFileRenameOperations and
+    # stopped services that exited cleanly (ExitCode 0) are shown as info; only failed services (ExitCode<>0) warn.
     $stoppedSvcCount = Get-ItemCount $SystemProfile.StoppedAutoServices
-    $sc9 = if ($SystemProfile.PendingReboot -or $stoppedSvcCount -gt 0) {
-        if ($SystemProfile.PendingReboot) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Pending reboot detected: ' + ($SystemProfile.PendingReasons -join ', ')) }
-        if ($stoppedSvcCount -gt 0) { $warnFlags++; $suspects.Add('[MEDIUM-P2] ' + $stoppedSvcCount.ToString() + ' automatic-start service(s) are currently stopped.') }
-        '[WARN]     PendingReboot=' + $SystemProfile.PendingReboot + ' | StoppedAutoServices=' + $stoppedSvcCount
+    $failedSvcCount = Get-ItemCount @($SystemProfile.StoppedAutoServices | Where-Object { $null -ne $_ -and [bool](Get-SafeProperty -InputObject $_ -PropertyName 'Failed' -DefaultValue $false) })
+    $pfroCount = [int](Get-SafeProperty -InputObject $SystemProfile -PropertyName 'PendingFileRenames' -DefaultValue 0)
+    if ($SystemProfile.PendingReboot) { $warnFlags++; $suspects.Add('[MEDIUM-P2] Pending reboot detected: ' + ($SystemProfile.PendingReasons -join ', ')) }
+    if ($failedSvcCount -gt 0) {
+        $failedNames = @($SystemProfile.StoppedAutoServices | Where-Object { $null -ne $_ -and [bool](Get-SafeProperty -InputObject $_ -PropertyName 'Failed' -DefaultValue $false) } | Select-Object -First 10 | ForEach-Object { [string]$_.Name + ' (exit ' + [string]$_.ExitCode + ')' })
+        $warnFlags++; $suspects.Add('[MEDIUM-P2] ' + $failedSvcCount.ToString() + ' automatic-start service(s) stopped with a failure exit code: ' + ($failedNames -join ', '))
+    }
+    $sc9Detail = 'PendingReboot=' + $SystemProfile.PendingReboot + ' | FailedAutoServices=' + $failedSvcCount + ' | StoppedAutoServices=' + $stoppedSvcCount + ' | PendingFileRenames=' + $pfroCount
+    $sc9 = if ($SystemProfile.PendingReboot -or $failedSvcCount -gt 0) {
+        '[WARN]     ' + $sc9Detail
+    } elseif ($stoppedSvcCount -gt 0 -or $pfroCount -gt 0) {
+        '[INFO]     ' + $sc9Detail + ' (no failures; clean stops and file renames are normal)'
     } else { '[OK]       No pending reboot | All monitored automatic services running' }
 
     $sc10 = '[INFO]     ' + $SystemProfile.BitLockerStatus
@@ -2468,6 +2947,7 @@ function Write-UnifiedAiDiagnosticReport {
     [void]$aiSb.AppendLine('Memory (RAM)      : Total=' + $SystemProfile.TotalRamGB + ' GB | Free=' + $SystemProfile.FreeRamGB + ' GB (' + $SystemProfile.RamFreePct + '% free)')
     [void]$aiSb.AppendLine('BitLocker         : ' + $SystemProfile.BitLockerStatus)
     [void]$aiSb.AppendLine('Pending Reboot    : ' + $(if ($SystemProfile.PendingReboot) { 'YES (' + ($SystemProfile.PendingReasons -join '; ') + ')' } else { 'No' }))
+    [void]$aiSb.AppendLine('Pending File Renames: ' + [int](Get-SafeProperty -InputObject $SystemProfile -PropertyName 'PendingFileRenames' -DefaultValue 0) + ' (SessionManager\PendingFileRenameOperations; informational, common on healthy PCs)')
     [void]$aiSb.AppendLine('Lookback / Detail : ' + $lbSum + ' | Detail Level ' + $script:DetailLevel)
     [void]$aiSb.AppendLine('Fixed Drives:')
     if ((Get-ItemCount $SystemProfile.LogicalDisks) -eq 0) {
@@ -2486,12 +2966,12 @@ function Write-UnifiedAiDiagnosticReport {
             [void]$aiSb.AppendLine('  - ' + $ga.Name + ' | Driver=' + $ga.DriverVersion + ' (' + $ga.DriverDate + ') | Status=' + $ga.Status + ' | ErrCode=' + $ga.ErrorCode)
         }
     }
-    [void]$aiSb.AppendLine('Stopped Automatic-Start Services (non-delayed):')
+    [void]$aiSb.AppendLine('Stopped Automatic-Start Services (non-delayed, non-trigger-start; Failed=True means non-zero exit code):')
     if ($stoppedSvcCount -eq 0) {
         [void]$aiSb.AppendLine('  (None)')
     } else {
         foreach ($ss in @($SystemProfile.StoppedAutoServices | Select-Object -First 30)) {
-            [void]$aiSb.AppendLine('  - ' + $ss.Name + ' (' + $ss.DisplayName + ') | State=' + $ss.State + ' | ExitCode=' + $ss.ExitCode)
+            [void]$aiSb.AppendLine('  - ' + $ss.Name + ' (' + $ss.DisplayName + ') | State=' + $ss.State + ' | ExitCode=' + $ss.ExitCode + ' | Failed=' + [bool](Get-SafeProperty -InputObject $ss -PropertyName 'Failed' -DefaultValue $false))
         }
     }
     [void]$aiSb.AppendLine('')
@@ -2823,8 +3303,15 @@ function Write-UnifiedAiDiagnosticReport {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $reportByteCount = $utf8NoBom.GetByteCount($aiReportText)
     [System.IO.File]::WriteAllText($PrimaryOutputPath, $aiReportText, $utf8NoBom)
+    $secondaryWritten = $false
     if (-not [string]::IsNullOrWhiteSpace($SecondaryOutputPath)) {
-        try { [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom) } catch {}
+        try {
+            [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom)
+            $secondaryWritten = $true
+        } catch {
+            Write-Host ('[WARN] Could not write the AI report sidecar copy (' + $SecondaryOutputPath + '): ' + $_.Exception.Message + ' The copy inside the bundle is still complete.') -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('AI report sidecar write failed: ' + $_.Exception.Message) }
+        }
     }
 
     return [PSCustomObject]@{
@@ -2839,6 +3326,8 @@ function Write-UnifiedAiDiagnosticReport {
         P2Count       = $p2Count
         P3Count       = $p3Count
         ReportBytes   = $reportByteCount
+        PrimaryPath   = $PrimaryOutputPath
+        SecondaryWritten = $secondaryWritten
     }
 }
 
@@ -3079,7 +3568,8 @@ try {
         Write-Host ''
         Write-Host ('Overall Health    : ' + $aiResult.OverallBanner) -ForegroundColor $(if ($aiResult.CritFlags -gt 0) { 'Red' } elseif ($aiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
         Write-Host ('Triaged CSV Rows  : ' + $triagedEventCount + ' ([CRITICAL-P0]=' + $aiResult.P0Count + ', [HIGH-P1]=' + $aiResult.P1Count + ', [MEDIUM-P2]=' + $aiResult.P2Count + ', [LOW-P3]=' + $aiResult.P3Count + ')')
-        Write-Host ('[EXPORT] Full AI Forensic Report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiSidecarPath) -ForegroundColor Green
+        $aiShownPath = $(if ($aiResult.SecondaryWritten) { $aiSidecarPath } else { $aiStagingPath })
+        Write-Host ('[EXPORT] Full AI Forensic Report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiShownPath) -ForegroundColor Green
 
         [void](Compress-DiagnosticBundle -StagingDir $stagingDir -ZipPath $zipPath -Notes $notes)
         if ((Test-IsInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
@@ -3102,30 +3592,17 @@ try {
     }
     $exitCode = 1
 } finally {
+    # Runs on success, on error and on Ctrl+C. Order: stop the transcript, restore QuickEdit, leave the
+    # no-scroll buffer and replay the whole session into normal scrollback (Exit-SessionGuards), THEN wait
+    # for ENTER/ESC in the normal buffer so the operator can scroll up and copy text before the window closes.
     if ($script:TranscriptActive) {
         try { Stop-Transcript | Out-Null } catch {}
         $script:TranscriptActive = $false
     }
-    if (Test-IsInteractiveSession) {
-        Write-Host ''
-        Write-Host '============================================================================' -ForegroundColor DarkGray
-        Write-Host 'Press ENTER to close this window...' -ForegroundColor White -NoNewline
-        try {
-            Start-Sleep -Milliseconds 250
-            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-            while ($true) {
-                $k = [Console]::ReadKey($true)
-                if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
-            }
-            Write-Host ''
-        } catch {
-            Read-Host '' | Out-Null
-        }
-        if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) {
-            try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {}
-        }
-    }
     Exit-SessionGuards
+    if (Test-IsInteractiveSession) {
+        Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
+    }
 }
 
 exit $exitCode
