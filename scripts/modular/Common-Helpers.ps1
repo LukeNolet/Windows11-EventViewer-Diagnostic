@@ -371,16 +371,63 @@ function Read-TimedChoice {
     if (-not (Test-IsInteractiveSession)) {
         return $DefaultChoice
     }
+    $validKeys = $Choices.ToUpperInvariant()
+
+    # Primary path: read keys straight from the console. The prompt is written with Write-Host first, so it
+    # is visible immediately (the old 'choice.exe | Out-Host' pipe buffered the newline-less prompt until a
+    # key was pressed or the timeout expired). ENTER accepts the default; invalid keys are ignored.
+    $consoleOk = $false
+    try {
+        if (-not [Console]::IsInputRedirected) {
+            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+            $consoleOk = $true
+        }
+    } catch {
+        $consoleOk = $false
+    }
+    if ($consoleOk) {
+        Write-Host $Prompt -NoNewline
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        try {
+            while ([DateTime]::UtcNow -lt $deadline) {
+                if (-not [Console]::KeyAvailable) {
+                    Start-Sleep -Milliseconds 50
+                    continue
+                }
+                $keyInfo = [Console]::ReadKey($true)
+                if ($keyInfo.Key -eq [ConsoleKey]::Enter) {
+                    Write-Host $DefaultChoice
+                    return $DefaultChoice
+                }
+                $typed = ([string]$keyInfo.KeyChar).ToUpperInvariant()
+                if ($typed.Length -eq 1 -and $validKeys.Contains($typed)) {
+                    Write-Host $typed
+                    return $Choices.Substring($validKeys.IndexOf($typed), 1)
+                }
+            }
+            Write-Host ($DefaultChoice + ' (timed out, using default)')
+            return $DefaultChoice
+        } catch {
+            Write-Host ''
+            Write-Host ('[INFO] Console key read failed; using default ' + $DefaultChoice + '.') -ForegroundColor DarkGray
+            return $DefaultChoice
+        }
+    }
+
+    # Fallback: choice.exe sharing this console (no pipe, so its prompt is shown immediately)
     $choiceExe = Join-Path $env:SystemRoot 'System32\choice.exe'
     if (-not (Test-Path -LiteralPath $choiceExe)) {
         return $DefaultChoice
     }
-    # Pipe choice.exe output to Out-Host so its prompt text never pollutes the return pipeline
-    & $choiceExe /C $Choices /T $TimeoutSeconds /D $DefaultChoice /N /M $Prompt | Out-Host
-    $code = $LASTEXITCODE
-    if ($code -ge 1 -and $code -le $Choices.Length) {
-        return $Choices.Substring($code - 1, 1)
-    }
+    try {
+        $safePrompt = $Prompt.Replace([string][char]34, [string][char]39)
+        $choiceArgs = '/C ' + $Choices + ' /T ' + $TimeoutSeconds + ' /D ' + $DefaultChoice + ' /N /M ' + [char]34 + $safePrompt + [char]34
+        $proc = Start-Process -FilePath $choiceExe -ArgumentList $choiceArgs -NoNewWindow -Wait -PassThru -ErrorAction Stop
+        $code = [int]$proc.ExitCode
+        if ($code -ge 1 -and $code -le $Choices.Length) {
+            return $Choices.Substring($code - 1, 1)
+        }
+    } catch {}
     return $DefaultChoice
 }
 
