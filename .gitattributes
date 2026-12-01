@@ -25,3 +25,5 @@ LICENSE text eol=lf
 *.tsx linguist-detectable=false
 *.html linguist-detectable=false
 *.css linguist-detectable=false
+
+*.pdf binary
