@@ -316,7 +316,9 @@ function Add-TriagedEvent {
     if (-not [string]::IsNullOrEmpty($recId) -and (-not $DedupKeys.Add($key))) {
         return
     }
-    $levelDisplay = [string](Get-SafeProperty -InputObject $EventRecord -PropertyName 'LevelDisplayName' -DefaultValue '')
+    # Derive the level name from the numeric Level (LevelDisplayName is localized, so on non-English
+    # Windows it never matched the English Critical/Error/Warning names used by the report tallies)
+    $levelDisplay = ''
     $levelNumRaw = Get-SafeProperty -InputObject $EventRecord -PropertyName 'Level' -DefaultValue 4
     $lvlNum = 4
     try { $lvlNum = [int](@($levelNumRaw) | Select-Object -Last 1) } catch { $lvlNum = 4 }

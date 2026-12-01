@@ -752,8 +752,15 @@ function Write-UnifiedAiDiagnosticReport {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $reportByteCount = $utf8NoBom.GetByteCount($aiReportText)
     [System.IO.File]::WriteAllText($PrimaryOutputPath, $aiReportText, $utf8NoBom)
+    $secondaryWritten = $false
     if (-not [string]::IsNullOrWhiteSpace($SecondaryOutputPath)) {
-        try { [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom) } catch {}
+        try {
+            [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom)
+            $secondaryWritten = $true
+        } catch {
+            Write-Host ('[WARN] Could not write the AI report sidecar copy (' + $SecondaryOutputPath + '): ' + $_.Exception.Message + ' The copy inside the bundle is still complete.') -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('AI report sidecar write failed: ' + $_.Exception.Message) }
+        }
     }
 
     return [PSCustomObject]@{
@@ -768,5 +775,7 @@ function Write-UnifiedAiDiagnosticReport {
         P2Count       = $p2Count
         P3Count       = $p3Count
         ReportBytes   = $reportByteCount
+        PrimaryPath   = $PrimaryOutputPath
+        SecondaryWritten = $secondaryWritten
     }
 }

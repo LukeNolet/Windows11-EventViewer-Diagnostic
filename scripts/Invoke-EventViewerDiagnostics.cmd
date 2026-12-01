@@ -1140,7 +1140,9 @@ function Add-TriagedEvent {
     if (-not [string]::IsNullOrEmpty($recId) -and (-not $DedupKeys.Add($key))) {
         return
     }
-    $levelDisplay = [string](Get-SafeProperty -InputObject $EventRecord -PropertyName 'LevelDisplayName' -DefaultValue '')
+    # Derive the level name from the numeric Level (LevelDisplayName is localized, so on non-English
+    # Windows it never matched the English Critical/Error/Warning names used by the report tallies)
+    $levelDisplay = ''
     $levelNumRaw = Get-SafeProperty -InputObject $EventRecord -PropertyName 'Level' -DefaultValue 4
     $lvlNum = 4
     try { $lvlNum = [int](@($levelNumRaw) | Select-Object -Last 1) } catch { $lvlNum = 4 }
@@ -2963,8 +2965,15 @@ function Write-UnifiedAiDiagnosticReport {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $reportByteCount = $utf8NoBom.GetByteCount($aiReportText)
     [System.IO.File]::WriteAllText($PrimaryOutputPath, $aiReportText, $utf8NoBom)
+    $secondaryWritten = $false
     if (-not [string]::IsNullOrWhiteSpace($SecondaryOutputPath)) {
-        try { [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom) } catch {}
+        try {
+            [System.IO.File]::WriteAllText($SecondaryOutputPath, $aiReportText, $utf8NoBom)
+            $secondaryWritten = $true
+        } catch {
+            Write-Host ('[WARN] Could not write the AI report sidecar copy (' + $SecondaryOutputPath + '): ' + $_.Exception.Message + ' The copy inside the bundle is still complete.') -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('AI report sidecar write failed: ' + $_.Exception.Message) }
+        }
     }
 
     return [PSCustomObject]@{
@@ -2979,6 +2988,8 @@ function Write-UnifiedAiDiagnosticReport {
         P2Count       = $p2Count
         P3Count       = $p3Count
         ReportBytes   = $reportByteCount
+        PrimaryPath   = $PrimaryOutputPath
+        SecondaryWritten = $secondaryWritten
     }
 }
 
@@ -3202,7 +3213,8 @@ try {
         Write-Host ''
         Write-Host ('Overall Health    : ' + $aiResult.OverallBanner) -ForegroundColor $(if ($aiResult.CritFlags -gt 0) { 'Red' } elseif ($aiResult.WarnFlags -gt 0) { 'Yellow' } else { 'Green' })
         Write-Host ('Triaged CSV Rows  : ' + $triagedEventCount + ' ([CRITICAL-P0]=' + $aiResult.P0Count + ', [HIGH-P1]=' + $aiResult.P1Count + ', [MEDIUM-P2]=' + $aiResult.P2Count + ', [LOW-P3]=' + $aiResult.P3Count + ')')
-        Write-Host ('[EXPORT] Full AI Forensic Report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiSidecarPath) -ForegroundColor Green
+        $aiShownPath = $(if ($aiResult.SecondaryWritten) { $aiSidecarPath } else { $aiStagingPath })
+        Write-Host ('[EXPORT] Full AI Forensic Report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiShownPath) -ForegroundColor Green
 
         [void](Compress-DiagnosticBundle -StagingDir $stagingDir -ZipPath $zipPath -Notes $notes)
         if ((Test-IsInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
