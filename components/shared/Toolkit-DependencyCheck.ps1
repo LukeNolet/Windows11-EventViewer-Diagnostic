@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-DependencyCheck
-# Version   : 1.1.0
+# Version   : 1.2.0
 # Requires  : Windows PowerShell 5.0 or later or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: none (runs first, before anything else can fail)
 # Purpose   : Start-of-run dependency check that tells the user what to do.
@@ -13,9 +13,10 @@
 #               Get-ToolkitElevationState - admin awareness (1.1.0): elevated or not,
 #                   SYSTEM, whether this user can elevate (member of Administrators with
 #                   a filtered token) and what to do about it.
-#               Get-ToolkitPowerShell7Status - is PowerShell 7 installed where the
-#                   launcher looks for it, is that version still supported, and can it
-#                   be installed safely on this PC (and how).
+#               Get-ToolkitPowerShell7Status - is PowerShell 7 installed (MSI, Microsoft
+#                   Store / MSIX, or on PATH; 1.2.0 finds all of them, in the same order
+#                   as the launcher), is that version still supported, and can it be
+#                   installed safely on this PC (and how). Result has Source.
 #               Write-ToolkitDependencyReport - prints the result: blockers, warnings
 #                   and advice (every Ok line too with -ShowAll).
 #             -Admin None | Recommended | Required (1.1.0) says how much the tool needs
@@ -87,15 +88,72 @@ function Get-ToolkitPowerShell7Status {
     $os = Get-ToolkitDepOsFacts
     $pf = [string]$env:ProgramW6432
     if ([string]::IsNullOrEmpty($pf)) { $pf = [string]$env:ProgramFiles }
-    $path = ''
-    if (-not [string]::IsNullOrEmpty($pf)) { $path = Join-Path $pf 'PowerShell\7\pwsh.exe' }
+    $msi = ''
+    if (-not [string]::IsNullOrEmpty($pf)) { $msi = Join-Path $pf 'PowerShell\7\pwsh.exe' }
+    $path = $msi
     $r = [ordered]@{
-        Installed = $false; Path = $path; Version = ''; Supported = $null; EndOfSupport = $null
+        Installed = $false; Path = $path; Source = ''; Version = ''; Supported = $null; EndOfSupport = $null
         CanInstall = $false; InstallCommand = ''; Advice = ''; Status = 'Info'
     }
-    if (-not [string]::IsNullOrEmpty($path) -and (Test-Path -LiteralPath $path)) {
+    # Search order (same as the launcher): 1 MSI, 2 pwsh on PATH, 3 the Microsoft Store execution
+    # alias, 4 the Store package folder, 5 the Store package list. A Store / MSIX install lives
+    # under WindowsApps, never under Program Files, so the MSI path alone misses it.
+    $found = ''; $src = ''; $pkgVersion = ''
+    if (-not [string]::IsNullOrEmpty($msi) -and (Test-Path -LiteralPath $msi)) { $found = $msi; $src = 'MSI' }
+    if ($found -eq '') {
+        try {
+            $cmd = @(Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue) | Select-Object -First 1
+            if ($null -ne $cmd -and -not [string]::IsNullOrEmpty([string]$cmd.Source)) {
+                $found = [string]$cmd.Source
+                if ($found -like '*\WindowsApps\*') { $src = 'Store' } else { $src = 'PATH' }
+            }
+        } catch {}
+    }
+    if ($found -eq '') {
+        $lad = [string]$env:LOCALAPPDATA
+        if (-not [string]::IsNullOrEmpty($lad)) {
+            $alias = Join-Path $lad 'Microsoft\WindowsApps\pwsh.exe'
+            if (Test-Path -LiteralPath $alias) { $found = $alias; $src = 'Store' }
+        }
+    }
+    if ($found -eq '' -and -not [string]::IsNullOrEmpty($pf)) {
+        # Listing WindowsApps needs rights the user may not have; failure just means "not found here".
+        try {
+            $dirs = @(Get-ChildItem -LiteralPath (Join-Path $pf 'WindowsApps') -Directory -Filter 'Microsoft.PowerShell_*__8wekyb3d8bbwe' -ErrorAction Stop | Sort-Object Name)
+            foreach ($d in $dirs) {
+                $exe = Join-Path $d.FullName 'pwsh.exe'
+                if (Test-Path -LiteralPath $exe) { $found = $exe; $src = 'Store' }
+            }
+        } catch {}
+    }
+    if ($found -eq '') {
+        # Store package list (Windows PowerShell 5.1 and 7 both have Get-AppxPackage; it can be unavailable
+        # in some sessions, which is fine).
+        try {
+            $pkg = @(Get-AppxPackage -Name 'Microsoft.PowerShell' -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
+            if ($null -ne $pkg -and -not [string]::IsNullOrEmpty([string]$pkg.InstallLocation)) {
+                $found = Join-Path ([string]$pkg.InstallLocation) 'pwsh.exe'
+                $src = 'Store'
+                $pkgVersion = [string]$pkg.Version
+            }
+        } catch {}
+    }
+    if ($found -ne '') {
+        $path = $found
+        $r.Path = $found
+        $r.Source = $src
         $r.Installed = $true
-        try { $r.Version = [string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion } catch {}
+        try { $r.Version = [string](Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo.ProductVersion } catch {}
+        if ([string]::IsNullOrEmpty($r.Version)) {
+            # The Store alias is a reparse point that does not report a file version; ask the package.
+            if ($pkgVersion -eq '') {
+                try {
+                    $pk2 = @(Get-AppxPackage -Name 'Microsoft.PowerShell' -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
+                    if ($null -ne $pk2) { $pkgVersion = [string]$pk2.Version }
+                } catch {}
+            }
+            $r.Version = $pkgVersion
+        }
         $mm = [regex]::Match([string]$r.Version, '^(\d+\.\d+)')
         $row = $null
         if ($mm.Success) { $row = @($script:ToolkitPs7Support | Where-Object { $_.Minor -eq $mm.Groups[1].Value }) | Select-Object -First 1 }
@@ -114,21 +172,24 @@ function Get-ToolkitPowerShell7Status {
         $r.Advice = 'This is 32-bit Windows. Microsoft publishes PowerShell 7 only for x64 and Arm64, so keep using Windows PowerShell 5.1 (the tool supports it).'
     } else {
         $r.CanInstall = $true
-        # The launcher looks in the 64-bit Program Files\PowerShell\7 folder, where the MSI installs. Since
-        # 7.6.0 winget installs the MSIX package by default, which goes elsewhere, so the
-        # MSI installer type is asked for explicitly.
+        # Since 7.6.0 winget installs the MSIX (Store) package by default. The launcher and this check
+        # both find the MSI and the Store package, so the default winget command is enough; do not
+        # add --installer-type wix on a PC that already has the Store copy (that would add a second one).
         if ($isServer -and [int]$os.Build -lt 26100) {
             $r.InstallCommand = 'Download the PowerShell 7.6 MSI (x64 or Arm64) from https://github.com/PowerShell/PowerShell/releases and run it as Administrator (winget is not available on Windows Server 2022 or earlier).'
         } elseif ($isCore) {
             $r.InstallCommand = 'Use the PowerShell 7.6 MSI or ZIP package from https://github.com/PowerShell/PowerShell/releases (winget is only included with Desktop Experience).'
         } else {
-            $r.InstallCommand = 'winget install --id Microsoft.PowerShell --source winget --installer-type wix'
+            $r.InstallCommand = 'winget install --id Microsoft.PowerShell --source winget'
         }
         if ($r.Installed -and $r.Supported -eq $false) {
             $r.Status = 'Warn'
-            $r.Advice = 'PowerShell ' + $r.Version + ' is out of support. Update it to ' + $script:ToolkitPs7Recommended + ', or run the tool with /ForcePS5. Update: ' + $(if ($r.InstallCommand -like 'winget*') { 'winget upgrade --id Microsoft.PowerShell' } else { $r.InstallCommand })
+            $upd = $r.InstallCommand
+            if ($r.Source -eq 'Store') { $upd = 'update it in the Microsoft Store (Downloads and updates), or: winget upgrade --id Microsoft.PowerShell' }
+            elseif ($r.InstallCommand -like 'winget*') { $upd = 'winget upgrade --id Microsoft.PowerShell' }
+            $r.Advice = 'PowerShell ' + $r.Version + ' is out of support. Update it to ' + $script:ToolkitPs7Recommended + ', or run the tool with /ForcePS5. Update: ' + $upd
         } elseif ($r.Installed) {
-            $r.Advice = 'PowerShell ' + $r.Version + ' is installed and supported.'
+            $r.Advice = 'PowerShell ' + $r.Version + ' is installed (' + $r.Source + ') and supported.'
         } else {
             $r.Advice = 'PowerShell 7 is not installed. It is optional: this tool runs on Windows PowerShell 5.1. It is safe to add because it installs side by side and does not replace Windows PowerShell 5.1. To install: ' + $r.InstallCommand
         }

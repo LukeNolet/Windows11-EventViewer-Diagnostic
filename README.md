@@ -117,7 +117,7 @@ repair Windows). It only warns for 32-bit PowerShell on 64-bit Windows and for m
 `Get-BitLockerVolume`, `Get-PhysicalDisk`, `Get-StorageReliabilityCounter`, `Get-WindowsDriver`,
 `Get-PnpDevice` or `Get-HotFix` (those sections are skipped or use a fallback). It also says
 whether PowerShell 7 can be installed safely on this PC and the exact command (optional; 32-bit
-Windows is not supported). Both editions run the same code, so there is no build limit besides
+Windows is not supported). PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. Both editions run the same code, so there is no build limit besides
 10240; the edition advisory still points to the matching file.
 
 Logs are written only to the `logs` folder next to the script, never shown in the terminal:
