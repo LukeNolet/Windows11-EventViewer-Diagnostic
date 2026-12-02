@@ -226,7 +226,9 @@ SECTION 17 says so and the AI instructions say `AzureAdPrt=NO` there is not
 proof of a sign-in problem. The report also contains the tenant name, tenant ID, device
 ID and MDM UPN, which identify the organisation and device. The computer name and the name of the
 account running the tool are masked in the report (`<computer name masked>`, `<account name masked>`) and in
-`device_join_status.txt`; the real computer name stays only in the local file names of the run (ZIP and AI report).
+`device_join_status.txt`; the real computer name stays only in the local file names of the run (ZIP and AI report). The same two
+names are also masked inside the verbatim command output (the `Device Name` line of `dsregcmd /status`, `gpresult`)
+and in `dism_log_tail.txt` and `cbs_sr_tail.txt` (profile paths). Names inside Windows event text are not changed.
 
 </details>
 

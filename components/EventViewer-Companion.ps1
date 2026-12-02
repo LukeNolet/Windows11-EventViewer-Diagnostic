@@ -36,7 +36,7 @@ function Read-EvdSharedLogTail {
             if ($queue.Count -ge $TailLines) { [void]$queue.Dequeue() }
             $queue.Enqueue($line)
         }
-        [string[]]$outArr = @($queue.ToArray())
+        [string[]]$outArr = @(@($queue.ToArray()) | ForEach-Object { Protect-EvdIdentityText -Text ([string]$_) })
         if (-not [string]::IsNullOrWhiteSpace($DestPath)) {
             [System.IO.File]::WriteAllLines($DestPath, $outArr, [System.Text.Encoding]::UTF8)
         }

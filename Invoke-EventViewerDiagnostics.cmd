@@ -5762,7 +5762,7 @@ function Read-EvdSharedLogTail {
             if ($queue.Count -ge $TailLines) { [void]$queue.Dequeue() }
             $queue.Enqueue($line)
         }
-        [string[]]$outArr = @($queue.ToArray())
+        [string[]]$outArr = @(@($queue.ToArray()) | ForEach-Object { Protect-EvdIdentityText -Text ([string]$_) })
         if (-not [string]::IsNullOrWhiteSpace($DestPath)) {
             [System.IO.File]::WriteAllLines($DestPath, $outArr, [System.Text.Encoding]::UTF8)
         }
@@ -6255,6 +6255,30 @@ function Export-EvdCompanionDiagnostics {
 #                     HKLM\SOFTWARE\Microsoft\Enrollments and the errors in the AAD,
 #                     User Device Registration and DeviceManagement logs.
 # Nothing here changes the device: no /leave, /refreshprt, /sc_reset or gpupdate.
+function Protect-EvdIdentityText {
+    # Replaces the computer name and the name of the account running the tool in report text
+    # (the dsregcmd "Device Name" line, profile paths in dism.log, gpresult). Whole-name,
+    # case-insensitive. Names shorter than 3 characters are left alone (they would over-match).
+    # The computer name goes first because the account name can be part of it.
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Text
+    )
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $out = $Text
+    try {
+        foreach ($pair in @(@([string]$env:COMPUTERNAME, '<computer name masked>'), @([string]$env:USERNAME, '<account name masked>'))) {
+            $nm = [string]$pair[0]
+            if ($nm.Length -ge 3) {
+                $out = [regex]::Replace($out, ('(?<![A-Za-z0-9_])' + [regex]::Escape($nm) + '(?![A-Za-z0-9_])'), [string]$pair[1], [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            }
+        }
+    } catch { return $Text }
+    return $out
+}
+
 function Invoke-EvdReadOnlyCommand {
     # Runs a console tool with a time limit (nltest and gpresult can wait a long time for
     # a domain controller that cannot be reached). Output is decoded with the OEM code page.
@@ -6435,7 +6459,7 @@ function Get-EvdJoinDiagnostics {
     $commands = [System.Collections.Generic.List[object]]::new()
     $addCmd = {
         param([string]$Name, $Res)
-        $commands.Add([PSCustomObject]@{ Command = $Name; Ran = $Res.Ran; ExitCode = $Res.ExitCode; TimedOut = $Res.TimedOut; Error = $Res.Error; Output = @($Res.Output) })
+        $commands.Add([PSCustomObject]@{ Command = $Name; Ran = $Res.Ran; ExitCode = $Res.ExitCode; TimedOut = $Res.TimedOut; Error = $Res.Error; Output = @(@($Res.Output) | ForEach-Object { Protect-EvdIdentityText -Text ([string]$_) }) })
     }
 
     $partOfDomain = $false

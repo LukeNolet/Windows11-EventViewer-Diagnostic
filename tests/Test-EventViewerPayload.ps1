@@ -299,6 +299,11 @@ $jw = ConvertFrom-EvdDsregStatus -Lines @('             AzureAdJoined : NO', '  
 Assert-True ($jw.JoinType -like 'Not joined*') ('workgroup parsed: ' + $jw.JoinType)
 $jdrs = ConvertFrom-EvdDsregStatus -Lines @('             AzureAdJoined : NO', '          EnterpriseJoined : YES', '              DomainJoined : YES')
 Assert-True ($jdrs.JoinType -like 'On-premises DRS joined*') ('DRS join parsed: ' + $jdrs.JoinType)
+$envCompSave = $env:COMPUTERNAME; $envUserSave = $env:USERNAME
+$env:COMPUTERNAME = 'TESTBOX01'; $env:USERNAME = 'TESTBOX'
+$maskOut = Protect-EvdIdentityText -Text 'Device Name : testbox01 | Scratch: C:\Users\TestBox\AppData\Local\Temp | other: TESTBOX0123'
+Assert-True (($maskOut -notmatch '(?i)testbox01 ') -and ($maskOut -like '*<computer name masked>*') -and ($maskOut -like '*C:\Users\<account name masked>\AppData*') -and ($maskOut -like '*TESTBOX0123')) ('identity masking: ' + $maskOut)
+$env:COMPUTERNAME = $envCompSave; $env:USERNAME = $envUserSave
 $jv = Get-EvdJoinVerdict -Dsreg $jw
 Assert-True ($jv.Status -eq 'OK' -and $jv.Line -like '*normal, nothing to fix*') ('a workgroup PC is OK: ' + $jv.Line)
 $jv = Get-EvdJoinVerdict -Dsreg $jh -PartOfDomain $true -DcFound $false -SecureChannelOk $false
