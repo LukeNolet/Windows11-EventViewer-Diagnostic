@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+### Added
+- `tools/Watch-DiagnosticRun.ps1`: optional read-only watcher for test runs in the debugger VM. It waits for the run's
+  `Session End` log line and writes `logs\Watcher_Status_Latest.txt` (state, exit code, ZIP and report checks, error
+  lines). Needs only the signed-in user; never elevates or starts the run.
+
 ### Fixed
 - A run that stops because it is not elevated (`/NonInteractive`, or a declined or timed-out UAC question) now
   writes `logs\Launcher_Debug.log` and prints one `[ABORTED]` line pointing to it, instead of writing no log and
