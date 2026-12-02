@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-LocalAi
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Optional local AI evidence (NVIDIA, WSL 2, Docker Desktop, Ollama):
 #             the options (switches and environment variables), the extra .evtx

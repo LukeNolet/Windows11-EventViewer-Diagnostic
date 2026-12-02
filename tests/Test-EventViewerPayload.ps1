@@ -140,6 +140,15 @@ $script:EvdLocalAi = [PSCustomObject]@{ Presence = [PSCustomObject]@{ Nvidia = $
 Assert-True (((Get-EvdLocalAiReportLines -Events @()) -join "`n") -match 'no NVIDIA driver, WSL or Docker was found') 'SECTION 18 says nothing was found on a PC without NVIDIA, WSL or Docker'
 $script:EvdLocalAi = $null
 
+# 2c. Intune edition glue in the Main / Compat payload: present, inert, report unchanged
+$env:EVD_SKIP_INTUNE = '0'
+$imdOpt = Get-EvdIntuneOptions
+Assert-True ((-not (Test-EvdIntuneHosted)) -and $imdOpt.Skip -and (-not $imdOpt.Hosted)) 'Main/Compat edition: the Intune modules are not hosted, the audit is off'
+Assert-True ((Get-EvdIntuneStepCount -Options $imdOpt) -eq 0) 'Main/Compat edition: the Intune audit adds no steps'
+Assert-True (@(Get-EvdIntuneReportLines).Count -eq 0 -and (Get-EvdIntuneInstructionText) -eq '') 'Main/Compat edition: no SECTION 19 lines and no Intune instruction rule'
+Assert-True ($null -eq (Invoke-EvdIntuneCollection -Options $imdOpt)) 'Main/Compat edition: the Intune collection step does nothing'
+Remove-Item -LiteralPath 'Env:EVD_SKIP_INTUNE' -ErrorAction SilentlyContinue
+
 # 3. Full AI report from made-up data
 $script:DetailLevel = 2
 $script:CurrentAllTime = $false
@@ -156,6 +165,7 @@ try {
     Assert-True ($report.Contains('[QUICK FACTS]')) 'report has [QUICK FACTS]'
     Assert-True ($report.Contains('[AI_INSTRUCTIONS]')) 'report has [AI_INSTRUCTIONS]'
     foreach ($n in 0..18) { Assert-True ($report.Contains('[SECTION ' + $n + ':')) ('report has SECTION ' + $n) }
+    Assert-True (-not $report.Contains('[SECTION 19:') -and -not $report.Contains('13. INTUNE / MDM')) 'Main/Compat report has no SECTION 19 and no Intune rule'
     Assert-True ($report.Contains('11-E. Change correlation')) 'SECTION 11 has the change correlation part'
     Assert-True ($report.Contains('2. CURRENT OR HISTORICAL?') -and $report.Contains('REPAIR GATE')) 'instructions tell the AI to weigh recency before recommending repairs'
     Assert-True ($report -match 'EventID=4101 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=ONGOING') 'recurring recent signature is labelled ONGOING in SECTION 4'

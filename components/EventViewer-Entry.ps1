@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Entry
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
 #             (read-only collection, returns the result) and Invoke-EvdTool (the
@@ -85,7 +85,11 @@ try {
 
     Write-Host '============================================================================' -ForegroundColor Cyan
     $isCompatEdition = ($env:EVD_EDITION -like 'Compat*')
-    if ($isCompatEdition) {
+    $isIntuneEdition = ($env:EVD_EDITION -like 'Intune*')
+    if ($isIntuneEdition) {
+        Write-Host (' Windows Event Viewer & System Diagnostics Toolkit [Intune edition, BETA] (v' + $env:EVD_VERSION + ')') -ForegroundColor White
+        Write-Host ' Event Viewer triage plus a read-only Intune / MDM enrollment audit | Windows 10 / 11 / Server | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
+    } elseif ($isCompatEdition) {
         Write-Host (' Windows Event Viewer & System Diagnostics Toolkit [Compat, 24H2 and older] (v' + $env:EVD_VERSION + ')') -ForegroundColor White
         Write-Host ' Target: Windows 10 / Windows 11 24H2 and older / Server 2016-2025 | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
     } else {
@@ -119,7 +123,9 @@ try {
     # Edition advisory: both editions run the same payload and every fallback is runtime-detected,
     # so running the "other" edition is safe; this only points the technician at the matching file.
     $isNewClient = (($hostInfo.BuildInt -ge 26200) -and (-not $hostInfo.IsServer))
-    if ($isCompatEdition -and $isNewClient) {
+    if ($isIntuneEdition) {
+        # The Intune edition runs on every supported build: no edition advisory.
+    } elseif ($isCompatEdition -and $isNewClient) {
         $warnMsg = 'Detected ' + $hostInfo.Caption + ' (Build ' + $hostInfo.FullBuild + '). This Compat edition targets Windows 11 24H2 and older, Windows 10 and Windows Server 2016-2025. Invoke-EventViewerDiagnostics.cmd is the matching edition for Windows 11 25H2 and newer.'
         Write-Host ('[INFO] ' + $warnMsg) -ForegroundColor Cyan
         Write-Host '       Continuing: results are identical, only the edition label differs.' -ForegroundColor Gray
@@ -189,6 +195,10 @@ try {
     $laOn = (-not $laOpts.Skip) -and ($modeChoice -ne '3')
     $totalSteps = $(if ($modeChoice -eq '1') { 11 } elseif ($modeChoice -eq '2') { 9 } else { 7 })
     if ($laOn) { $totalSteps++ }
+    # Optional Intune / MDM audit (Intune edition only; /SkipIntune turns it off; not run in console-only mode 3)
+    $imdOpts = Get-EvdIntuneOptions -Notes $notes
+    $imdOn = (-not $imdOpts.Skip) -and ($modeChoice -ne '3')
+    if ($imdOn) { $totalSteps += (Get-EvdIntuneStepCount -Options $imdOpts) }
     Start-ToolkitActivity -Name 'Event Viewer Diagnostic' -TotalSteps $totalSteps
 
     $triage = Invoke-EvdEventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
@@ -214,6 +224,7 @@ try {
 
         $compData = Export-EvdCompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
         if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir '' -Notes $notes) }
+        if ($imdOn) { [void](Invoke-EvdIntuneCollection -Options $imdOpts -OutDir '' -LookbackHours $lookbackHours -AllTime:$script:CurrentAllTime -Notes $notes) }
         $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
         $aiResult = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
 
@@ -250,6 +261,7 @@ try {
         $compData = Export-EvdCompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
         Save-EvdJoinFiles -JoinInfo $joinInfo -CompDir $compDir
         if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir (Join-Path $compDir 'local_ai') -Notes $notes) }
+        if ($imdOn) { [void](Invoke-EvdIntuneCollection -Options $imdOpts -OutDir (Join-Path $compDir 'intune') -LookbackHours $lookbackHours -AllTime:$script:CurrentAllTime -Notes $notes) }
 
         $aiStagingPath = Join-Path $stagingDir 'AI_Noteworthy_Events_Report.txt'
         $zipParentDir = [System.IO.Path]::GetDirectoryName($zipPath)
