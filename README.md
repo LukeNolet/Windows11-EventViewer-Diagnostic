@@ -71,6 +71,9 @@ still working. There is no progress bar at the top of the window.
 
 ### Switches
 
+<details>
+<summary>Switches and environment variables (click to expand)</summary>
+
 | Switch | Effect |
 | --- | --- |
 | `/AllTime` | Default the lookback prompt to all retained history |
@@ -103,7 +106,12 @@ Invoke-EventViewerDiagnostics.cmd /NonInteractive
 Invoke-EventViewerDiagnostics.cmd /AllTime /Level3 /NoLog
 ```
 
+</details>
+
 ### Exit codes
+
+<details>
+<summary>Exit codes (click to expand)</summary>
 
 `0` finished (findings are in the report), `1` error, not elevated, PowerShell older
 than 5.1, PowerShell in Constrained Language Mode, or cancelled (including Ctrl+C), `2`
@@ -122,7 +130,12 @@ scheduled task needs the real code. Each run also deletes the toolkit's own temp
 in `%TEMP%` (`tk_paused_*`, `tk_replay_*`, `tk_proc_*`) that are more than a day old, which
 Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 
+</details>
+
 ## Dependency check and logs
+
+<details>
+<summary>Dependency check and log details (click to expand)</summary>
 
 Before the prompts the tool checks that this PC can run it (shared `Toolkit-DependencyCheck`) and
 prints one line per problem with an `Action:` line. It stops with exit code `1` and changes
@@ -141,6 +154,8 @@ Logs are written only to the `logs` folder next to the script, never shown in th
 commands, errors with stack) and `EventViewerDiagnostics_Transcript_<PC>_<date_time>.log`
 (PowerShell transcript). The last 20 runs are kept. If the script folder cannot be written
 the run continues without a log and a `[WARN]` line says so. `/NoLog` turns logging off.
+
+</details>
 
 ## What it checks
 
@@ -168,9 +183,12 @@ different things from different providers.
 
 ## Device join, Entra ID and domain
 
+<details>
+<summary>Device join, Entra ID and domain details (click to expand)</summary>
+
 Every run (all three export modes) checks how the PC is joined, with read-only, local-only commands
 (no ping and no network calls: the domain controller locator, secure channel test and time
-source query are not run, and the report says "not checked"). Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
+source query are not run, and the report says "not checked" in SECTION 17 itself and in the AI instructions). Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
 no `gpupdate`.
 
 | Command or source | When | What it shows |
@@ -178,7 +196,7 @@ no `gpupdate`.
 | `dsregcmd /status` | Always | Join type, tenant, device ID, `DeviceAuthStatus`, PRT and MDM URL |
 | `gpresult /r /scope:computer` | Domain joined | Applied computer Group Policy objects and when policy was last applied |
 | Group Policy Operational log | Domain joined | Critical and Error events in the lookback window |
-| `HKLM\SOFTWARE\Microsoft\Enrollments` | Always (registry read) | MDM enrollments with a provider (Intune shows as `MS DM Server`), UPN, type and state |
+| `HKLM\SOFTWARE\Microsoft\Enrollments` | Always (registry read) | MDM enrollments with a provider (Intune shows as `MS DM Server`), UPN, type and state; Windows' built-in Local, Cloud and Deploy Authority entries are not enrollments and are not counted (the report says how many were ignored) |
 | AAD Operational, User Device Registration Admin and DeviceManagement Enterprise Diagnostics Provider Admin logs | Entra joined, hybrid, registered or MDM-enrolled | Critical and Error events in the lookback window |
 
 `gpresult` stops after 120 seconds; a stopped command is listed in the collection notes.
@@ -208,7 +226,12 @@ SECTION 17 names that account and the AI instructions say `AzureAdPrt=NO` there 
 proof of a sign-in problem. The report also contains the tenant name, tenant ID, device
 ID and MDM UPN, which identify the organisation and device.
 
+</details>
+
 ## Local AI stack (optional)
+
+<details>
+<summary>Local AI stack details (click to expand)</summary>
 
 For a PC that runs local AI (an NVIDIA GPU, WSL 2, Docker Desktop, Ollama in a container)
 the tool adds read-only evidence that the normal event logs do not hold. It is on by
@@ -256,7 +279,12 @@ if the PC has them: `Microsoft-Windows-Hyper-V-Compute-Admin`, `-Compute-Operati
 `Microsoft-Windows-DxgKrnl-Admin`, `-Operational` and `Microsoft-Windows-LxssManager/Operational`.
 The manifest shows `Skipped-NotPresent` for the ones that do not exist.
 
+</details>
+
 ## Update and change timeline
+
+<details>
+<summary>Update and change timeline details (click to expand)</summary>
 
 The report's SECTION 11 is built from four sources:
 
@@ -272,7 +300,12 @@ It then lists the problem signatures that first appeared within 72 hours after a
 and compares the daily error rate before and after each recent update. These are leads
 to check, not proof of cause.
 
+</details>
+
 ## What you see in the console
+
+<details>
+<summary>Console output details (click to expand)</summary>
 
 In order, a run shows:
 
@@ -318,7 +351,12 @@ incomplete `EventViewer_Diagnostics_<date_time>` folder and any half-written ZIP
 deleted and the `[CANCELLED]` line says so; a CSV or AI report already saved is kept
 (and may be incomplete).
 
+</details>
+
 ### How events are rated
+
+<details>
+<summary>How events are rated (click to expand)</summary>
 
 Each event gets a priority. Event IDs are matched together with their provider.
 
@@ -332,6 +370,8 @@ Each event gets a priority. Event IDs are matched together with their provider.
 Known background noise is counted (SECTION 2) but not listed as a finding: DCOM 10016,
 DeviceSetupManager 131/200/201/202 warnings, Software Protection (SPP) warnings and
 Time-Service 129/134 warnings.
+
+</details>
 
 ## The report and the health scorecard
 
@@ -368,7 +408,7 @@ Time-Service 129/134 warnings.
 | 3 | Top recurring error providers in System and Application |
 | 4 | Event signatures (provider + ID) with counts, rating, first and last time and a `Recency:` line; signatures that have stopped also get an `AfterLastSeen:` line (see [Current or historical](#current-or-historical-recency-labels)) |
 | 5 | Every triaged event, newest first |
-| 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency) |
+| 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency); a counter the disk does not report (common on virtual disks) shows `not available`, never 0 |
 | 7 | Devices in error or degraded state |
 | 8 | Crash dump files (names, sizes, dates; not the dumps) |
 | 9 | Secure Boot 2023 certificate values and `reagentc /info` |
@@ -403,6 +443,9 @@ the console at the end of the run.
 
 ### SFC verdict (SECTION 12)
 
+<details>
+<summary>SFC verdict details (click to expand)</summary>
+
 SECTION 12 starts with one line that says whether System File Checker is needed, so an
 AI assistant does not have to guess from a mix of old and new CBS.log lines:
 
@@ -430,7 +473,12 @@ SFC verdict    : NOT NEEDED - newest run 2026-11-30 10:05 (1.3d ago) found no in
   (`Failed to Load the provider`, `Failed to get and initialize the PE Provider`) are
   left out.
 
+</details>
+
 ### Current or historical: recency labels
+
+<details>
+<summary>Recency label details (click to expand)</summary>
 
 Event logs, CBS.log and dism.log keep weeks or months of history, so an error in the
 report is not proof that the problem exists today. Every SECTION 4 signature has a line
@@ -483,7 +531,12 @@ area's newest date and status and moves areas not seen in the last 7 days to pas
 findings (see above), and the instructions tell the AI to check the recency before
 relying on any count.
 
+</details>
+
 ## Output
+
+<details>
+<summary>Output files and folders (click to expand)</summary>
 
 Mode 1 writes `EventViewer_Diagnostics_<date_time>.zip` and a copy of the report next to
 it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`) into the `logs` folder next to the
@@ -526,7 +579,12 @@ CSV and report go next to the script. If that folder is read-only, they go to `%
 `%PUBLIC%\Documents`, and a `[WARN]` line says where. CSV files are UTF-8 with a byte
 order mark, so Excel shows accented and non-Latin event text correctly.
 
+</details>
+
 ### Using the report with an AI assistant
+
+<details>
+<summary>AI assistant usage and prompts (click to expand)</summary>
 
 The report is built so that small and weak models still give a useful, safe answer:
 
@@ -612,7 +670,12 @@ recommending fixes for problems that have already stopped:
   status and last-seen date. The ignore list gives each historical item its last-seen
   date and the change that most likely resolved it.
 
+</details>
+
 ## How the scripts are built
+
+<details>
+<summary>How the scripts are built (click to expand)</summary>
 
 Each `.cmd` file is a short batch launcher followed by an embedded PowerShell script
 after the line `#===PS1_START===`. The launcher is the shared LAUNCHER v1 block, and the
@@ -636,7 +699,12 @@ the pasted copy inside a `.cmd` file.
 - Printable guide: [`docs/Windows11_EventViewer_Diagnostics_Guide.pdf`](docs/Windows11_EventViewer_Diagnostics_Guide.pdf)
 - Changes: [`CHANGELOG.md`](CHANGELOG.md)
 
+</details>
+
 ### Checks
+
+<details>
+<summary>Checks (click to expand)</summary>
 
 Every pull request runs:
 
@@ -699,8 +767,12 @@ short line per run. A run started with `/NoLog` writes no debug log and cannot b
 Switches: `-LogDir`, `-PollSeconds` (5), `-StallMinutes` (20), `-TimeoutMinutes` (0 = none), `-ExitAfterRun`,
 `-IncludeExisting` (also report the newest existing run), `-AllowHost`. All of it stays in the git-ignored `logs`
 folder; never commit it.
+</details>
 
 ## Sources
+
+<details>
+<summary>Sources (click to expand)</summary>
 
 - [wevtutil](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wevtutil) - Microsoft Learn: `.evtx` export (`epl`), locale metadata (`al`) and log size (`gl`).
 - [Get-WinEvent](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-winevent) - Microsoft Learn: event queries and `-ListLog`.
@@ -755,6 +827,8 @@ folder; never commit it.
 - [Maximum tolerance for computer clock synchronization](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/maximum-tolerance-for-computer-clock-synchronization) - Microsoft Learn: the Kerberos clock tolerance is 5 minutes by default.
 - [Diagnose MDM enrollment failures](https://learn.microsoft.com/en-us/windows/client-management/mdm-diagnose-enrollment) - Microsoft Learn: the `HKLM\SOFTWARE\Microsoft\Enrollments` key and the DeviceManagement-Enterprise-Diagnostics-Provider Admin log.
 - [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
+
+</details>
 
 ## License
 

@@ -6473,7 +6473,11 @@ function Get-EvdJoinDiagnostics {
     }
 
     Write-ToolkitActivityStatus -Text 'MDM enrollments (registry, read-only)'
-    [object[]]$mdm = @(Get-EvdMdmEnrollments)
+    # The Enrollments key also holds Windows' built-in "Local / Cloud / Deploy Authority" entries (no UPN, no
+    # management server). They are not enrollments, so they are not counted and do not make the PC look managed.
+    [object[]]$mdmAll = @(Get-EvdMdmEnrollments)
+    [object[]]$mdm = @($mdmAll | Where-Object { [string]$_.ProviderID -notmatch '(?i)(local|cloud|deploy)\W*authority' })
+    $mdmBuiltInCount = (Get-ToolkitItemCount $mdmAll) - (Get-ToolkitItemCount $mdm)
     if ($dsreg.AzureAdJoined -or $dsreg.WorkplaceJoined -or $dsreg.EnterpriseJoined -or (Get-ToolkitItemCount $mdm) -gt 0) {
         foreach ($ln in @('Microsoft-Windows-AAD/Operational', 'Microsoft-Windows-User Device Registration/Admin', 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin')) { $logNames.Add($ln) }
     }
@@ -6525,6 +6529,7 @@ function Get-EvdJoinDiagnostics {
         DcName          = $dcName
         SecureChannelOk = $scOk
         MdmEnrollments  = $mdm
+        MdmBuiltInCount = $mdmBuiltInCount
         Events          = @($events.ToArray())
         LogSummary      = @($logSummary.ToArray())
         Commands        = @($commands.ToArray())
@@ -7789,7 +7794,14 @@ brief and evidence-based. Write for a technician who will act on your answer.
         foreach ($sd in $storageRows) {
             [void]$aiSb.AppendLine('  - Disk #' + $sd.DeviceId + ': ' + $sd.FriendlyName + ' | Media=' + $sd.MediaType + ' | Bus=' + $sd.BusType + ' | Size=' + $sd.SizeGB + ' GB | Health=' + $sd.HealthStatus + ' (' + $sd.OperationalStatus + ') | Counters=' + $sd.CounterStatus)
             if ($sd.CounterStatus -eq 'OK') {
-                [void]$aiSb.AppendLine('      Temp=' + $sd.Temperature + 'C (Max=' + $sd.TemperatureMax + 'C) | Wear=' + $sd.Wear + '% | PowerOnHours=' + $sd.PowerOnHours + ' | ReadErr=' + $sd.ReadErrorsTotal + ' (Uncorr=' + $sd.ReadErrorsUncorrected + ') | WriteErr=' + $sd.WriteErrorsTotal + ' (Uncorr=' + $sd.WriteErrorsUncorrected + ') | MaxLat(ms) R/W/F=' + $sd.ReadLatencyMax + '/' + $sd.WriteLatencyMax + '/' + $sd.FlushLatencyMax)
+                # A counter the disk does not report (common on virtual disks) is shown as "not available",
+                # never as 0, so missing data is not read as good news (READ FIRST rule 3). A temperature of 0 C is not real.
+                $nv = { param($v, $suffix) if ([string]::IsNullOrWhiteSpace([string]$v)) { 'not available' } else { [string]$v + $suffix } }
+                $tempShown = $(if ([string]$sd.Temperature -eq '0') { 'not available' } else { (& $nv $sd.Temperature 'C') })
+                $tempMaxShown = $(if ([string]$sd.TemperatureMax -eq '0') { 'not available' } else { (& $nv $sd.TemperatureMax 'C') })
+                # Wear of 0 with no hours and no temperature is a disk that reports no counters at all (virtual disk), not a new SSD
+                $wearShown = $(if ([string]$sd.Wear -eq '0' -and [string]::IsNullOrWhiteSpace([string]$sd.PowerOnHours) -and $tempShown -eq 'not available') { 'not available' } else { (& $nv $sd.Wear '%') })
+                [void]$aiSb.AppendLine('      Temp=' + $tempShown + ' (Max=' + $tempMaxShown + ') | Wear=' + $wearShown + ' | PowerOnHours=' + (& $nv $sd.PowerOnHours '') + ' | ReadErr=' + (& $nv $sd.ReadErrorsTotal '') + ' (Uncorr=' + (& $nv $sd.ReadErrorsUncorrected '') + ') | WriteErr=' + (& $nv $sd.WriteErrorsTotal '') + ' (Uncorr=' + (& $nv $sd.WriteErrorsUncorrected '') + ') | MaxLat(ms) R/W/F=' + (& $nv $sd.ReadLatencyMax '') + '/' + (& $nv $sd.WriteLatencyMax '') + '/' + (& $nv $sd.FlushLatencyMax ''))
             }
         }
     }
@@ -8063,8 +8075,11 @@ brief and evidence-based. Write for a technician who will act on your answer.
         } else {
             [void]$aiSb.AppendLine('Domain           : not domain joined (gpresult not run)')
         }
+        [void]$aiSb.AppendLine('Not checked       : domain controller locator, computer secure channel and time source (local-only run: no ping, no network calls). Do not call them healthy or failed.')
         [object[]]$jMdm = @($JoinInfo.MdmEnrollments)
-        [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)')
+        $mdmBuiltIn = 0
+        try { $mdmBuiltIn = [int](Get-ToolkitSafeProperty -InputObject $JoinInfo -PropertyName 'MdmBuiltInCount' -DefaultValue 0) } catch {}
+        [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)' + $(if ($mdmBuiltIn -gt 0) { '; ' + $mdmBuiltIn + ' built-in Local/Cloud/Deploy Authority entr' + $(if ($mdmBuiltIn -eq 1) { 'y' } else { 'ies' }) + ' ignored: they are not enrollments' } else { '' }))
         foreach ($me in $jMdm) {
             [void]$aiSb.AppendLine('  - ProviderID=' + $me.ProviderID + ' | UPN=' + $me.UPN + ' | EnrollmentType=' + $me.EnrollmentType + ' | EnrollmentState=' + $me.EnrollmentState + ' | Id=' + $me.EnrollmentId)
         }
