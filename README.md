@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.12.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.13.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -40,7 +40,8 @@ run time.
 
 ## Requirements
 
-- Administrator rights (the script offers a User Account Control (UAC) prompt).
+- Administrator rights (the script offers a User Account Control (UAC) prompt). A dependency
+  check runs first (see below) and stops with an `Action:` line when this PC cannot run the tool.
 - Windows PowerShell 5.1 or PowerShell 7. PowerShell 7 is used when it is installed;
   `/ForcePS5` keeps Windows PowerShell 5.1. Windows 10 version 1607 and later include 5.1.
 - Free memory: at least 512 MB, 1024 MB recommended. Below that the script warns and
@@ -77,7 +78,7 @@ still working. There is no progress bar at the top of the window.
 | `/NonInteractive` | No prompts or pauses; defaults are used, and a typed confirmation is answered "no" unless `TOOLKIT_CONFIRM=CONTINUE` is set |
 | `/ForcePS5` | Use Windows PowerShell 5.1 even if PowerShell 7 is installed |
 | `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
-| `/NoLog` | Do not write a transcript to `logs\` |
+| `/NoLog` | Do not write the debug log and transcript to `logs\` |
 | `/AllowScroll` | Keep normal scrollback during the run |
 | `/?` | Show help |
 
@@ -104,6 +105,26 @@ that code cannot be read and the first window ends with `0`; add `/NoWT` when a 
 scheduled task needs the real code. Each run also deletes the toolkit's own temporary files
 in `%TEMP%` (`tk_paused_*`, `tk_replay_*`, `tk_proc_*`) that are more than a day old, which
 Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
+
+## Dependency check and logs
+
+Before the prompts the tool checks that this PC can run it (shared `Toolkit-DependencyCheck`) and
+prints one line per problem with an `Action:` line. It stops with exit code `1` and changes
+nothing when: the session is not elevated ("Run as administrator"), Windows is older than build
+10240, PowerShell is older than 5.1 or in ConstrainedLanguage mode, `Get-WinEvent`,
+`Get-CimInstance` or `wevtutil.exe` is missing (`/ForcePS5` under PowerShell 7, otherwise
+repair Windows). It only warns for 32-bit PowerShell on 64-bit Windows and for missing
+`Get-BitLockerVolume`, `Get-PhysicalDisk`, `Get-StorageReliabilityCounter`, `Get-WindowsDriver`,
+`Get-PnpDevice` or `Get-HotFix` (those sections are skipped or use a fallback). It also says
+whether PowerShell 7 can be installed safely on this PC and the exact command (optional; 32-bit
+Windows is not supported). Both editions run the same code, so there is no build limit besides
+10240; the edition advisory still points to the matching file.
+
+Logs are written only to the `logs` folder next to the script, never shown in the terminal:
+`EventViewerDiagnostics_Debug_<PC>_<date_time>.log` (very detailed: environment snapshot,
+commands, errors with stack) and `EventViewerDiagnostics_Transcript_<PC>_<date_time>.log`
+(PowerShell transcript). The last 20 runs are kept. If the script folder cannot be written
+the run continues without a log and a `[WARN]` line says so. `/NoLog` turns logging off.
 
 ## What it checks
 
@@ -193,7 +214,7 @@ In order, a run shows:
 1. A `[SHIELD]` line: the console host (Windows Terminal or Console Host), whether
    QuickEdit is off (a stray click cannot pause the run), whether sleep is blocked, and
    whether the no-scroll screen is on. All of these are restored at the end.
-2. The edition banner, the transcript path (`logs\Invoke-EventViewerDiagnostics_<date_time>.log`
+2. The dependency check (one line per problem with an `Action:` line; see below), the edition banner, the debug log path (`logs\EventViewerDiagnostics_Debug_<PC>_<date_time>.log`
    unless `/NoLog`) and, if you run the edition meant for another Windows version, an
    `[INFO]` advisory (the run continues and gives the same results).
 3. A free-memory line (`[PASS]`, `[WARN]` or `[INFO]`; it never stops the run).
@@ -425,7 +446,7 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 | `companion\device_join_events.csv` | Critical and Error events from the Group Policy, AAD, User Device Registration and DeviceManagement logs |
 
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
-copies. Mode 3 writes nothing (except the transcript in `logs\`, unless `/NoLog`).
+copies. Mode 3 writes nothing (except the logs in `logs\`, unless `/NoLog`).
 
 Files go next to the script. If that folder is read-only, they go to `%TEMP%`, then
 `%PUBLIC%\Documents`, and a `[WARN]` line says where. CSV files are UTF-8 with a byte
@@ -527,7 +548,13 @@ verbatim copies of the shared components in
 [LukeNolet/Powershell-sub-components-](https://github.com/LukeNolet/Powershell-sub-components-).
 The copies live in [`components/shared/`](components/shared/) and are pasted into both
 `.cmd` files between `# >>> COMPONENT components/shared/<name>.ps1` and
-`# <<< COMPONENT ...` lines by `node tools/sync-components.mjs`. Shared code is changed in
+`# <<< COMPONENT ...` lines by `node tools/sync-components.mjs`. The tool's own code is in
+`components/EventViewer-*.ps1` (Host, Events, Triage, Changes, EvtxExport, Companion, Join,
+Recency, AiReport, Archive, Entry), embedded the same way, so the two editions share one copy and
+all functions carry the `Evd` prefix (`functionPrefix` in `toolkit.json`). `EventViewer-Entry.ps1` has
+`Test-EvdDependencies`, the host entry `Invoke-EvdChecks` (dependency check, event triage and
+device join state, no prompts or exports, returns `Tool`, `ExitCode`, `Result`, `Triage`, `Join`,
+`Notes`) and `Invoke-EvdTool`, the standalone run. Shared code is changed in
 the shared repository first, copied into `components/shared/`, then synced; never edit
 the pasted copy inside a `.cmd` file.
 
@@ -598,6 +625,8 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Analyze log file entries that SFC.exe generates](https://learn.microsoft.com/en-us/troubleshoot/windows-client/installing-updates-features-roles/analyze-sfc-program-log-file-entries) - Microsoft Learn: `[SR]` lines from every SFC run stay in CBS.log, `Repairing` is also logged when a file is only verified, and the `Repaired file` / `Cannot repair member file` outcomes (SECTION 12).
 - [CBS.log file contains entries that some files aren't repaired after you successfully run the SFC utility](https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/cbs-log-file-record-entries-not-repaired-run-sfc) - Microsoft Learn: `Cannot repair member file` can be logged for an unprotected file while SFC reports success.
 - [Windows Installer Properties for the Uninstall Registry Key](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key) - Microsoft Learn: `InstallDate` is the last time the product was serviced (patch or repair), otherwise the install date; used for program changes in `AfterLastSeen:`.
+- [Install PowerShell 7 on Windows](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) - Microsoft Learn: PowerShell 7 installs side by side with Windows PowerShell 5.1, x64 and Arm64 packages only, and the winget and MSI commands the dependency check shows.
+- [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: which PowerShell 7 releases are still supported, used for the dependency check's PowerShell 7 advice.
 - [Troubleshoot devices by using the dsregcmd command](https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-device-dsregcmd) - Microsoft Learn: `dsregcmd /status` fields, the join type from `AzureAdJoined` / `EnterpriseJoined` / `DomainJoined`, `DeviceAuthStatus` values, and that User State and SSO State need the user's non-elevated context (SECTION 17).
 - [Nltest](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc731935(v=ws.11)) - Microsoft Learn: `/dsgetdc` (find a domain controller) and `/sc_query` (secure channel state).
 - [gpresult](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/gpresult) - Microsoft Learn: `/r` summary and `/scope computer`.

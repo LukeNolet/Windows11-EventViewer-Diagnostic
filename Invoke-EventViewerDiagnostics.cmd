@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Main - 25H2 & Newer)
 :: File    : Invoke-EventViewerDiagnostics.cmd
-:: Version : 2.12.0
+:: Version : 2.13.0
 :: Target  : Windows 11 25H2 and Newer (OS Build 26200+)
 :: Note    : For Windows 11 24H2 & older, Windows 10, or Windows Server
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
@@ -13,7 +13,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
-set "TOOL_VERSION=2.12.0"
+set "TOOL_VERSION=2.13.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -139,6 +139,16 @@ if not exist "%PS5_EXE%" (
     exit /b 1
 )
 
+:: 0. FIND WINDOWS TERMINAL ONCE (the elevation below and the handoff after it both use it;
+:: /NoWT and /NonInteractive never look for it)
+set "TK_WT_EXE="
+if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_FOUND
+if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_FOUND
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
+:TK_WT_FOUND
+
 :: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
 set "IS_ADMIN=0"
 "%SYS_DIR%\fltmc.exe" >nul 2>&1
@@ -172,7 +182,12 @@ if not "%ERRORLEVEL%"=="1" (
 "%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
   "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
   "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
-  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'; $wt = [string]$env:TK_WT_EXE;" ^
+  "if ($wt.Length -gt 0) { try { $tt = [string]$env:TOOL_TITLE; if ([string]::IsNullOrWhiteSpace($tt)) { $tt = 'Toolkit' }; $rest = [string]$env:TK_FWD + ' ' + [string]$env:TOOLKIT_POSITIONAL1 + [string]$env:TOOLKIT_POSITIONAL_REST;" ^
+  "$same = @([Security.Principal.WindowsIdentity]::GetCurrent().Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }).Count -gt 0;" ^
+  "if ($same -and $sp -notmatch '[;\x5E&|<>\x25!\x22]' -and $rest -notmatch '[;\x5E&|<>\x25!]' -and $tt -notmatch '[;\x22]') { $a = ' /NoWT' + $env:TK_FWD; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $a += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "$argStr = '-w new new-tab --title ' + $q + $tt + $q + ' -- ' + $q + $cmdExe + $q + ' /d /c call ' + $q + $sp + $q + $a;" ^
+  "Start-Process -FilePath $wt -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop; Write-Host '[INFO] Opened an elevated Windows Terminal window. This window can be closed.'; exit 0 } } catch { $w = $_.Exception; if (($w -is [System.ComponentModel.Win32Exception]) -and $w.NativeErrorCode -eq 1223) { exit 1223 } } };" ^
   "try { $p = Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -ErrorAction Stop } catch { exit 1223 };" ^
   "if ($null -eq $p) { exit 0 }; try { $null = $p.Handle; Write-Host '[INFO] Running in the elevated window. This window closes when it finishes.'; $p.WaitForExit(); $c = $p.ExitCode } catch { $c = 0 }; if ($null -eq $c -or [int]$c -eq 1223) { $c = 1 }; exit [int]$c"
 set "TK_ELEV_EXIT=%ERRORLEVEL%"
@@ -190,10 +205,6 @@ exit /b %TK_ELEV_EXIT%
 if defined WT_SESSION goto TK_WT_DONE
 if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_DONE
 if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_DONE
-set "TK_WT_EXE="
-if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
-if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
-if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
 if not defined TK_WT_EXE goto TK_WT_DONE
 :: Always System32\cmd.exe inside 64-bit wt.exe, '--' separator, refuse wt/cmd metacharacters
 "%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -746,7 +757,7 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 # ============================================================================
 # Component : Toolkit-SafeHelpers
-# Version   : 1.1.0
+# Version   : 1.2.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Small StrictMode-safe building blocks used by every tool.
@@ -761,6 +772,9 @@ function Exit-ToolkitSessionGuards {
 #               Get-ToolkitRegValue         - read one registry value or a default
 #               Get-ToolkitRegistryItem     - all values of a key, 64-bit view (1.1.0)
 #               Test-ToolkitRegistryKey     - key exists, 64-bit view (1.1.0)
+#             1.2.0: Invoke-ToolkitNativeCommand writes the command line, exit code,
+#             duration and output size to the run log (Write-ToolkitTrace from
+#             Toolkit-Log, when that component is present; nothing is shown on screen).
 #             1.1.0: a 32-bit PowerShell on 64-bit Windows sees HKLM\SOFTWARE
 #             through WOW6432Node, where CurrentVersion lacks values such as
 #             UBR and InstallDate and the servicing keys do not exist. The two
@@ -809,6 +823,7 @@ function Invoke-ToolkitNativeCommand {
     $prevEap = $ErrorActionPreference
     $lines = New-Object System.Collections.Generic.List[string]
     $code = -1
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $ErrorActionPreference = 'Continue'
         $rawOut = @(& $FilePath @Arguments 2>&1)
@@ -823,6 +838,9 @@ function Invoke-ToolkitNativeCommand {
         if ($code -eq 0 -or $code -eq -1) { $code = 1 }
     } finally {
         $ErrorActionPreference = $prevEap
+    }
+    if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') {
+        Write-ToolkitTrace 'CMD' ($FilePath + ' ' + ($Arguments -join ' ') + ' => exit ' + $code + ', ' + $lines.Count + ' line(s), ' + [int]$sw.Elapsed.TotalMilliseconds + ' ms')
     }
     return [PSCustomObject]@{
         ExitCode = $code
@@ -1245,10 +1263,12 @@ function Test-ToolkitFreeMemory {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.3
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
-#             used for the Windows Terminal tab/taskbar indicator when loaded)
+#             used for the Windows Terminal tab/taskbar indicator when loaded);
+#             optional logging/Toolkit-Log.ps1 (1.1.0: every step is also written to
+#             the run log through Write-ToolkitTrace, never on screen)
 # Purpose   : Show that a tool is running and how far it has got WITHOUT
 #             Write-Progress. Write-Progress draws a block at the top of the
 #             window that does not survive the no-scroll alternate buffer,
@@ -1487,6 +1507,9 @@ function Set-ToolkitActivityStep {
     }
     Write-Host ''
     Write-Host ($head + $Label) -ForegroundColor Cyan
+    if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') {
+        Write-ToolkitTrace 'STEP' ('step ' + $Step + '/' + $st.Total + ': ' + $Label)
+    }
     Update-ToolkitActivityTaskbar
 }
 
@@ -2701,6 +2724,559 @@ function Get-ToolkitBitLockerState {
 }
 # <<< COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
 
+# >>> COMPONENT components/shared/Toolkit-Log.ps1
+# ============================================================================
+# Component : Toolkit-Log
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Very verbose run log kept in a folder next to the script, never shown
+#             in the terminal. Opt-out with $env:TOOLKIT_NO_LOG = '1' (/NoLog).
+#             Folder: <PreferredDir>\logs (the script's own folder) and nowhere else;
+#             when it cannot be written, logging is off and one warning line says so.
+#             Per run: <Prefix>_Debug_<computer>_<time>.log (every trace line) and
+#             <Prefix>_Transcript_<computer>_<time>.log (what the terminal showed).
+#             The newest 20 runs per prefix are kept, older ones are deleted.
+#               Initialize-ToolkitLog   - create the log, write the environment
+#                                         snapshot, start the transcript, return the path
+#               Write-ToolkitLog        - console line (Write-Host, colored) + log line
+#               Write-ToolkitDebugOnly  - log line only (kept for older callers)
+#               Write-ToolkitTrace      - log line only, with a category and the time
+#                                         since the run started: Write-ToolkitTrace 'REG' '...'
+#               Write-ToolkitError      - log an error record in full (type, message,
+#                                         inner exceptions, script stack); log only
+#               Get-ToolkitLogPath      - the current debug log path ('' when logging is off)
+#               Stop-ToolkitLog         - footer with exit code and duration + Stop-Transcript
+#             Call Stop-ToolkitLog BEFORE Exit-ToolkitAltBuffer so the replayed
+#             output is not written to the transcript a second time.
+# Source    : Write-ToolkitLog.ps1 from the Audit Mode / Sysprep repo, v3.1.0.
+#             1.0.1: Start-Transcript uses -LiteralPath (a folder name with [ or ] is
+#             read as a wildcard with -Path).
+#             1.1.0: script-folder-only logging, environment snapshot, Write-ToolkitTrace,
+#             Write-ToolkitError, rotation. The %PUBLIC% and %TEMP% fallbacks are gone.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitLogPath        = ''
+$script:ToolkitTranscriptPath = ''
+$script:ToolkitTranscriptOn   = $false
+$script:ToolkitLogStartUtc    = [DateTime]::UtcNow
+$script:ToolkitUtf8NoBom      = New-Object System.Text.UTF8Encoding($false)
+$script:ToolkitLogKeepRuns    = 20
+
+function Add-ToolkitLogLine {
+    param([string]$Level, [string]$Message)
+    if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
+    try {
+        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+        $line = '[' + $ts + '] '
+        if (-not [string]::IsNullOrEmpty($Level)) { $line += '[' + $Level + '] ' }
+        [System.IO.File]::AppendAllText($script:ToolkitLogPath, ($line + $Message + [Environment]::NewLine), $script:ToolkitUtf8NoBom)
+    } catch {}
+}
+
+function Remove-ToolkitOldLogs {
+    # Runs before the new log exists: keep one fewer so the total after this run is the limit.
+    param([string]$Dir, [string]$Prefix)
+    try {
+        foreach ($kind in @('_Debug_', '_Transcript_')) {
+            $files = @(Get-ChildItem -LiteralPath $Dir -Filter ($Prefix + $kind + '*.log') -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending)
+            if ($files.Count -gt ($script:ToolkitLogKeepRuns - 1)) {
+                foreach ($f in @($files | Select-Object -Skip ($script:ToolkitLogKeepRuns - 1))) {
+                    try { [System.IO.File]::Delete($f.FullName) } catch {}
+                }
+            }
+        }
+    } catch {}
+}
+
+function Write-ToolkitEnvironmentSnapshot {
+    # Everything a support engineer asks for first, written once at the start of the log.
+    # Every read is guarded: a failing read becomes a line, never an error.
+    $snap = {
+        param([string]$Name, [scriptblock]$Read)
+        $v = ''
+        try { $v = [string](& $Read) } catch { $v = '(unavailable: ' + $_.Exception.Message + ')' }
+        Add-ToolkitLogLine 'ENV' ($Name.PadRight(16) + ': ' + $v)
+    }
+    & $snap 'Tool' { $env:TOOL_NAME + ' ' + $env:TOOL_VERSION + ' (' + $env:TOOLKIT_LAUNCHER_VERSION + ')' }
+    & $snap 'Script' { $env:SCRIPT_PATH }
+    & $snap 'Arguments' { $env:TK_FWD + ' ' + $env:TOOLKIT_TOOL_ARGS }
+    & $snap 'Process' { 'PID ' + $PID + ' | ' + [Diagnostics.Process]::GetCurrentProcess().ProcessName + ' | 64BitProcess=' + [Environment]::Is64BitProcess + ' | 64BitOS=' + [Environment]::Is64BitOperatingSystem }
+    & $snap 'PowerShell' { $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ') CLR ' + [Environment]::Version }
+    & $snap 'Language mode' { $ExecutionContext.SessionState.LanguageMode }
+    & $snap 'Execution policy' { (Get-ExecutionPolicy -List | ForEach-Object { [string]$_.Scope + '=' + [string]$_.ExecutionPolicy }) -join ', ' }
+    & $snap 'Culture' { [Globalization.CultureInfo]::CurrentCulture.Name + ' | UI ' + [Globalization.CultureInfo]::CurrentUICulture.Name + ' | OEM CP ' + [Console]::OutputEncoding.CodePage }
+    & $snap 'User' { $env:USERDOMAIN + '\' + $env:USERNAME + ' | SID ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    & $snap 'Elevated' { (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    & $snap 'Console' { 'WT_SESSION=' + $(if ($env:WT_SESSION) { 'yes' } else { 'no' }) + ' | input redirected=' + [Console]::IsInputRedirected + ' | output redirected=' + [Console]::IsOutputRedirected + ' | window ' + $Host.UI.RawUI.WindowSize.Width + 'x' + $Host.UI.RawUI.WindowSize.Height }
+    & $snap 'Windows' {
+        $k = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        [string]$k.ProductName + ' ' + [string]$k.DisplayVersion + ' build ' + [string]$k.CurrentBuildNumber + '.' + [string]$k.UBR + ' (' + [string]$k.EditionID + ', ' + [string]$k.InstallationType + ')'
+    }
+    & $snap 'Memory' {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        'free ' + [math]::Round($os.FreePhysicalMemory / 1024) + ' MB of ' + [math]::Round($os.TotalVisibleMemorySize / 1024) + ' MB | last boot ' + $os.LastBootUpTime
+    }
+    & $snap 'System drive' {
+        $d = New-Object System.IO.DriveInfo($env:SystemDrive)
+        $env:SystemDrive + ' free ' + [math]::Round($d.AvailableFreeSpace / 1GB, 1) + ' GB of ' + [math]::Round($d.TotalSize / 1GB, 1) + ' GB (' + $d.DriveFormat + ')'
+    }
+    & $snap 'Log folder' { Split-Path -Parent $script:ToolkitLogPath }
+    & $snap 'Environment' {
+        (Get-ChildItem Env: | Where-Object { $_.Name -like 'TOOLKIT_*' -or $_.Name -like 'TOOL_*' -or $_.Name -in @('SCRIPT_DIR', 'PS5_EXE', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432') } | Sort-Object Name | ForEach-Object { $_.Name + '=' + $_.Value }) -join ' | '
+    }
+    & $snap 'Modules' { (Get-Module | ForEach-Object { $_.Name + ' ' + $_.Version }) -join ', ' }
+}
+
+function Initialize-ToolkitLog {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$PreferredDir = '',
+        [Parameter(Mandatory = $false)]
+        [string]$Prefix = 'Toolkit',
+        [Parameter(Mandatory = $false)]
+        [string]$FallbackFolderName = ''
+    )
+    # $FallbackFolderName is accepted so existing callers keep working; it is no longer used.
+    $script:ToolkitLogStartUtc = [DateTime]::UtcNow
+    if ($env:TOOLKIT_NO_LOG -eq '1') {
+        $script:ToolkitLogPath = ''
+        return ''
+    }
+    if ([string]::IsNullOrWhiteSpace($PreferredDir)) { $PreferredDir = [string]$env:SCRIPT_DIR }
+    if ([string]::IsNullOrWhiteSpace($PreferredDir)) { $PreferredDir = (Get-Location).Path }
+
+    $logDir = Join-Path $PreferredDir 'logs'
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            [void][System.IO.Directory]::CreateDirectory($logDir)
+        }
+        $probe = Join-Path $logDir ('.write_test_' + [Guid]::NewGuid().ToString('N'))
+        [System.IO.File]::WriteAllText($probe, 'ok', $script:ToolkitUtf8NoBom)
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    } catch {
+        $script:ToolkitLogPath = ''
+        Write-Host ('[WARN] Logging is off: the folder ' + $logDir + ' cannot be written (' + $_.Exception.Message + '). Copy the script to a writable folder to keep a log.') -ForegroundColor Yellow
+        return ''
+    }
+
+    $stamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
+    $comp  = if ([string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) { 'LOCALHOST' } else { $env:COMPUTERNAME }
+    Remove-ToolkitOldLogs -Dir $logDir -Prefix $Prefix
+    $script:ToolkitLogPath        = Join-Path $logDir ($Prefix + '_Debug_' + $comp + '_' + $stamp + '.log')
+    $script:ToolkitTranscriptPath = Join-Path $logDir ($Prefix + '_Transcript_' + $comp + '_' + $stamp + '.log')
+
+    $header = @(
+        '============================================================================',
+        ('Session Start : ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')),
+        ('Computer      : ' + $comp),
+        ('Debug log     : very verbose, written here only, never shown in the terminal'),
+        '============================================================================'
+    )
+    try {
+        [System.IO.File]::WriteAllLines($script:ToolkitLogPath, $header, $script:ToolkitUtf8NoBom)
+    } catch {
+        $script:ToolkitLogPath = ''
+        return ''
+    }
+    Write-ToolkitEnvironmentSnapshot
+
+    try {
+        Start-Transcript -LiteralPath $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
+        $script:ToolkitTranscriptOn = $true
+    } catch {
+        $script:ToolkitTranscriptOn = $false
+        Add-ToolkitLogLine 'WARN' ('Transcript did not start: ' + $_.Exception.Message)
+    }
+
+    return $script:ToolkitLogPath
+}
+
+function Get-ToolkitLogPath {
+    return $script:ToolkitLogPath
+}
+
+function Write-ToolkitDebugOnly {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [string]$Message = ''
+    )
+    Add-ToolkitLogLine 'DEBUG' $Message
+}
+
+function Write-ToolkitTrace {
+    # Log only. Category is a short upper-case word (CMD, REG, WMI, STEP, NET ...); the
+    # number is milliseconds since the run started, so slow steps stand out.
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Category,
+        [Parameter(Mandatory = $false, Position = 1)]
+        [AllowEmptyString()]
+        [string]$Message = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
+    $ms = [int64]([DateTime]::UtcNow - $script:ToolkitLogStartUtc).TotalMilliseconds
+    Add-ToolkitLogLine 'TRACE' ('+' + $ms + 'ms ' + $Category + ' ' + $Message)
+}
+
+function Write-ToolkitError {
+    # Log only: the whole error, so the terminal can stay short.
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        $ErrorRecord,
+        [Parameter(Mandatory = $false, Position = 1)]
+        [string]$Context = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
+    try {
+        $ex = $null
+        if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ex = $ErrorRecord.Exception } else { $ex = $ErrorRecord }
+        Add-ToolkitLogLine 'ERROR' ($Context + ' ' + $ex.GetType().FullName + ': ' + $ex.Message)
+        if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) {
+            Add-ToolkitLogLine 'ERROR' ('  at ' + $ErrorRecord.InvocationInfo.PositionMessage.Replace([Environment]::NewLine, ' | '))
+            if ($ErrorRecord.ScriptStackTrace) { Add-ToolkitLogLine 'ERROR' ('  stack ' + $ErrorRecord.ScriptStackTrace.Replace([Environment]::NewLine, ' | ')) }
+        }
+        $inner = $ex.InnerException
+        $depth = 0
+        while ($null -ne $inner -and $depth -lt 8) {
+            Add-ToolkitLogLine 'ERROR' ('  inner ' + $inner.GetType().FullName + ': ' + $inner.Message)
+            $inner = $inner.InnerException
+            $depth++
+        }
+    } catch {}
+}
+
+function Write-ToolkitLog {
+    param(
+        [Parameter(Mandatory = $false, Position = 0)]
+        [AllowEmptyString()]
+        [string]$Message = '',
+        [Parameter(Mandatory = $false, Position = 1)]
+        [string]$Color = 'White'
+    )
+    try {
+        if ([string]::IsNullOrEmpty($Message)) {
+            Write-Host ''
+        } else {
+            Write-Host $Message -ForegroundColor $Color
+        }
+    } catch {
+        Write-Host $Message
+    }
+    Add-ToolkitLogLine '' $Message
+}
+
+function Stop-ToolkitLog {
+    param(
+        [Parameter(Mandatory = $false)]
+        [int]$ExitCode = 0
+    )
+    if (-not [string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) {
+        $secs = [math]::Round(([DateTime]::UtcNow - $script:ToolkitLogStartUtc).TotalSeconds, 1)
+        Add-ToolkitLogLine '' ('Session End | ExitCode=' + $ExitCode + ' | ' + $secs + ' s')
+    }
+    if ($script:ToolkitTranscriptOn) {
+        try { Stop-Transcript | Out-Null } catch {}
+        $script:ToolkitTranscriptOn = $false
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-Log.ps1
+
+# >>> COMPONENT components/shared/Toolkit-DependencyCheck.ps1
+# ============================================================================
+# Component : Toolkit-DependencyCheck
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.0 or later or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: none (runs first, before anything else can fail)
+# Purpose   : Start-of-run dependency check that tells the user what to do.
+#               Test-ToolkitDependencies - Windows build range (with the other edition
+#                   to use when outside it), Server Core, Windows PowerShell / PowerShell
+#                   version and edition, FullLanguage mode, 32-bit process on 64-bit
+#                   Windows, Administrator, required and optional commands, built-in
+#                   modules and System32 programs. Each item is Ok, Info, Warn or Block
+#                   and carries an Action line in plain words.
+#               Get-ToolkitElevationState - admin awareness (1.1.0): elevated or not,
+#                   SYSTEM, whether this user can elevate (member of Administrators with
+#                   a filtered token) and what to do about it.
+#               Get-ToolkitPowerShell7Status - is PowerShell 7 installed where the
+#                   launcher looks for it, is that version still supported, and can it
+#                   be installed safely on this PC (and how).
+#               Write-ToolkitDependencyReport - prints the result: blockers, warnings
+#                   and advice (every Ok line too with -ShowAll).
+#             -Admin None | Recommended | Required (1.1.0) says how much the tool needs
+#             Administrator: Required blocks, Recommended warns and lists what is skipped
+#             (-AdminOnlyChecks), None says nothing. The old -RequireAdmin $true still
+#             works and means -Admin Required.
+#             Read-only. Nothing is installed or changed.
+# Source    : Written for all six tools in Powershell-sub-components- 1.6.0.
+#             PowerShell facts from Microsoft Learn: "Install PowerShell 7 on Windows",
+#             "PowerShell Support Lifecycle", "Differences between Windows PowerShell 5.1
+#             and PowerShell 7.x" (read 2026-12-01).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+# Supported PowerShell 7 releases and their end of support (PowerShell Support
+# Lifecycle, read 2026-12-01). Update this table when Microsoft publishes a new release.
+$script:ToolkitPs7Support = @(
+    @{ Minor = '7.6'; EndOfSupport = [datetime]'2028-11-14'; Kind = 'LTS' },
+    @{ Minor = '7.5'; EndOfSupport = [datetime]'2026-11-10'; Kind = 'Stable' },
+    @{ Minor = '7.4'; EndOfSupport = [datetime]'2026-11-10'; Kind = 'LTS' }
+)
+$script:ToolkitPs7Recommended = '7.6 (LTS)'
+
+function Get-ToolkitDepOsFacts {
+    # Build, UBR, installation type and architecture from the 64-bit registry view and
+    # the environment, without any other component.
+    $f = [ordered]@{ Build = 0; InstallationType = ''; ProductName = ''; Is64BitOS = [Environment]::Is64BitOperatingSystem; Architecture = '' }
+    try {
+        $view = [Microsoft.Win32.RegistryView]::Default
+        if ([Environment]::Is64BitOperatingSystem) { $view = [Microsoft.Win32.RegistryView]::Registry64 }
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        $k = $base.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
+        if ($null -ne $k) {
+            $b = 0
+            if ([int]::TryParse([string]$k.GetValue('CurrentBuildNumber', ''), [ref]$b)) { $f.Build = $b }
+            $f.InstallationType = [string]$k.GetValue('InstallationType', '')
+            $f.ProductName = [string]$k.GetValue('ProductName', '')
+            $k.Close()
+        }
+        $e = $base.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+        if ($null -ne $e) { $f.Architecture = [string]$e.GetValue('PROCESSOR_ARCHITECTURE', ''); $e.Close() }
+        $base.Close()
+    } catch {}
+    if ($f.Build -eq 0) { try { $f.Build = [Environment]::OSVersion.Version.Build } catch {} }
+    if ([string]::IsNullOrEmpty($f.Architecture)) { $f.Architecture = [string]$env:PROCESSOR_ARCHITECTURE }
+    return [PSCustomObject]$f
+}
+
+function Get-ToolkitElevationState {
+    $r = [ordered]@{ IsAdmin = $false; IsSystem = $false; CanElevate = $false; Identity = ''; Advice = '' }
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $r.Identity = $id.Name
+        $r.IsSystem = ($id.User.Value -eq 'S-1-5-18')
+        $r.IsAdmin = ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $r.IsAdmin) {
+            # A filtered (UAC) token still lists the Administrators group, marked deny-only.
+            $r.CanElevate = (@($id.Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }).Count -gt 0)
+        }
+    } catch {}
+    if ($r.IsAdmin) { $r.Advice = 'Running as Administrator.' }
+    elseif ($r.CanElevate) { $r.Advice = 'Not elevated. Right-click the .cmd file and choose Run as administrator, or answer Y to the elevation prompt.' }
+    else { $r.Advice = 'Not elevated, and this account is not an administrator. Sign in as an administrator, or ask one to run the tool.' }
+    return [PSCustomObject]$r
+}
+
+function Get-ToolkitPowerShell7Status {
+    param([datetime]$Now = (Get-Date))
+    $os = Get-ToolkitDepOsFacts
+    $pf = [string]$env:ProgramW6432
+    if ([string]::IsNullOrEmpty($pf)) { $pf = [string]$env:ProgramFiles }
+    $path = ''
+    if (-not [string]::IsNullOrEmpty($pf)) { $path = Join-Path $pf 'PowerShell\7\pwsh.exe' }
+    $r = [ordered]@{
+        Installed = $false; Path = $path; Version = ''; Supported = $null; EndOfSupport = $null
+        CanInstall = $false; InstallCommand = ''; Advice = ''; Status = 'Info'
+    }
+    if (-not [string]::IsNullOrEmpty($path) -and (Test-Path -LiteralPath $path)) {
+        $r.Installed = $true
+        try { $r.Version = [string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion } catch {}
+        $mm = [regex]::Match([string]$r.Version, '^(\d+\.\d+)')
+        $row = $null
+        if ($mm.Success) { $row = @($script:ToolkitPs7Support | Where-Object { $_.Minor -eq $mm.Groups[1].Value }) | Select-Object -First 1 }
+        if ($null -ne $row) {
+            $r.EndOfSupport = $row.EndOfSupport
+            $r.Supported = ($Now -le $row.EndOfSupport)
+        } elseif ($mm.Success) {
+            $r.Supported = ([version]($mm.Groups[1].Value + '.0') -gt [version]'7.6.0')
+        }
+    }
+    $arch = ([string]$os.Architecture).ToUpperInvariant()
+    $isServer = ([string]$os.InstallationType -like 'Server*')
+    $isCore = ([string]$os.InstallationType -eq 'Server Core')
+    if (-not $os.Is64BitOS -or $arch -eq 'X86') {
+        $r.CanInstall = $false
+        $r.Advice = 'This is 32-bit Windows. Microsoft publishes PowerShell 7 only for x64 and Arm64, so keep using Windows PowerShell 5.1 (the tool supports it).'
+    } else {
+        $r.CanInstall = $true
+        # The launcher looks in the 64-bit Program Files\PowerShell\7 folder, where the MSI installs. Since
+        # 7.6.0 winget installs the MSIX package by default, which goes elsewhere, so the
+        # MSI installer type is asked for explicitly.
+        if ($isServer -and [int]$os.Build -lt 26100) {
+            $r.InstallCommand = 'Download the PowerShell 7.6 MSI (x64 or Arm64) from https://github.com/PowerShell/PowerShell/releases and run it as Administrator (winget is not available on Windows Server 2022 or earlier).'
+        } elseif ($isCore) {
+            $r.InstallCommand = 'Use the PowerShell 7.6 MSI or ZIP package from https://github.com/PowerShell/PowerShell/releases (winget is only included with Desktop Experience).'
+        } else {
+            $r.InstallCommand = 'winget install --id Microsoft.PowerShell --source winget --installer-type wix'
+        }
+        if ($r.Installed -and $r.Supported -eq $false) {
+            $r.Status = 'Warn'
+            $r.Advice = 'PowerShell ' + $r.Version + ' is out of support. Update it to ' + $script:ToolkitPs7Recommended + ', or run the tool with /ForcePS5. Update: ' + $(if ($r.InstallCommand -like 'winget*') { 'winget upgrade --id Microsoft.PowerShell' } else { $r.InstallCommand })
+        } elseif ($r.Installed) {
+            $r.Advice = 'PowerShell ' + $r.Version + ' is installed and supported.'
+        } else {
+            $r.Advice = 'PowerShell 7 is not installed. It is optional: this tool runs on Windows PowerShell 5.1. It is safe to add because it installs side by side and does not replace Windows PowerShell 5.1. To install: ' + $r.InstallCommand
+        }
+    }
+    return [PSCustomObject]$r
+}
+
+function Test-ToolkitDependencies {
+    param(
+        [string]$ToolName = 'This tool',
+        [int]$MinimumBuild = 10240,
+        [int]$MaximumBuild = 0,
+        [string]$OutsideBuildAction = '',
+        [version]$MinimumPSVersion = '5.1',
+        [bool]$AllowServerCore = $true,
+        [bool]$RequireAdmin = $false,
+        [ValidateSet('None', 'Recommended', 'Required')]
+        [string]$Admin = 'None',
+        [string[]]$AdminOnlyChecks = @(),
+        [bool]$Require64BitProcess = $false,
+        [string[]]$Commands = @(),
+        [string[]]$OptionalCommands = @(),
+        [string[]]$Modules = @(),
+        [string[]]$Programs = @(),
+        [bool]$IncludePowerShell7Advice = $true
+    )
+    $items = New-Object System.Collections.Generic.List[object]
+    $add = {
+        param($Name, $Status, $Detail, $Action)
+        $items.Add([PSCustomObject]@{ Name = $Name; Status = $Status; Detail = $Detail; Action = $Action })
+    }
+    $os = Get-ToolkitDepOsFacts
+
+    # Windows build range: the other edition of the tool covers the rest.
+    $b = [int]$os.Build
+    $outside = ($b -gt 0 -and ($b -lt $MinimumBuild -or ($MaximumBuild -gt 0 -and $b -gt $MaximumBuild)))
+    $range = 'build ' + $MinimumBuild + $(if ($MaximumBuild -gt 0) { ' to ' + $MaximumBuild } else { ' or later' })
+    if ($outside) {
+        $act = $OutsideBuildAction
+        if ([string]::IsNullOrEmpty($act)) { $act = 'Use a Windows version this tool supports (' + $range + ').' }
+        & $add 'Windows build' 'Block' ('Build ' + $b + ' is outside ' + $range + '.') $act
+    } else {
+        & $add 'Windows build' 'Ok' ('Build ' + $b + ' (' + $range + ')') ''
+    }
+
+    if ([string]$os.InstallationType -eq 'Server Core') {
+        if ($AllowServerCore) { & $add 'Server Core' 'Info' 'Server Core: no desktop programs (Event Viewer, Notepad) to open reports.' 'Copy the report folder to a PC with a desktop to read it.' }
+        else { & $add 'Server Core' 'Block' 'This tool needs Windows with a desktop.' 'Run it on Windows Server with Desktop Experience or on Windows 10/11.' }
+    }
+
+    # PowerShell version and edition.
+    $psv = $PSVersionTable.PSVersion
+    $ed = 'Desktop'
+    try { $ed = [string]$PSVersionTable.PSEdition } catch {}
+    $psName = $(if ($ed -eq 'Core') { 'PowerShell ' } else { 'Windows PowerShell ' }) + $psv.ToString()
+    if ($psv -lt $MinimumPSVersion) {
+        & $add 'PowerShell version' 'Block' ($psName + ' is older than ' + $MinimumPSVersion + '.') 'Windows PowerShell 5.1 is part of Windows 10 version 1607 (Anniversary Update) and Windows Server 2016 and later. Update Windows to get it.'
+    } else {
+        & $add 'PowerShell version' 'Ok' $psName ''
+    }
+
+    # FullLanguage mode (the launcher checks this too; a direct .ps1 run does not).
+    $lm = 'FullLanguage'
+    try { $lm = [string]$ExecutionContext.SessionState.LanguageMode } catch {}
+    if ($lm -ne 'FullLanguage') {
+        & $add 'Language mode' 'Block' ('PowerShell runs in ' + $lm + ' mode (AppLocker or App Control for Business policy).') 'Ask the administrator of this PC to allow the tool, or run it where FullLanguage mode is allowed.'
+    }
+
+    # 32-bit PowerShell on 64-bit Windows sees a redirected registry and System32.
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        $st = $(if ($Require64BitProcess) { 'Block' } else { 'Warn' })
+        & $add '64-bit PowerShell' $st 'This is 32-bit PowerShell on 64-bit Windows; some modules (BitLocker, Storage, Appx) and System32 programs are not visible.' 'Start the tool from its .cmd file, which opens 64-bit PowerShell, or run %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe.'
+    }
+
+    if ($RequireAdmin) { $Admin = 'Required' }
+    $elev = Get-ToolkitElevationState
+    if ($Admin -ne 'None' -and -not $elev.IsAdmin) {
+        if ($Admin -eq 'Required') {
+            & $add 'Administrator' 'Block' 'The session is not elevated.' $elev.Advice
+        } else {
+            $skipped = ''
+            if (@($AdminOnlyChecks).Count -gt 0) { $skipped = ' Skipped without it: ' + (@($AdminOnlyChecks) -join ', ') + '.' }
+            & $add 'Administrator' 'Warn' ('Not elevated, so the results are partial.' + $skipped) $elev.Advice
+        }
+    }
+
+    foreach ($c in @($Commands)) {
+        if ([string]::IsNullOrEmpty($c)) { continue }
+        if ($null -eq (Get-Command -Name $c -ErrorAction SilentlyContinue)) {
+            & $add ('Command ' + $c) 'Block' ($c + ' is not available in ' + $psName + '.') $(if ($ed -eq 'Core') { 'Run the tool with /ForcePS5 to use Windows PowerShell 5.1.' } else { 'This Windows installation is missing a built-in part; run the System Repair Toolkit or DISM /RestoreHealth.' })
+        }
+    }
+    foreach ($c in @($OptionalCommands)) {
+        if ([string]::IsNullOrEmpty($c)) { continue }
+        if ($null -eq (Get-Command -Name $c -ErrorAction SilentlyContinue)) {
+            & $add ('Command ' + $c) 'Warn' ($c + ' is not available; the checks that use it are skipped.') 'Nothing to do unless you need those checks; the Windows feature that provides it may not be installed on this edition.'
+        }
+    }
+    foreach ($m in @($Modules)) {
+        if ([string]::IsNullOrEmpty($m)) { continue }
+        if ($null -eq (Get-Module -ListAvailable -Name $m -ErrorAction SilentlyContinue)) {
+            & $add ('Module ' + $m) 'Warn' ('The built-in ' + $m + ' module is not available.') 'The checks that need it are skipped. It ships with Windows features that may not be installed on this edition.'
+        }
+    }
+    $sysDir = [string][Environment]::SystemDirectory
+    foreach ($p in @($Programs)) {
+        if ([string]::IsNullOrEmpty($p) -or [string]::IsNullOrEmpty($sysDir)) { continue }
+        $full = Join-Path $sysDir $p
+        if (-not (Test-Path -LiteralPath $full)) {
+            & $add ('Program ' + $p) 'Block' ($p + ' was not found in ' + [Environment]::SystemDirectory + '.') 'This Windows installation is missing a built-in program; run the System Repair Toolkit or DISM /RestoreHealth.'
+        }
+    }
+
+    $ps7 = $null
+    if ($IncludePowerShell7Advice) {
+        $ps7 = Get-ToolkitPowerShell7Status
+        if ($ps7.Status -eq 'Warn') { & $add 'PowerShell 7' 'Warn' $ps7.Advice '' }
+        else { & $add 'PowerShell 7' 'Info' $ps7.Advice '' }
+    }
+
+    $blocked = @($items | Where-Object { $_.Status -eq 'Block' }).Count
+    $warned = @($items | Where-Object { $_.Status -eq 'Warn' }).Count
+    return [PSCustomObject]@{
+        ToolName = $ToolName; Ok = ($blocked -eq 0); Blocked = $blocked; Warnings = $warned
+        Items = $items.ToArray(); Os = $os; PowerShell7 = $ps7; Elevation = $elev
+    }
+}
+
+function Write-ToolkitDependencyReport {
+    param(
+        [Parameter(Mandatory = $true)]$Result,
+        [switch]$ShowAll
+    )
+    $title = '[DEPENDENCIES] ' + $Result.ToolName + ': '
+    if ($Result.Blocked -gt 0) { Write-Host ($title + $Result.Blocked + ' blocker(s), ' + $Result.Warnings + ' warning(s)') -ForegroundColor Red }
+    elseif ($Result.Warnings -gt 0) { Write-Host ($title + 'ready, ' + $Result.Warnings + ' warning(s)') -ForegroundColor Yellow }
+    else { Write-Host ($title + 'ready') -ForegroundColor Green }
+    foreach ($i in @($Result.Items)) {
+        # Ok lines only with -ShowAll; Info lines (PowerShell 7 advice, Server Core) always.
+        if (-not $ShowAll -and $i.Status -eq 'Ok') { continue }
+        $color = 'Gray'
+        $tag = '[OK]   '
+        switch ($i.Status) {
+            'Block' { $color = 'Red'; $tag = '[BLOCK]' }
+            'Warn'  { $color = 'Yellow'; $tag = '[WARN] ' }
+            'Info'  { $color = 'Cyan'; $tag = '[INFO] ' }
+        }
+        Write-Host ('  ' + $tag + ' ' + $i.Name + ': ' + $i.Detail) -ForegroundColor $color
+        if (-not [string]::IsNullOrEmpty([string]$i.Action)) { Write-Host ('          Action: ' + $i.Action) -ForegroundColor $color }
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-DependencyCheck.ps1
+
+# >>> COMPONENT components/EventViewer-Host.ps1
+# ============================================================================
+# Component : EventViewer-Host
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Run state, host environment, detailed system profile and the timed prompt.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 1: RUN STATE
 # ============================================================================
@@ -2732,7 +3308,7 @@ function Enter-EvdStep {
 # ============================================================================
 # MODULE 2: HOST INFO, DETAILED SYSTEM CONTEXT & TIMED PROMPT
 # ============================================================================
-function Get-HostEnvironmentInfo {
+function Get-EvdHostEnvironmentInfo {
     $caption = 'Windows'
     $version = [System.Environment]::OSVersion.Version.ToString()
     $build = [string][System.Environment]::OSVersion.Version.Build
@@ -2847,7 +3423,7 @@ function Format-EvdBitLockerSummary {
     return $txt
 }
 
-function Get-DetailedSystemProfile {
+function Get-EvdDetailedSystemProfile {
     $manufacturer = 'Unknown'
     $model = 'Unknown'
     $systemSku = ''
@@ -3037,7 +3613,7 @@ function Get-DetailedSystemProfile {
     }
 }
 
-function Read-TimedChoice {
+function Read-EvdTimedChoice {
     # Wrapper: while the menu waits for a key, the shared Toolkit-Activity title and taskbar
     # show "waiting for input" (same as Read-ToolkitTypedConfirmation), then the running state returns.
     param(
@@ -3131,7 +3707,16 @@ function Read-EvdTimedChoiceCore {
     } catch {}
     return $DefaultChoice
 }
+# <<< COMPONENT components/EventViewer-Host.ps1
 
+# >>> COMPONENT components/EventViewer-Events.ps1
+# ============================================================================
+# Component : EventViewer-Events
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Event rating, noise filter, error translations and safe Get-WinEvent helpers.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 3: EVENT RATING, NOISE FILTERING & SAFE GET-WINEVENT HELPERS
 # ============================================================================
@@ -3182,7 +3767,7 @@ $script:ErrorTranslationProviders = @{
     '7031' = '(?i)^Service Control Manager$'
 }
 
-function Get-EventImportanceRating {
+function Get-EvdEventImportanceRating {
     param(
         [string]$ProviderName = '',
         [string]$LogName = '',
@@ -3219,7 +3804,7 @@ function Get-EventImportanceRating {
     return [PSCustomObject]@{ Score = 2; Tier = 'LOW'; PriorityTag = '[LOW-P3]'; Label = '2/5 [LOW-P3]' }
 }
 
-function Test-IsBenignEventNoise {
+function Test-EvdIsBenignEventNoise {
     param(
         [string]$ProviderName = '',
         [string]$LogName = '',
@@ -3239,7 +3824,7 @@ function Test-IsBenignEventNoise {
     return $false
 }
 
-function Show-TerminalOnlyErrorTranslations {
+function Show-EvdTerminalOnlyErrorTranslations {
     param(
         [Parameter(Mandatory = $false)]
         [object[]]$Events = @()
@@ -3276,7 +3861,7 @@ function Show-TerminalOnlyErrorTranslations {
     Write-Host ''
 }
 
-function Get-LogProviderLookup {
+function Get-EvdLogProviderLookup {
     param(
         [Parameter(Mandatory = $true)]
         [string]$LogName
@@ -3292,7 +3877,7 @@ function Get-LogProviderLookup {
     return ,$set
 }
 
-function Select-RegisteredProviders {
+function Select-EvdRegisteredProviders {
     param(
         [Parameter(Mandatory = $true)]
         [string[]]$CandidateNames,
@@ -3308,7 +3893,7 @@ function Select-RegisteredProviders {
     return @($matched.ToArray())
 }
 
-function Write-ProviderSkip {
+function Write-EvdProviderSkip {
     param(
         [Parameter(Mandatory = $true)]
         [string]$What,
@@ -3323,7 +3908,7 @@ function Write-ProviderSkip {
     if ($null -ne $Notes) { $Notes.Add($What + ' check skipped: provider not registered in the ' + $LogName + ' log.') }
 }
 
-function Invoke-SafeWinEventQuery {
+function Invoke-EvdSafeWinEventQuery {
     param(
         [Parameter(Mandatory = $true)]
         [hashtable]$FilterHashtable,
@@ -3368,7 +3953,7 @@ function Invoke-SafeWinEventQuery {
     return @($merged.ToArray())
 }
 
-function Get-SafeEventTimestamp {
+function Get-EvdSafeEventTimestamp {
     param($EventRecord)
     $tc = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'TimeCreated' -DefaultValue $null
     if ($null -eq $tc) { return 'Unknown' }
@@ -3379,7 +3964,7 @@ function Get-SafeEventTimestamp {
     }
 }
 
-function Get-SafeEventId {
+function Get-EvdSafeEventId {
     param($EventRecord)
     $idVal = Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Id' -DefaultValue $null
     if ($null -ne $idVal) {
@@ -3392,14 +3977,14 @@ function Get-SafeEventId {
     return 0
 }
 
-function Get-SafeProviderName {
+function Get-EvdSafeProviderName {
     param($EventRecord)
     $pn = [string](Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'ProviderName' -DefaultValue '')
     if (-not [string]::IsNullOrWhiteSpace($pn)) { return $pn }
     return [string](Get-ToolkitSafeProperty -InputObject $EventRecord -PropertyName 'Source' -DefaultValue 'UnknownProvider')
 }
 
-function Format-EventMessage {
+function Format-EvdEventMessage {
     param(
         $EventRecord,
         [int]$MaxLength = 0
@@ -3429,7 +4014,7 @@ function Format-EventMessage {
     return $text
 }
 
-function Add-TriagedEvent {
+function Add-EvdTriagedEvent {
     param(
         [Parameter(Mandatory = $true)]
         [AllowEmptyCollection()]
@@ -3465,17 +4050,17 @@ function Add-TriagedEvent {
             default { $levelDisplay = "Level $lvlNum" }
         }
     }
-    $evIdVal = Get-SafeEventId -EventRecord $EventRecord
-    $provNameVal = Get-SafeProviderName -EventRecord $EventRecord
-    $msgVal = Format-EventMessage -EventRecord $EventRecord -MaxLength 0
-    $imp = Get-EventImportanceRating -ProviderName $provNameVal -LogName $logName -EventId $evIdVal -Level $lvlNum -Message $msgVal
+    $evIdVal = Get-EvdSafeEventId -EventRecord $EventRecord
+    $provNameVal = Get-EvdSafeProviderName -EventRecord $EventRecord
+    $msgVal = Format-EvdEventMessage -EventRecord $EventRecord -MaxLength 0
+    $imp = Get-EvdEventImportanceRating -ProviderName $provNameVal -LogName $logName -EventId $evIdVal -Level $lvlNum -Message $msgVal
 
     $TargetList.Add([PSCustomObject]@{
         Category         = $Category
         ImportanceRating = $imp.Label
         ImportanceScore  = $imp.Score
         ImportanceTier   = $imp.Tier
-        TimeCreated      = (Get-SafeEventTimestamp -EventRecord $EventRecord)
+        TimeCreated      = (Get-EvdSafeEventTimestamp -EventRecord $EventRecord)
         LogName          = $logName
         EventId          = $evIdVal
         ProviderName     = $provNameVal
@@ -3485,7 +4070,7 @@ function Add-TriagedEvent {
     })
 }
 
-function Save-TriageCsv {
+function Save-EvdTriageCsv {
     param(
         [Parameter(Mandatory = $true)]
         [AllowEmptyCollection()]
@@ -3500,11 +4085,20 @@ function Save-TriageCsv {
         [System.IO.File]::WriteAllText($Path, ($header + [Environment]::NewLine), [System.Text.Encoding]::UTF8)
     }
 }
+# <<< COMPONENT components/EventViewer-Events.ps1
 
+# >>> COMPONENT components/EventViewer-Triage.ps1
+# ============================================================================
+# Component : EventViewer-Triage
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Six-stage event triage engine (Invoke-EvdEventTriagePipeline).
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 4: SIX-STAGE EVENT VIEWER TRIAGE ENGINE
 # ============================================================================
-function Invoke-EventTriagePipeline {
+function Invoke-EvdEventTriagePipeline {
     param(
         [Parameter(Mandatory = $true)]
         [datetime]$Since,
@@ -3535,28 +4129,28 @@ function Invoke-EventTriagePipeline {
     Write-Host ('       Engine: ' + $env:PS_ENGINE + ' (' + $HostInfo.PowerShellVersion + ') | Host: ' + $HostInfo.HostTerminal + ' | Uptime: ' + $HostInfo.UptimeHours + 'h | Lookback: ' + $lbLabel + ' | Detail: Level ' + $script:DetailLevel) -ForegroundColor Gray
     Write-Host ''
 
-    $sysProviderLookup = Get-LogProviderLookup -LogName 'System'
-    $appProviderLookup = Get-LogProviderLookup -LogName 'Application'
+    $sysProviderLookup = Get-EvdLogProviderLookup -LogName 'System'
+    $appProviderLookup = Get-EvdLogProviderLookup -LogName 'Application'
 
     # CHECK 2/6: Unexpected Shutdowns, BugChecks & WHEA
     Enter-EvdStep -Label 'Unexpected shutdowns (41, 6008), blue screens (1001) and hardware errors (WHEA)'
     $critList = [System.Collections.Generic.List[object]]::new()
 
-    $kpProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-Kernel-Power') -ProviderLookup $sysProviderLookup
+    $kpProviders = Select-EvdRegisteredProviders -CandidateNames @('Microsoft-Windows-Kernel-Power') -ProviderLookup $sysProviderLookup
     if ((Get-ToolkitItemCount $kpProviders) -gt 0) {
-        foreach ($ev in (Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $kpProviders; Id = 41; StartTime = $Since } -Notes $Notes)) {
+        foreach ($ev in (Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $kpProviders; Id = 41; StartTime = $Since } -Notes $Notes)) {
             if ($null -ne $ev) { $critList.Add($ev) }
         }
     }
-    $bcProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-WER-SystemErrorReporting', 'BugCheck') -ProviderLookup $sysProviderLookup
+    $bcProviders = Select-EvdRegisteredProviders -CandidateNames @('Microsoft-Windows-WER-SystemErrorReporting', 'BugCheck') -ProviderLookup $sysProviderLookup
     if ((Get-ToolkitItemCount $bcProviders) -gt 0) {
-        foreach ($ev in (Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $bcProviders; Id = 1001; StartTime = $Since } -Notes $Notes)) {
+        foreach ($ev in (Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $bcProviders; Id = 1001; StartTime = $Since } -Notes $Notes)) {
             if ($null -ne $ev) { $critList.Add($ev) }
         }
     }
-    $elProviders = Select-RegisteredProviders -CandidateNames @('EventLog') -ProviderLookup $sysProviderLookup
+    $elProviders = Select-EvdRegisteredProviders -CandidateNames @('EventLog') -ProviderLookup $sysProviderLookup
     if ((Get-ToolkitItemCount $elProviders) -gt 0) {
-        foreach ($ev in (Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $elProviders; Id = 6008; StartTime = $Since } -Notes $Notes)) {
+        foreach ($ev in (Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $elProviders; Id = 6008; StartTime = $Since } -Notes $Notes)) {
             if ($null -ne $ev) { $critList.Add($ev) }
         }
     }
@@ -3567,35 +4161,35 @@ function Invoke-EventTriagePipeline {
     if ($sysCritCount -gt 0) {
         Write-Host ('[ALERT] Found ' + $sysCritCount + ' critical power/reboot/BugCheck event(s):') -ForegroundColor Red
         foreach ($e in $sysCrit) {
-            Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Crash/Power' -EventRecord $e
+            Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Crash/Power' -EventRecord $e
         }
         [object[]]$sysCritTop = @($sysCrit | Select-Object -First $(if ($script:DetailLevel -eq 1) { 5 } elseif ($script:DetailLevel -eq 3) { 40 } else { 15 }))
         foreach ($e in $sysCritTop) {
             if ($null -eq $e) { continue }
-            $ts = Get-SafeEventTimestamp -EventRecord $e
-            $eid = Get-SafeEventId -EventRecord $e
-            $pname = Get-SafeProviderName -EventRecord $e
-            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            $ts = Get-EvdSafeEventTimestamp -EventRecord $e
+            $eid = Get-EvdSafeEventId -EventRecord $e
+            $pname = Get-EvdSafeProviderName -EventRecord $e
+            $msg = Format-EvdEventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Yellow
         }
     } elseif ((Get-ToolkitItemCount $kpProviders) -eq 0 -and (Get-ToolkitItemCount $bcProviders) -eq 0 -and (Get-ToolkitItemCount $elProviders) -eq 0) {
-        Write-ProviderSkip -What 'Kernel-Power / BugCheck / EventLog 6008' -LogName 'System' -Notes $Notes
+        Write-EvdProviderSkip -What 'Kernel-Power / BugCheck / EventLog 6008' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero Kernel-Power (41), BugCheck (1001), or Dirty Shutdown (6008) events.' -ForegroundColor Green
     }
 
-    $wheaProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-WHEA-Logger') -ProviderLookup $sysProviderLookup
+    $wheaProviders = Select-EvdRegisteredProviders -CandidateNames @('Microsoft-Windows-WHEA-Logger') -ProviderLookup $sysProviderLookup
     [object[]]$wheaPriority = @()
     [object[]]$wheaAll = @()
     if ((Get-ToolkitItemCount $wheaProviders) -gt 0) {
-        $wheaPriority = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wheaProviders; Id = @(17, 18, 19, 20, 47); StartTime = $Since } -Notes $Notes)
-        $wheaAll = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wheaProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+        $wheaPriority = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wheaProviders; Id = @(17, 18, 19, 20, 47); StartTime = $Since } -Notes $Notes)
+        $wheaAll = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wheaProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
     }
     foreach ($e in $wheaPriority) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WHEA-Hardware' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WHEA-Hardware' -EventRecord $e
     }
     foreach ($e in $wheaAll) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WHEA-Hardware' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WHEA-Hardware' -EventRecord $e
     }
     $wheaPrioCount = Get-ToolkitItemCount $wheaPriority
     $wheaAllCount = Get-ToolkitItemCount $wheaAll
@@ -3606,13 +4200,13 @@ function Invoke-EventTriagePipeline {
         [object[]]$wheaTop = @($wheaPriority | Sort-Object -Property TimeCreated -Descending | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 25 } else { 8 }))
         foreach ($e in $wheaTop) {
             if ($null -eq $e) { continue }
-            $ts = Get-SafeEventTimestamp -EventRecord $e
-            $eid = Get-SafeEventId -EventRecord $e
-            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            $ts = Get-EvdSafeEventTimestamp -EventRecord $e
+            $eid = Get-EvdSafeEventId -EventRecord $e
+            $msg = Format-EvdEventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] WHEA ID ' + $eid + ': ' + $msg) -ForegroundColor Yellow
         }
     } elseif ((Get-ToolkitItemCount $wheaProviders) -eq 0) {
-        Write-ProviderSkip -What 'WHEA-Logger hardware faults' -LogName 'System' -Notes $Notes
+        Write-EvdProviderSkip -What 'WHEA-Logger hardware faults' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero WHEA-Logger hardware fault events.' -ForegroundColor Green
     }
@@ -3621,24 +4215,24 @@ function Invoke-EventTriagePipeline {
     # CHECK 3/6: Storage, NTFS & Disk/NVMe Controller Health
     Enter-EvdStep -Label 'Disk, NTFS and storage controller events (7, 11, 51, 129, 153)'
     $diskCandidates = @('disk', 'ntfs', 'Microsoft-Windows-Ntfs', 'stornvme', 'storahci', 'storvsc', 'volmgr', 'partmgr', 'storsvc', 'vmbus')
-    $diskProviders = Select-RegisteredProviders -CandidateNames $diskCandidates -ProviderLookup $sysProviderLookup
+    $diskProviders = Select-EvdRegisteredProviders -CandidateNames $diskCandidates -ProviderLookup $sysProviderLookup
 
     [object[]]$diskPriority = @()
     [object[]]$diskWarnErr = @()
     if ((Get-ToolkitItemCount $diskProviders) -gt 0) {
-        $diskPriority = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $diskProviders; Id = @(7, 11, 51, 129, 153); StartTime = $Since } -Notes $Notes)
-        $diskWarnErr = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $diskProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+        $diskPriority = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $diskProviders; Id = @(7, 11, 51, 129, 153); StartTime = $Since } -Notes $Notes)
+        $diskWarnErr = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $diskProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
     }
 
     $diskSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $diskCombined = [System.Collections.Generic.List[object]]::new()
     foreach ($e in $diskPriority) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Storage-Priority' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Storage-Priority' -EventRecord $e
         $rk = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'RecordId' -DefaultValue '')
         if ([string]::IsNullOrEmpty($rk) -or $diskSeen.Add($rk)) { if ($null -ne $e) { $diskCombined.Add($e) } }
     }
     foreach ($e in $diskWarnErr) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Storage-Health' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Storage-Health' -EventRecord $e
         $rk = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'RecordId' -DefaultValue '')
         if ([string]::IsNullOrEmpty($rk) -or $diskSeen.Add($rk)) { if ($null -ne $e) { $diskCombined.Add($e) } }
     }
@@ -3653,14 +4247,14 @@ function Invoke-EventTriagePipeline {
         [object[]]$diskTop = @($diskSorted | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 30 } else { 10 }))
         foreach ($e in $diskTop) {
             if ($null -eq $e) { continue }
-            $ts = Get-SafeEventTimestamp -EventRecord $e
-            $eid = Get-SafeEventId -EventRecord $e
-            $pname = Get-SafeProviderName -EventRecord $e
-            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            $ts = Get-EvdSafeEventTimestamp -EventRecord $e
+            $eid = Get-EvdSafeEventId -EventRecord $e
+            $pname = Get-EvdSafeProviderName -EventRecord $e
+            $msg = Format-EvdEventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Gray
         }
     } elseif ((Get-ToolkitItemCount $diskProviders) -eq 0) {
-        Write-ProviderSkip -What 'Disk / NTFS / storage controller events' -LogName 'System' -Notes $Notes
+        Write-EvdProviderSkip -What 'Disk / NTFS / storage controller events' -LogName 'System' -Notes $Notes
     } else {
         Write-Host '[PASS] Zero disk, NTFS, or storage controller warnings/errors.' -ForegroundColor Green
     }
@@ -3668,27 +4262,27 @@ function Invoke-EventTriagePipeline {
 
     # CHECK 4/6: Application Crashes, Hangs & WER Buckets
     Enter-EvdStep -Label 'Application crashes (1000), hangs (1002) and error reports (1001)'
-    $appFaultProviders = Select-RegisteredProviders -CandidateNames @('Application Error', 'Application Hang') -ProviderLookup $appProviderLookup
+    $appFaultProviders = Select-EvdRegisteredProviders -CandidateNames @('Application Error', 'Application Hang') -ProviderLookup $appProviderLookup
     [object[]]$appFaults = @()
     if ((Get-ToolkitItemCount $appFaultProviders) -gt 0) {
-        $appFaults = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; ProviderName = $appFaultProviders; Id = @(1000, 1002); StartTime = $Since } -Notes $Notes)
+        $appFaults = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; ProviderName = $appFaultProviders; Id = @(1000, 1002); StartTime = $Since } -Notes $Notes)
     } else {
-        $appFaults = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; Id = @(1000, 1002); StartTime = $Since } -Notes $Notes)
+        $appFaults = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; Id = @(1000, 1002); StartTime = $Since } -Notes $Notes)
     }
 
-    $werProviders = Select-RegisteredProviders -CandidateNames @('Windows Error Reporting') -ProviderLookup $appProviderLookup
+    $werProviders = Select-EvdRegisteredProviders -CandidateNames @('Windows Error Reporting') -ProviderLookup $appProviderLookup
     [object[]]$werEvents = @()
     if ((Get-ToolkitItemCount $werProviders) -gt 0) {
-        $werEvents = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; ProviderName = $werProviders; Id = 1001; StartTime = $Since } -Notes $Notes)
+        $werEvents = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; ProviderName = $werProviders; Id = 1001; StartTime = $Since } -Notes $Notes)
     }
 
     foreach ($e in $appFaults) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'AppCrash' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'AppCrash' -EventRecord $e
     }
     # Preserve up to 500 most recent WER buckets for thorough signature correlation
     [object[]]$werTopExport = @($werEvents | Select-Object -First 500)
     foreach ($e in $werTopExport) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WER-Report' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WER-Report' -EventRecord $e
     }
 
     $appFaultCount = Get-ToolkitItemCount $appFaults
@@ -3700,10 +4294,10 @@ function Invoke-EventTriagePipeline {
         [object[]]$appTop = @($appFaults | Sort-Object -Property TimeCreated -Descending | Select-Object -First $(if ($script:DetailLevel -eq 1) { 5 } elseif ($script:DetailLevel -eq 3) { 35 } else { 12 }))
         foreach ($e in $appTop) {
             if ($null -eq $e) { continue }
-            $ts = Get-SafeEventTimestamp -EventRecord $e
-            $eid = Get-SafeEventId -EventRecord $e
-            $pname = Get-SafeProviderName -EventRecord $e
-            $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+            $ts = Get-EvdSafeEventTimestamp -EventRecord $e
+            $eid = Get-EvdSafeEventId -EventRecord $e
+            $pname = Get-EvdSafeProviderName -EventRecord $e
+            $msg = Format-EvdEventMessage -EventRecord $e -MaxLength $consoleMsgMax
             Write-Host ('  - [' + $ts + '] ID ' + $eid + ' (' + $pname + '): ' + $msg) -ForegroundColor Gray
         }
     } else {
@@ -3716,28 +4310,28 @@ function Invoke-EventTriagePipeline {
     [object[]]$wuSys = @()
     [object[]]$wuOp = @()
     [object[]]$setupErrs = @()
-    $wuProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-WindowsUpdateClient') -ProviderLookup $sysProviderLookup
+    $wuProviders = Select-EvdRegisteredProviders -CandidateNames @('Microsoft-Windows-WindowsUpdateClient') -ProviderLookup $sysProviderLookup
     if ((Get-ToolkitItemCount $wuProviders) -gt 0) {
-        $wuSys = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wuProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+        $wuSys = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $wuProviders; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
     }
-    $wuOp = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Microsoft-Windows-WindowsUpdateClient/Operational'; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
-    $setupErrs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Setup'; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+    $wuOp = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'Microsoft-Windows-WindowsUpdateClient/Operational'; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
+    $setupErrs = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'Setup'; Level = @(1, 2, 3); StartTime = $Since } -Notes $Notes)
 
     [object[]]$wuAll = @($wuSys + $wuOp | Sort-Object -Property TimeCreated -Descending)
     foreach ($e in $wuAll) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WindowsUpdate' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'WindowsUpdate' -EventRecord $e
     }
     foreach ($e in $setupErrs) {
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Setup-Servicing' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Setup-Servicing' -EventRecord $e
     }
 
-    $tpmProviders = Select-RegisteredProviders -CandidateNames @('Microsoft-Windows-TPM-WMI') -ProviderLookup $sysProviderLookup
+    $tpmProviders = Select-EvdRegisteredProviders -CandidateNames @('Microsoft-Windows-TPM-WMI') -ProviderLookup $sysProviderLookup
     [object[]]$tpmEvents = @()
     $tpmPresent = ((Get-ToolkitItemCount $tpmProviders) -gt 0)
     if ($tpmPresent) {
-        $tpmEvents = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $tpmProviders; StartTime = $Since } -Notes $Notes)
+        $tpmEvents = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; ProviderName = $tpmProviders; StartTime = $Since } -Notes $Notes)
         foreach ($e in $tpmEvents) {
-            Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'TPM-WMI' -EventRecord $e
+            Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'TPM-WMI' -EventRecord $e
         }
     } else {
         if ($null -ne $Notes) { $Notes.Add('Microsoft-Windows-TPM-WMI provider is not registered on this host (normal on older Windows 10 / VMs without vTPM).') }
@@ -3789,25 +4383,25 @@ function Invoke-EventTriagePipeline {
     [object[]]$wuTop = @($wuAll | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 25 } else { 8 }))
     foreach ($e in $wuTop) {
         if ($null -eq $e) { continue }
-        $ts = Get-SafeEventTimestamp -EventRecord $e
-        $eid = Get-SafeEventId -EventRecord $e
-        $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+        $ts = Get-EvdSafeEventTimestamp -EventRecord $e
+        $eid = Get-EvdSafeEventId -EventRecord $e
+        $msg = Format-EvdEventMessage -EventRecord $e -MaxLength $consoleMsgMax
         Write-Host ('  - [' + $ts + '] WU ID ' + $eid + ': ' + $msg) -ForegroundColor Gray
     }
     [object[]]$tpmTop = @($tpmEvents | Sort-Object -Property TimeCreated -Descending | Select-Object -First $(if ($script:DetailLevel -eq 1) { 3 } elseif ($script:DetailLevel -eq 3) { 25 } else { 8 }))
     foreach ($e in $tpmTop) {
         if ($null -eq $e) { continue }
-        $ts = Get-SafeEventTimestamp -EventRecord $e
-        $eid = Get-SafeEventId -EventRecord $e
-        $msg = Format-EventMessage -EventRecord $e -MaxLength $consoleMsgMax
+        $ts = Get-EvdSafeEventTimestamp -EventRecord $e
+        $eid = Get-EvdSafeEventId -EventRecord $e
+        $msg = Format-EvdEventMessage -EventRecord $e -MaxLength $consoleMsgMax
         Write-Host ('  - [' + $ts + '] TPM-WMI ID ' + $eid + ': ' + $msg) -ForegroundColor Gray
     }
     Write-Host ''
 
     # CHECK 6/6: Top Recurring Providers + Capture General System/Application Critical/Error Events
     Enter-EvdStep -Label 'All System and Application critical and error events'
-    [object[]]$sysErrs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'System'; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
-    [object[]]$appErrs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
+    [object[]]$sysErrs = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'System'; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
+    [object[]]$appErrs = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = 'Application'; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
 
     $suppressedNoiseCount = 0
     $sysAdded = 0
@@ -3815,34 +4409,34 @@ function Invoke-EventTriagePipeline {
     # Add non-duplicate, non-benign general Critical/Error events (cap at 1500 per log to keep memory/CSV bounded)
     foreach ($e in @($sysErrs | Select-Object -First 1500)) {
         if ($null -eq $e) { continue }
-        $pn = Get-SafeProviderName -EventRecord $e
-        $eid = Get-SafeEventId -EventRecord $e
+        $pn = Get-EvdSafeProviderName -EventRecord $e
+        $eid = Get-EvdSafeEventId -EventRecord $e
         $lvRaw = Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Level' -DefaultValue 2
         $lvInt = 2
         try { $lvInt = [int](@($lvRaw) | Select-Object -Last 1) } catch { $lvInt = 2 }
         $rawMsg = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Message' -DefaultValue '')
-        if (Test-IsBenignEventNoise -ProviderName $pn -LogName 'System' -EventId $eid -Level $lvInt -Message $rawMsg) {
+        if (Test-EvdIsBenignEventNoise -ProviderName $pn -LogName 'System' -EventId $eid -Level $lvInt -Message $rawMsg) {
             $suppressedNoiseCount++
             continue
         }
         $before = Get-ToolkitItemCount $exportedEvents
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'System-CriticalError' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'System-CriticalError' -EventRecord $e
         if ((Get-ToolkitItemCount $exportedEvents) -gt $before) { $sysAdded++ }
     }
     foreach ($e in @($appErrs | Select-Object -First 1500)) {
         if ($null -eq $e) { continue }
-        $pn = Get-SafeProviderName -EventRecord $e
-        $eid = Get-SafeEventId -EventRecord $e
+        $pn = Get-EvdSafeProviderName -EventRecord $e
+        $eid = Get-EvdSafeEventId -EventRecord $e
         $lvRaw = Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Level' -DefaultValue 2
         $lvInt = 2
         try { $lvInt = [int](@($lvRaw) | Select-Object -Last 1) } catch { $lvInt = 2 }
         $rawMsg = [string](Get-ToolkitSafeProperty -InputObject $e -PropertyName 'Message' -DefaultValue '')
-        if (Test-IsBenignEventNoise -ProviderName $pn -LogName 'Application' -EventId $eid -Level $lvInt -Message $rawMsg) {
+        if (Test-EvdIsBenignEventNoise -ProviderName $pn -LogName 'Application' -EventId $eid -Level $lvInt -Message $rawMsg) {
             $suppressedNoiseCount++
             continue
         }
         $before = Get-ToolkitItemCount $exportedEvents
-        Add-TriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Application-CriticalError' -EventRecord $e
+        Add-EvdTriagedEvent -TargetList $exportedEvents -DedupKeys $dedupKeys -Category 'Application-CriticalError' -EventRecord $e
         if ((Get-ToolkitItemCount $exportedEvents) -gt $before) { $appAdded++ }
     }
 
@@ -3893,9 +4487,9 @@ function Invoke-EventTriagePipeline {
     }
     Write-Host ''
 
-    Show-TerminalOnlyErrorTranslations -Events @($exportedEvents.ToArray())
+    Show-EvdTerminalOnlyErrorTranslations -Events @($exportedEvents.ToArray())
 
-    $correlation = Get-ChangeCorrelation -Events @($exportedEvents.ToArray()) -Timeline $updTimeline -Since $Since
+    $correlation = Get-EvdChangeCorrelation -Events @($exportedEvents.ToArray()) -Timeline $updTimeline -Since $Since
     if ((Get-ToolkitItemCount $correlation.Linked) -gt 0) {
         Write-Host '[CHANGE] Problems that started within 72 hours after an update or driver install (time match, not proof):' -ForegroundColor Magenta
         foreach ($lk in @($correlation.Linked | Select-Object -First $(if ($script:DetailLevel -eq 3) { 25 } else { 5 }))) {
@@ -3917,7 +4511,16 @@ function Invoke-EventTriagePipeline {
         Correlation          = $correlation
     }
 }
+# <<< COMPONENT components/EventViewer-Triage.ps1
 
+# >>> COMPONENT components/EventViewer-Changes.ps1
+# ============================================================================
+# Component : EventViewer-Changes
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Update, driver and program change list and the changed-since-it-stopped correlation.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 5: UPDATE & CHANGE TIMELINE (FEATURE, QUALITY AND DRIVER UPDATES)
 # ============================================================================
@@ -4024,7 +4627,7 @@ function Get-EvdChangesAfter {
     }
 }
 
-function Get-ChangeCorrelation {
+function Get-EvdChangeCorrelation {
     # Pairs each problem signature that STARTED inside the lookback window with the
     # updates / driver installs made in the 72 hours before its first occurrence, and
     # compares the daily error rate before and after each recent update. This is a
@@ -4103,11 +4706,20 @@ function Get-ChangeCorrelation {
         WindowStart = $windowStart
     }
 }
+# <<< COMPONENT components/EventViewer-Changes.ps1
 
+# >>> COMPONENT components/EventViewer-EvtxExport.ps1
+# ============================================================================
+# Component : EventViewer-EvtxExport
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Portable .evtx exports (wevtutil epl, al, localemetadata).
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 6: PORTABLE .EVTX EXPORTS (WEVTUTIL EPL + WEVTUTIL AL / LOCALEMETADATA)
 # ============================================================================
-function Export-PortableEvtxLogs {
+function Export-EvdPortableEvtxLogs {
     param(
         [Parameter(Mandatory = $true)]
         [string]$EvtxDir,
@@ -4185,11 +4797,20 @@ function Export-PortableEvtxLogs {
     Write-Host ''
     return @($manifest.ToArray())
 }
+# <<< COMPONENT components/EventViewer-EvtxExport.ps1
 
+# >>> COMPONENT components/EventViewer-Companion.ps1
+# ============================================================================
+# Component : EventViewer-Companion
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Companion diagnostics: storage, reliability, PnP, WinRE, Secure Boot, dumps, drivers, programs.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 7: COMPANION DIAGNOSTICS (STORAGE, RELIABILITY, PNP, WINRE, SECURE BOOT, DUMPS, DRIVERS, PROGRAMS)
 # ============================================================================
-function Read-SharedLogTail {
+function Read-EvdSharedLogTail {
     param(
         [Parameter(Mandatory = $true)]
         [string]$SourcePath,
@@ -4230,7 +4851,7 @@ function Read-SharedLogTail {
     }
 }
 
-function Export-CompanionDiagnostics {
+function Export-EvdCompanionDiagnostics {
     param(
         [Parameter(Mandatory = $false)]
         [string]$CompDir = '',
@@ -4522,7 +5143,7 @@ function Export-CompanionDiagnostics {
     $cbsDst = $(if ($doWrite) { Join-Path $CompDir 'cbs_sr_tail.txt' } else { '' })
     # One sfc /scannow writes several thousand [SR] lines (about 6 per group of 100 components),
     # so 5000 lines keep at least the newest whole run for the SFC verdict in SECTION 12.
-    $cbsRes = Read-SharedLogTail -SourcePath $cbsSrc -DestPath $cbsDst -ContainsFilter '[SR]' -TailLines 5000
+    $cbsRes = Read-EvdSharedLogTail -SourcePath $cbsSrc -DestPath $cbsDst -ContainsFilter '[SR]' -TailLines 5000
     if ($cbsRes.Found -and $cbsRes.Note -eq 'OK') {
         Write-Host ('  - [OK]   CBS.log [SR] Tail            : ' + $cbsRes.LinesWritten + ' line(s) captured') -ForegroundColor Green
     } else {
@@ -4532,7 +5153,7 @@ function Export-CompanionDiagnostics {
 
     $dismSrc = Join-Path $env:SystemRoot 'Logs\DISM\dism.log'
     $dismDst = $(if ($doWrite) { Join-Path $CompDir 'dism_log_tail.txt' } else { '' })
-    $dismRes = Read-SharedLogTail -SourcePath $dismSrc -DestPath $dismDst -ContainsFilter '' -TailLines 500
+    $dismRes = Read-EvdSharedLogTail -SourcePath $dismSrc -DestPath $dismDst -ContainsFilter '' -TailLines 500
     if ($dismRes.Found -and $dismRes.Note -eq 'OK') {
         Write-Host ('  - [OK]   dism.log Tail                : ' + $dismRes.LinesWritten + ' line(s) captured') -ForegroundColor Green
     } else {
@@ -4682,7 +5303,16 @@ function Export-CompanionDiagnostics {
         InstalledPrograms = $sortedProgs
     }
 }
+# <<< COMPONENT components/EventViewer-Companion.ps1
 
+# >>> COMPONENT components/EventViewer-Join.ps1
+# ============================================================================
+# Component : EventViewer-Join
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Device join, Entra ID, domain and MDM state (read-only commands).
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 7D: DEVICE JOIN, ENTRA ID, DOMAIN AND MDM STATE (READ-ONLY COMMANDS)
 # ============================================================================
@@ -4934,16 +5564,16 @@ function Get-EvdJoinDiagnostics {
     $logSummary = [System.Collections.Generic.List[object]]::new()
     foreach ($ln in $logNames) {
         Write-ToolkitActivityStatus -Text ('Errors in ' + $ln)
-        [object[]]$evs = @(Invoke-SafeWinEventQuery -FilterHashtable @{ LogName = $ln; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
+        [object[]]$evs = @(Invoke-EvdSafeWinEventQuery -FilterHashtable @{ LogName = $ln; Level = @(1, 2); StartTime = $Since } -Notes $Notes)
         $rows = [System.Collections.Generic.List[object]]::new()
         foreach ($e in $evs) {
             if ($null -eq $e) { continue }
             $rows.Add([PSCustomObject]@{
-                TimeCreated  = (Get-SafeEventTimestamp -EventRecord $e)
+                TimeCreated  = (Get-EvdSafeEventTimestamp -EventRecord $e)
                 LogName      = $ln
-                EventId      = (Get-SafeEventId -EventRecord $e)
-                ProviderName = (Get-SafeProviderName -EventRecord $e)
-                Message      = (Format-EventMessage -EventRecord $e -MaxLength 400)
+                EventId      = (Get-EvdSafeEventId -EventRecord $e)
+                ProviderName = (Get-EvdSafeProviderName -EventRecord $e)
+                Message      = (Format-EvdEventMessage -EventRecord $e -MaxLength 400)
             })
         }
         foreach ($r in $rows) { $events.Add($r) }
@@ -5018,7 +5648,16 @@ function Save-EvdJoinFiles {
         Write-Host ('  - [WARN] Device join files            : ' + $_.Exception.Message) -ForegroundColor Yellow
     }
 }
+# <<< COMPONENT components/EventViewer-Join.ps1
 
+# >>> COMPONENT components/EventViewer-Recency.ps1
+# ============================================================================
+# Component : EventViewer-Recency
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Recency labels for the AI report (current versus historical evidence).
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 7B: RECENCY LABELS FOR THE AI REPORT (CURRENT VS HISTORICAL EVIDENCE)
 # ============================================================================
@@ -5299,11 +5938,20 @@ function Get-EvdAiAreaList {
     }
     return @($out.ToArray())
 }
+# <<< COMPONENT components/EventViewer-Recency.ps1
 
+# >>> COMPONENT components/EventViewer-AiReport.ps1
+# ============================================================================
+# Component : EventViewer-AiReport
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : The 18-section AI diagnostic report and the end-of-run summary.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 8: AI DIAGNOSTIC REPORT (18 SECTIONS)
 # ============================================================================
-function Write-UnifiedAiDiagnosticReport {
+function Write-EvdUnifiedAiDiagnosticReport {
     param(
         [Parameter(Mandatory = $true)]
         $Triage,
@@ -6571,11 +7219,20 @@ function Show-EvdRunSummary {
     }
     Write-Host ('Triaged CSV Rows  : ' + $TriagedCount + ' ([CRITICAL-P0]=' + $AiResult.P0Count + ', [HIGH-P1]=' + $AiResult.P1Count + ', [MEDIUM-P2]=' + $AiResult.P2Count + ', [LOW-P3]=' + $AiResult.P3Count + ')')
 }
+# <<< COMPONENT components/EventViewer-AiReport.ps1
 
+# >>> COMPONENT components/EventViewer-Archive.ps1
+# ============================================================================
+# Component : EventViewer-Archive
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Archive packaging (Compress-Archive, .NET ZipFile, tar.exe) and the export space check.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MODULE 9: ARCHIVE PACKAGING (COMPRESS-ARCHIVE / .NET ZIPFILE / TAR.EXE)
 # ============================================================================
-function Compress-DiagnosticBundle {
+function Compress-EvdDiagnosticBundle {
     param(
         [Parameter(Mandatory = $true)]
         [string]$StagingDir,
@@ -6702,10 +7359,70 @@ function Confirm-EvdExportSpace {
     if ($null -ne $Notes) { $Notes.Add('Low free space on ' + $drive.Name + ' (' + $freeMb + ' MB free, about ' + $needMb + ' MB needed); switched to Mode 2 (no .evtx export).') }
     return '2'
 }
+# <<< COMPONENT components/EventViewer-Archive.ps1
 
+# >>> COMPONENT components/EventViewer-Entry.ps1
+# ============================================================================
+# Component : EventViewer-Entry
+# Version   : 2.13.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
+#             (read-only collection, returns the result) and Invoke-EvdTool (the
+#             standalone run; sets $script:EvdExitCode). Embedded unchanged into both
+#             launchers by tools/sync-components.mjs.
+# ============================================================================
 # ============================================================================
 # MAIN ENTRYPOINT
 # ============================================================================
+function Test-EvdDependencies {
+    # Shared dependency check (Toolkit-DependencyCheck), Administrator required. Prints one line per
+    # problem with an Action line; returns $false when this PC cannot run the tool.
+    $dep = Test-ToolkitDependencies -ToolName 'Event Viewer Diagnostic' -MinimumBuild 10240 -Admin 'Required' `
+        -Commands @('Get-WinEvent', 'Get-CimInstance') `
+        -OptionalCommands @('Get-BitLockerVolume', 'Get-PhysicalDisk', 'Get-StorageReliabilityCounter', 'Get-WindowsDriver', 'Get-PnpDevice', 'Get-HotFix') `
+        -Programs @('wevtutil.exe')
+    Write-ToolkitDependencyReport -Result $dep
+    return [bool]$dep.Ok
+}
+
+function Invoke-EvdChecks {
+    # Host entry: the read-only collection (dependency check, triage of the event logs and the
+    # device join state) without prompts, exports or the AI report. Never ends the process.
+    param(
+        [int]$LookbackHours = 336,
+        [switch]$AllTime
+    )
+    $notes = [System.Collections.Generic.List[string]]::new()
+    $code = 0
+    $result = 'Passed'
+    $triage = $null
+    $joinInfo = $null
+    try {
+        if (-not (Test-EvdDependencies)) {
+            $code = 1
+            $result = 'Failed'
+        } else {
+            $hostInfo = Get-EvdHostEnvironmentInfo
+            $since = $(if ($AllTime) { [datetime]::MinValue } else { (Get-Date).AddHours(-$LookbackHours) })
+            $triage = Invoke-EvdEventTriagePipeline -Since $since -LookbackHours $LookbackHours -HostInfo $hostInfo -Notes $notes
+            if ($triage.Blocked) {
+                $code = [int]$triage.ExitCode
+                $result = 'Failed'
+            } else {
+                try { $joinInfo = Get-EvdJoinDiagnostics -Since $since -Notes $notes } catch { $notes.Add('Join diagnostics failed: ' + $_.Exception.Message) }
+            }
+        }
+    } catch {
+        $code = 1
+        $result = 'Failed'
+        Write-ToolkitError $_ 'Invoke-EvdChecks'
+    }
+    return [pscustomobject]@{ Tool = 'EventViewer'; ExitCode = $code; Result = $result; Triage = $triage; Join = $joinInfo; Notes = $notes }
+}
+
+function Invoke-EvdTool {
+    # The standalone run. Sets $script:EvdExitCode; the launcher payload ends with
+    # "exit $script:EvdExitCode" (a function cannot end the process cleanly from a module).
 $exitCode = 0
 $runCompleted = $false
 # Bundle folder and ZIP of a run in progress; removed if Ctrl+C stops it before packaging ends
@@ -6720,15 +7437,12 @@ try {
     Write-Host ('[SHIELD] Host=' + $guards.Host + ' | QuickEdit=' + $(if ($guards.QuickEditOff) { 'OFF' } else { 'Default' }) + ' | SleepGuard=' + $(if ($guards.SleepGuard) { 'ON' } else { 'OFF' }) + ' | NoScroll=' + $(if ($guards.NoScroll) { 'ON (output replayed at exit; /AllowScroll to disable)' } else { 'OFF' })) -ForegroundColor DarkCyan
 
     if ($env:EVD_NO_LOG -ne '1') {
+        # Shared Toolkit-Log: logs\ next to the script only, very detailed, not shown in the terminal.
         try {
-            $logBase = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
-            $logDir = Join-Path $logBase 'logs'
-            if (-not (Test-Path -LiteralPath $logDir)) { [void](New-Item -ItemType Directory -Path $logDir -Force) }
-            $script:TranscriptPath = Join-Path $logDir ('Invoke-EventViewerDiagnostics_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.log')
-            Start-Transcript -LiteralPath $script:TranscriptPath -Force | Out-Null
-            $script:TranscriptActive = $true
+            $script:TranscriptPath = [string](Initialize-ToolkitLog -PreferredDir $env:SCRIPT_DIR -Prefix 'EventViewerDiagnostics')
+            $script:TranscriptActive = [bool]$script:TranscriptPath
         } catch {
-            $notes.Add('Default transcript logging could not start: ' + $_.Exception.Message)
+            $notes.Add('Logging could not start: ' + $_.Exception.Message)
             $script:TranscriptActive = $false
         }
     }
@@ -6743,26 +7457,19 @@ try {
         Write-Host ' Target: Windows 11 25H2 and newer (build 26200+) | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
     }
     Write-Host '============================================================================' -ForegroundColor Cyan
-    if ($script:TranscriptActive) { Write-Host ('[LOG] Session transcript: ' + $script:TranscriptPath) -ForegroundColor DarkGray }
+    if ($script:TranscriptActive) { Write-Host ('[LOG] Debug log: ' + $script:TranscriptPath) -ForegroundColor DarkGray }
     Write-Host ''
 
-    # The shared components need Windows PowerShell 5.1 or PowerShell 7 (Windows 10 1607 and later ship 5.1)
-    if ($PSVersionTable.PSVersion -lt [version]'5.1') {
-        Write-Host ('[BLOCKED] PowerShell ' + $PSVersionTable.PSVersion + ' is too old. Windows PowerShell 5.1 or PowerShell 7 is required.') -ForegroundColor Red
+    # Dependency check first (Windows build, PowerShell 5.1+, language mode, commands, Administrator).
+    if (-not (Test-EvdDependencies)) {
         Set-ToolkitTaskbarProgress -State 2 -Percent 100
         $exitCode = 1
-        exit $exitCode
+        $script:EvdExitCode = $exitCode
+        return
     }
 
-    if (-not (Test-ToolkitAdministrator)) {
-        Write-Host '[BLOCKED] PowerShell session is not elevated as Administrator.' -ForegroundColor Red
-        Set-ToolkitTaskbarProgress -State 2 -Percent 100
-        $exitCode = 1
-        exit $exitCode
-    }
-
-    $hostInfo = Get-HostEnvironmentInfo
-    $systemProfile = Get-DetailedSystemProfile
+    $hostInfo = Get-EvdHostEnvironmentInfo
+    $systemProfile = Get-EvdDetailedSystemProfile
 
     # Free-RAM check (warns only). Large All Time / Level 3 runs hold every event in memory.
     $memCheck = Test-ToolkitFreeMemory -MinimumMB 512 -RecommendedMB 1024 -Purpose 'Event Viewer Diagnostic'
@@ -6799,7 +7506,7 @@ try {
     Write-Host '  [5] Last 720 Hours (30 Days)'
     Write-Host '  [6] All Time       (Entire retained log history)'
     $defaultWin = $(if ($env:EVD_ALL_TIME -eq '1') { '6' } else { '4' })
-    $winChoice = Read-TimedChoice -Prompt ('Choose lookback window [1-6] (Defaults to ' + $defaultWin + ' in 30s): ') -Choices '123456' -DefaultChoice $defaultWin -TimeoutSeconds 30
+    $winChoice = Read-EvdTimedChoice -Prompt ('Choose lookback window [1-6] (Defaults to ' + $defaultWin + ' in 30s): ') -Choices '123456' -DefaultChoice $defaultWin -TimeoutSeconds 30
     $lookbackHours = 336
     $script:CurrentAllTime = $false
     switch ($winChoice) {
@@ -6818,7 +7525,7 @@ try {
     Write-Host '  [2] Level 2 - Medium Triage  (expanded AI report, top events & full CSV export) [Default]'
     Write-Host '  [3] Level 1 - Summary Only   (compact console output, full AI report on export)'
     $defaultLvlChoice = switch ($env:EVD_DETAIL_LEVEL) { '3' { '1' } '2' { '2' } '1' { '3' } default { '2' } }
-    $lvlChoice = Read-TimedChoice -Prompt ('Choose output detail level [1-3] (Defaults to ' + $defaultLvlChoice + ' in 30s): ') -Choices '123' -DefaultChoice $defaultLvlChoice -TimeoutSeconds 30
+    $lvlChoice = Read-EvdTimedChoice -Prompt ('Choose output detail level [1-3] (Defaults to ' + $defaultLvlChoice + ' in 30s): ') -Choices '123' -DefaultChoice $defaultLvlChoice -TimeoutSeconds 30
     $script:DetailLevel = switch ($lvlChoice) { '1' { 3 } '2' { 2 } '3' { 1 } default { 2 } }
 
     # Prompt 3: Export mode (30s timeout, default Full Portable ZIP Bundle)
@@ -6827,7 +7534,7 @@ try {
     Write-Host '  [1] Most Detailed Export (Full Portable Bundle: .evtx + Full AI Report + Triage CSV + Companion Diagnostics -> .zip) [Default]'
     Write-Host '  [2] Medium Export        (Triage CSV + Full AI Report sidecar, no .evtx bundle)'
     Write-Host '  [3] Light Output         (Console Triage Only, read-only / minimal footprint)'
-    $modeChoice = Read-TimedChoice -Prompt 'Choose export mode [1-3] (Defaults to 1 in 30s): ' -Choices '123' -DefaultChoice '1' -TimeoutSeconds 30
+    $modeChoice = Read-EvdTimedChoice -Prompt 'Choose export mode [1-3] (Defaults to 1 in 30s): ' -Choices '123' -DefaultChoice '1' -TimeoutSeconds 30
 
     Write-Host ''
     $since = $(if ($script:CurrentAllTime) { [datetime]::MinValue } else { (Get-Date).AddHours(-$lookbackHours) })
@@ -6844,10 +7551,11 @@ try {
     $totalSteps = $(if ($modeChoice -eq '1') { 11 } elseif ($modeChoice -eq '2') { 9 } else { 7 })
     Start-ToolkitActivity -Name 'Event Viewer Diagnostic' -TotalSteps $totalSteps
 
-    $triage = Invoke-EventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
+    $triage = Invoke-EvdEventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
     if ($triage.Blocked) {
         $exitCode = $triage.ExitCode
-        exit $exitCode
+        $script:EvdExitCode = $exitCode
+        return
     }
 
     # Device join, Entra ID, domain and MDM state: every mode, read-only commands only
@@ -6861,12 +7569,12 @@ try {
     if ($modeChoice -eq '2') {
         $outDir = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
         $outCsv = Join-Path $outDir ('EventViewer_Triage_' + $stamp + '.csv')
-        Save-TriageCsv -Events $triage.Events -Path $outCsv
+        Save-EvdTriageCsv -Events $triage.Events -Path $outCsv
         Write-Host ('[EXPORT] Saved ' + $triagedEventCount + ' triaged event(s) to: ' + $outCsv) -ForegroundColor Green
 
-        $compData = Export-CompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
+        $compData = Export-EvdCompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
         $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
-        $aiResult = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
+        $aiResult = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
 
         Show-EvdRunSummary -AiResult $aiResult -TriagedCount $triagedEventCount
         Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiSidecarPath) -ForegroundColor Green
@@ -6883,7 +7591,7 @@ try {
         [void](New-Item -ItemType Directory -Path $stagingDir -Force)
 
         $triageCsvPath = Join-Path $stagingDir 'priority_event_triage.csv'
-        Save-TriageCsv -Events $triage.Events -Path $triageCsvPath
+        Save-EvdTriageCsv -Events $triage.Events -Path $triageCsvPath
 
         $topProvPath = Join-Path $stagingDir 'top_error_providers.csv'
         if ($topProvCount -gt 0) {
@@ -6893,22 +7601,22 @@ try {
         }
 
         $evtxDir = Join-Path $stagingDir 'evtx'
-        [object[]]$evtxManifest = @(Export-PortableEvtxLogs -EvtxDir $evtxDir -Notes $notes)
+        [object[]]$evtxManifest = @(Export-EvdPortableEvtxLogs -EvtxDir $evtxDir -Notes $notes)
 
         $compDir = Join-Path $stagingDir 'companion'
-        $compData = Export-CompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
+        $compData = Export-EvdCompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
         Save-EvdJoinFiles -JoinInfo $joinInfo -CompDir $compDir
 
         $aiStagingPath = Join-Path $stagingDir 'AI_Noteworthy_Events_Report.txt'
         $zipParentDir = [System.IO.Path]::GetDirectoryName($zipPath)
         $aiSidecarPath = Join-Path $zipParentDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
-        $aiResult = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest $evtxManifest -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiStagingPath -SecondaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
+        $aiResult = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest $evtxManifest -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiStagingPath -SecondaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
 
         Show-EvdRunSummary -AiResult $aiResult -TriagedCount $triagedEventCount
         $aiShownPath = $(if ($aiResult.SecondaryWritten) { $aiSidecarPath } else { $aiStagingPath })
         Write-Host ('[EXPORT] AI diagnostic report saved (' + [math]::Round($aiResult.ReportBytes / 1KB, 1) + ' KB): ' + $aiShownPath) -ForegroundColor Green
 
-        [void](Compress-DiagnosticBundle -StagingDir $stagingDir -ZipPath $zipPath -Notes $notes)
+        [void](Compress-EvdDiagnosticBundle -StagingDir $stagingDir -ZipPath $zipPath -Notes $notes)
         $script:EvdCancelCleanup = @()
         if ((Test-ToolkitInteractiveSession) -and (-not $hostInfo.IsServerCore) -and (Test-Path -LiteralPath $aiSidecarPath)) {
             try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $aiSidecarPath + '"') -ErrorAction SilentlyContinue | Out-Null } catch {}
@@ -6961,8 +7669,9 @@ try {
     } else {
         Stop-ToolkitActivity -Result $(if ($exitCode -eq 0) { 'Silent' } else { 'Failed' })
     }
+    $script:EvdExitCode = $exitCode
     if ($script:TranscriptActive) {
-        try { Stop-Transcript | Out-Null } catch {}
+        try { Stop-ToolkitLog -ExitCode $exitCode } catch {}
         $script:TranscriptActive = $false
     }
     Exit-ToolkitSessionGuards
@@ -6971,4 +7680,8 @@ try {
     }
 }
 
-exit $exitCode
+}
+# <<< COMPONENT components/EventViewer-Entry.ps1
+
+Invoke-EvdTool
+exit $script:EvdExitCode

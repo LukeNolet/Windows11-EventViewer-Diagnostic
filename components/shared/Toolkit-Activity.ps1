@@ -1,9 +1,11 @@
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.3
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
-#             used for the Windows Terminal tab/taskbar indicator when loaded)
+#             used for the Windows Terminal tab/taskbar indicator when loaded);
+#             optional logging/Toolkit-Log.ps1 (1.1.0: every step is also written to
+#             the run log through Write-ToolkitTrace, never on screen)
 # Purpose   : Show that a tool is running and how far it has got WITHOUT
 #             Write-Progress. Write-Progress draws a block at the top of the
 #             window that does not survive the no-scroll alternate buffer,
@@ -242,6 +244,9 @@ function Set-ToolkitActivityStep {
     }
     Write-Host ''
     Write-Host ($head + $Label) -ForegroundColor Cyan
+    if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') {
+        Write-ToolkitTrace 'STEP' ('step ' + $Step + '/' + $st.Total + ': ' + $Label)
+    }
     Update-ToolkitActivityTaskbar
 }
 
