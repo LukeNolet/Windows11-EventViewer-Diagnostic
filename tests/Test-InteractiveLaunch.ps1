@@ -54,7 +54,7 @@ public static class FakeWt {
 '@
 Add-Type -TypeDefinition $src -OutputAssembly (Join-Path $wtDir 'wt.exe') -OutputType ConsoleApplication
 
-foreach ($edition in @('Invoke-EventViewerDiagnostics.cmd', 'Invoke-EventViewerDiagnostics-Compat.cmd')) {
+foreach ($edition in @('Invoke-EventViewerDiagnostics.cmd', 'Invoke-EventViewerDiagnostics-Compat.cmd', 'Invoke-EventViewerDiagnostics-Intune.cmd')) {
     $base = [System.IO.Path]::GetFileNameWithoutExtension($edition)
     $dir = Join-Path $work ('run ' + $base)
     [void](New-Item -ItemType Directory -Path $dir -Force)

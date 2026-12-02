@@ -5,9 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
-## [Unreleased]
+## [2.15.0] - 2026-12-02 (beta)
 
 ### Added
+- **Intune edition (beta): `Invoke-EventViewerDiagnostics-Intune.cmd`.** The Event Viewer triage plus a
+  read-only Intune / MDM enrollment audit, built from the Intune MDM Diagnostic 1.2.1 modules embedded
+  unchanged (`modules/intune/`, drift-checked by `tools/check-intune-modules.mjs`) and the shared
+  components they need (29 more files in `components/shared/`). Runs in export modes 1 and 2 (not in the
+  console-only mode 3); new switches `/SkipIntune` and `/SkipIntuneNetwork`. Nothing is enrolled, repaired
+  or changed; no Graph, repair, baseline, CAB or sanitized-ZIP features. Output: console line, **SECTION 19**
+  of the AI report (masked like SECTION 17, plus a scorecard line and instruction rule 13), and in mode 1
+  `companion\intune\` (Summary.txt, FinalReport.html, the Intune tool's sanitized AI_Report.txt, Findings.json,
+  CSV and JSON evidence). A join cross-check says whether Event Viewer's and the audit's `dsregcmd /status`
+  reads agree. Per-command admin awareness and the coverage table come from the guest modules.
+- New component `components/EventViewer-Intune.ps1` (options, step count, collection, cross-check, SECTION 19
+  lines, rule 13). It is embedded in all three editions and does nothing without the guest modules, so the
+  Main and Compat output is unchanged.
+- `tools/check-editions.mjs` also proves that the Intune edition is the Main payload plus only the allowed guest
+  components (same launcher block, `EVD_EDITION=Intune-Beta`, no function defined twice).
+  `tools/check-intune-modules.mjs`, `tests/Test-IntuneEdition.ps1`, the Intune edition in the end-to-end,
+  double-click and component checks, and the workflow also runs on the `beta` branch.
+- README: Intune edition section, switches, output, build and checks; the Sources list now includes the
+  Intune MDM Diagnostic's sources.
+
+### Changed
+- Version 2.15.0 for all editions (the shared logic did not change; the edition banner and the AI report only
+  differ in the Intune edition).
+
+### Added (earlier, from the former Unreleased list)
 - Only PowerShell and Windows Terminal published by Microsoft are used: a valid Microsoft Authenticode
   signature, or for Store apps the package with publisher id `8wekyb3d8bbwe`; anything else is ignored with a
   warning. Windows Terminal from the Microsoft Store is found (alias, `where.exe`, package folder).

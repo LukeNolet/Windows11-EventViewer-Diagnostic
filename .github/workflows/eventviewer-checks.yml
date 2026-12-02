@@ -4,7 +4,7 @@ name: Event Viewer checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, beta]
   workflow_dispatch:
 
 permissions:
@@ -19,8 +19,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Main and Compat payloads are identical
+      - name: Main and Compat payloads are identical, Intune edition = Main + guest modules
         run: node tools/check-editions.mjs
+      - name: Intune edition components match components/ and modules/
+        run: node tools/sync-components.mjs --check Invoke-EventViewerDiagnostics-Intune.cmd
+      - name: Check out the Intune MDM Diagnostic repository (private; needs the INTUNE_REPO_READ_TOKEN secret)
+        if: env.INTUNE_TOKEN != ''
+        env:
+          INTUNE_TOKEN: ${{ secrets.INTUNE_REPO_READ_TOKEN }}
+        uses: actions/checkout@v4
+        with:
+          repository: LukeNolet/windows11-intune-mdm-diagnostic
+          path: .guest-intune
+          token: ${{ secrets.INTUNE_REPO_READ_TOKEN }}
+      - name: Intune modules match the guest repository
+        if: hashFiles('.guest-intune/components/IntuneMdm-Core.ps1') != ''
+        run: node tools/check-intune-modules.mjs .guest-intune
+      - name: Intune modules drift check skipped (no INTUNE_REPO_READ_TOKEN secret)
+        if: hashFiles('.guest-intune/components/IntuneMdm-Core.ps1') == ''
+        run: echo "::warning::The Intune repository is private and the INTUNE_REPO_READ_TOKEN secret is not set, so modules/intune/ was not compared with it. Run node tools/check-intune-modules.mjs <checkout> locally."
       - name: Install web viewer dependencies
         run: npm install --no-audit --no-fund
       - name: Type check
@@ -32,6 +49,9 @@ jobs:
       - name: Payload tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./tests/Test-EventViewerPayload.ps1
+      - name: Intune edition tests (PowerShell 7 on Linux)
+        shell: pwsh
+        run: ./tests/Test-IntuneEdition.ps1
 
   payload-windows:
     name: Payload tests on Windows
@@ -41,6 +61,14 @@ jobs:
       - name: Windows PowerShell 5.1
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-EventViewerPayload.ps1
+      - name: Intune edition tests, Windows PowerShell 5.1
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-IntuneEdition.ps1
+      - name: Intune edition tests, PowerShell 7
+        if: always()
+        shell: cmd
+        run: pwsh.exe -NoProfile -ExecutionPolicy Bypass -File tests\Test-IntuneEdition.ps1
       - name: PowerShell 7
         if: always()
         shell: cmd
@@ -56,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        edition: [Invoke-EventViewerDiagnostics.cmd, Invoke-EventViewerDiagnostics-Compat.cmd]
+        edition: [Invoke-EventViewerDiagnostics.cmd, Invoke-EventViewerDiagnostics-Compat.cmd, Invoke-EventViewerDiagnostics-Intune.cmd]
         engine: ['', '/ForcePS5']
         level: ['/Level1', '/Level3']
     steps:
@@ -70,6 +98,12 @@ jobs:
           echo Exit code %RC%
           findstr /C:"Diagnostic run complete." run.log >nul || exit /b 1
           findstr /C:"[ERROR]" run.log && exit /b 1
+          if "${{ matrix.edition }}"=="Invoke-EventViewerDiagnostics-Intune.cmd" (
+            findstr /C:"Intune / MDM audit:" run.log >nul || exit /b 1
+            findstr /S /C:"[SECTION 19:" "%GITHUB_WORKSPACE%\AI_Noteworthy_Events_Report_*.txt" >nul || exit /b 1
+          ) else (
+            findstr /S /C:"[SECTION 19:" "%GITHUB_WORKSPACE%\AI_Noteworthy_Events_Report_*.txt" >nul && exit /b 1
+          )
           exit /b 0
 
   double-click-launch:

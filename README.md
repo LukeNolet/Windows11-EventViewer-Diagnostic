@@ -2,8 +2,9 @@
 
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
+![Intune edition](https://img.shields.io/badge/Intune%20edition-beta-F2711C?logo=microsoft)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.14.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.15.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -26,13 +27,15 @@ read-only).
 
 ## Which file do I run?
 
-Both files sit in the repository root and run the same PowerShell code. Only the label
-and the edition advisory differ, and a check on every pull request keeps the two in step.
+All files sit in the repository root and run the same Event Viewer PowerShell code. In Main and
+Compat only the label and the edition advisory differ, and a check on every pull request keeps the
+two in step.
 
 | File | Intended for |
 | --- | --- |
 | [`Invoke-EventViewerDiagnostics.cmd`](Invoke-EventViewerDiagnostics.cmd) (Main) | Windows 11 25H2 and newer (build 26200 and later) |
 | [`Invoke-EventViewerDiagnostics-Compat.cmd`](Invoke-EventViewerDiagnostics-Compat.cmd) (Compat) | Windows 11 24H2 and older, Windows 10, Windows Server 2016-2025 including Server Core |
+| [`Invoke-EventViewerDiagnostics-Intune.cmd`](Invoke-EventViewerDiagnostics-Intune.cmd) (Intune edition, **beta**) | Any supported build. The same Event Viewer triage plus a read-only [Intune / MDM enrollment audit](#intune--mdm-audit-intune-edition-beta); the right file when the PC is, or should be, managed by Microsoft Intune. Larger file (it also carries the Intune MDM Diagnostic modules) |
 
 Running the other edition is safe: it prints an advisory and carries on, because every
 fallback (Server Core, Reliability Monitor on Server, older ZIP support) is detected at
@@ -83,6 +86,8 @@ still working. There is no progress bar at the top of the window.
 | `/AllowScroll` | Keep normal scrollback during the run |
 | `/SkipLocalAi` | Do not collect the local AI evidence (see [Local AI stack](#local-ai-stack-optional)) |
 | `/IncludeDockerLogs` | Also read the logs of Docker containers that have "ollama" in their name or image (can contain prompts) |
+| `/SkipIntune` | Intune edition only: do not run the Intune / MDM audit (see [Intune / MDM audit](#intune--mdm-audit-intune-edition-beta)) |
+| `/SkipIntuneNetwork` | Intune edition only: run the Intune audit without its outbound network tests (DNS, TCP, TLS and HTTP checks of the Intune, Entra and Autopilot endpoints) |
 | `/?` | Show help |
 
 Switches accept `/` or `-`. Two numbers have no switch (the launcher only takes on/off
@@ -253,6 +258,65 @@ if the PC has them: `Microsoft-Windows-Hyper-V-Compute-Admin`, `-Compute-Operati
 `-Worker-Admin`, `-VID-Admin`, `-VmSwitch-Operational`, `-Hypervisor-Operational`,
 `Microsoft-Windows-DxgKrnl-Admin`, `-Operational` and `Microsoft-Windows-LxssManager/Operational`.
 The manifest shows `Skipped-NotPresent` for the ones that do not exist.
+
+## Intune / MDM audit (Intune edition, beta)
+
+`Invoke-EventViewerDiagnostics-Intune.cmd` runs everything the other editions run and then, in export
+modes 1 and 2, a **read-only** audit of Microsoft Intune / MDM enrollment. The audit is the
+[Intune MDM Diagnostic](https://github.com/LukeNolet/windows11-intune-mdm-diagnostic) tool's own
+`Invoke-ImdChecks` entry, embedded unchanged (`modules/intune/`), so the findings are the same as that
+tool's `Audit` mode. Nothing is enrolled, repaired, restarted or changed: the repair, Graph, baseline,
+CAB and sanitized-ZIP features of the standalone Intune tool are **not** in this edition (use that
+tool for them). Mode 3 (console only) never runs it; `/SkipIntune` turns it off.
+
+What the audit reads (each part says in the coverage table whether it ran in full or partly):
+
+| Area | What it looks at | Needs |
+| --- | --- | --- |
+| A Inventory | Hardware, Windows, TPM, BitLocker, Secure Boot, time source, local administrators, pending restart | Administrator for TPM and BitLocker detail |
+| B Entra | `dsregcmd /status`: join type, `DeviceAuthStatus`, MDM URL | the user's own context for PRT and Windows Hello fields |
+| C-F MDM | Enrollment registry keys, certificates and private keys, `EnterpriseMgmt` scheduled tasks, services | Administrator |
+| G Events | Enrollment, MDM, Entra, Autopilot and Intune Management Extension event logs (recency-labelled) | Administrator for some channels |
+| H-I Autopilot | Autopilot and Enrollment Status Page state, Company Portal | user for Company Portal |
+| J Network | DNS, TCP, TLS and HTTP checks of the Intune, Entra and Autopilot endpoints (skipped with `/SkipIntuneNetwork`) | none |
+| K Components | Windows component integrity (read-only DISM and SFC checks) | Administrator |
+| M Extended | Windows edition, MDM policy areas, Intune Management Extension apps and scripts, co-management, Group Policy, Defender and Firewall | Administrator for parts |
+| Domain | Domain controller, secure channel, SYSVOL, time, Kerberos; only on a domain-joined PC | Administrator for parts |
+
+Every step records its status (Complete, Partial, Skipped, Failed) and the reason in
+`CollectionCoverage.csv` and in the coverage table of `Summary.txt`, so a missing admin right or user
+context shows as "not checked", never as healthy. The run needs Administrator rights like the rest of
+the tool; the audit degrades per command when a right or a command is missing.
+
+What you get:
+
+| Where | Content |
+| --- | --- |
+| Console | One `[OK]` / `[WARN]` line after the numbered steps (the guest's own phase lines also appear) |
+| `AI_Noteworthy_Events_Report` **SECTION 19** | Overall status, the join cross-check, the key facts, the coverage table and the findings, with GUIDs and e-mail names masked like SECTION 17. Also a line in the scorecard (`Intune / MDM`) |
+| Instruction rule 13 | Tells the AI assistant that this is an audit (never "should be enrolled"), to treat partial rows as "not checked", to report a join cross-check difference as unconfirmed, and never to suggest deleting enrollments, `dsregcmd /leave` or resetting the PC |
+| `companion\intune\` (mode 1 only) | `Summary.txt`, `FinalReport.html`, `AI_Report.txt` (the Intune tool's own sanitized report), `Findings.json`, `SystemInventory.json`, `EntraStatus.txt`, `CollectionCoverage.csv`, `EnrollmentRegistry.csv`, `CertificateInventory.csv`, `ScheduledTasks.csv`, `ServiceStatus.csv`, `EnrollmentEvents.csv`, `ExtendedInventory.json`, `IntuneWin32Apps.csv`, `NetworkDiagnostics.json`, `DomainDiagnostics.json` (domain-joined PCs), `RemediationPlan.txt` (when the audit proposes steps), `RemediationActions.log` ("No change was made"), `BeforeAndAfter.json` |
+
+Mode 2 writes no `companion\intune\` files; SECTION 19 still holds the summary. Except for
+`AI_Report.txt`, the files in `companion\intune\` are **not** sanitized: they hold tenant, device and
+user identifiers, certificate thumbprints and the enrollment registry, like the join files in
+`companion\`. Treat the ZIP as confidential, or paste only `AI_Report.txt` / the report into a chat.
+
+**Join cross-check.** Event Viewer (SECTION 17) and the Intune audit each read `dsregcmd /status` (a few
+minutes apart). SECTION 19 says whether both reads give the same join type (`HybridJoined`,
+`EntraJoined`, `DomainJoined`, `Workgroup`); a difference is reported as "unconfirmed", because the join
+state changed during the run or one read failed. The two reads are kept separate on purpose in this beta; moving
+Event Viewer's join section onto the shared `Toolkit-Dsregcmd` is planned (see
+[`ARCHITECTURE.md`](https://github.com/LukeNolet/Powershell-sub-components-/blob/main/docs/ARCHITECTURE.md)
+in the shared repository, "What Intune needs before Event Viewer can host it").
+
+The audit does not change the exit codes: a finished run is still `0`; the audit result is in SECTION 19
+and the console. Its own log lines go to the same `logs\` folder as the rest of the run.
+
+**Beta.** This edition lives on the `beta` branch. It runs the same code path as the standalone Intune
+tool, but the combination has not yet been run on an enrolled PC; the end-to-end CI run uses an
+unmanaged Windows runner (the audit reports a workgroup / not-enrolled PC there). Report findings that
+look wrong with the SECTION 19 text.
 
 ## Update and change timeline
 
@@ -488,7 +552,7 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 
 | File | Content |
 | --- | --- |
-| `AI_Noteworthy_Events_Report.txt` | The report (SECTION 0-18) with instructions for an AI assistant at the top |
+| `AI_Noteworthy_Events_Report.txt` | The report (SECTION 0-18; SECTION 19 in the Intune edition) with instructions for an AI assistant at the top |
 | `priority_event_triage.csv` | Every rated event |
 | `top_error_providers.csv` | Top error providers per log |
 | `evtx\*.evtx`, `evtx\LocaleMetaData\` | Portable copies of 7 logs, plus the optional Hyper-V, DxgKrnl and WSL logs on a PC with NVIDIA, WSL or Docker (`wevtutil epl` and `wevtutil al`) |
@@ -507,6 +571,7 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 | `companion\device_join_status.txt` | Join verdict and the full output of `dsregcmd /status`, `w32tm /query /status` and, on domain-joined PCs, `nltest /dsgetdc`, `nltest /sc_query` and `gpresult /r /scope:computer` |
 | `companion\mdm_enrollments.csv` | MDM enrollments (`EnrollmentId`, `ProviderID`, `UPN`, `EnrollmentType`, `EnrollmentState`, `DiscoveryUrl`) |
 | `companion\local_ai\*.txt` | Local AI stack snapshots (see [Local AI stack](#local-ai-stack-optional)); only the ones that apply to this PC |
+| `companion\intune\*` | Intune edition only: the Intune / MDM audit files (see [Intune / MDM audit](#intune--mdm-audit-intune-edition-beta)) |
 | `companion\device_join_events.csv` | Critical and Error events from the Group Policy, AAD, User Device Registration and DeviceManagement logs |
 
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
@@ -614,11 +679,24 @@ The copies live in [`components/shared/`](components/shared/) and are pasted int
 `.cmd` files between `# >>> COMPONENT components/shared/<name>.ps1` and
 `# <<< COMPONENT ...` lines by `node tools/sync-components.mjs`. The tool's own code is in
 `components/EventViewer-*.ps1` (Host, Events, Triage, Changes, EvtxExport, Companion, Join,
-Recency, LocalAi, AiReport, Archive, Entry), embedded the same way, so the two editions share one copy and
+Recency, LocalAi, Intune, AiReport, Archive, Entry), embedded the same way, so the editions share one copy and
 all functions carry the `Evd` prefix (`functionPrefix` in `toolkit.json`). `EventViewer-Entry.ps1` has
 `Test-EvdDependencies`, the host entry `Invoke-EvdChecks` (dependency check, event triage and
 device join state, no prompts or exports, returns `Tool`, `ExitCode`, `Result`, `Triage`, `Join`,
-`Notes`) and `Invoke-EvdTool`, the standalone run. Shared code is changed in
+`Notes`) and `Invoke-EvdTool`, the standalone run. `EventViewer-Intune.ps1` is the glue to the Intune
+MDM Diagnostic modules: it is embedded in every edition but does nothing unless the modules are there
+(`Test-EvdIntuneHosted`), so Main and Compat output is unchanged.
+
+The **Intune edition** is the Main payload plus guest blocks: the shared components only the Intune
+modules need (`components/shared/`, verbatim from the shared repository, drift-checked like the others)
+and the Intune MDM Diagnostic modules, verbatim copies of that repository's `components/IntuneMdm-*.ps1`
+(except `IntuneMdm-Main.ps1`, its standalone session) in [`modules/intune/`](modules/intune/). They are
+outside `components/` on purpose: `verify-toolkit.mjs` would otherwise require the `Evd` prefix on
+them, and it does not yet know "guest" modules; the host-module support described in the shared
+repository's architecture notes (`moduleSources` in `toolkit.json`) is the planned replacement. Until
+then `tools/check-editions.mjs` and `tools/check-intune-modules.mjs` carry the same guarantees (see
+Checks). The host calls only the guest's `Invoke-ImdChecks` and `Write-ImdOutputs`, never its session.
+Shared code is changed in
 the shared repository first, copied into `components/shared/`, then synced; never edit
 the pasted copy inside a `.cmd` file.
 
@@ -633,15 +711,25 @@ Every pull request runs:
 - `node tools/verify-toolkit.mjs`: ASCII, CRLF line endings, launcher block, versions.
 - `node tools/sync-components.mjs --check`: the copies pasted into both `.cmd` files
   match `components/shared/`.
-- `node tools/check-editions.mjs`: the Main and Compat payloads are identical.
+- `node tools/check-editions.mjs`: the Main and Compat payloads are identical; the Intune edition is the
+  Main payload plus only the allowed guest components, has the same launcher block and the right
+  `EVD_EDITION`, and defines no function twice.
+- `node tools/sync-components.mjs --check Invoke-EventViewerDiagnostics-Intune.cmd`: the Intune edition's
+  embedded copies match `components/` and `modules/intune/`.
+- `node tools/check-intune-modules.mjs <checkout of windows11-intune-mdm-diagnostic>`: `modules/intune/` is
+  byte-identical to that repository's modules and every shared component it embeds is embedded here
+  (the repository is private: the CI step runs when the `INTUNE_REPO_READ_TOKEN` secret is set).
+- `tests/Test-IntuneEdition.ps1`: the Intune edition's glue (options, step count against the module,
+  join cross-check, SECTION 19 text, rule 13), on Windows PowerShell 5.1, PowerShell 7 and PowerShell 7 on Linux.
 - `tests/Test-EventViewerPayload.ps1`: update classification, change correlation, a
   full report built from sample data, the console scorecard, crash dumps inside and
   outside the window, the BitLocker summary line and the CSV byte order mark, on Windows PowerShell 5.1 (64-bit and 32-bit),
   PowerShell 7 on Windows and PowerShell 7 on Linux.
 - `tools/Test-ToolkitLaunchers.ps1`: `/?` help and payload parsing on Windows.
-- Full runs on Windows: both editions run end to end with `/NonInteractive /NoWT`
+- Full runs on Windows: all three editions run end to end with `/NonInteractive /NoWT`
   under PowerShell 7 and `/ForcePS5`, at `/Level1` and `/Level3`, and must print
-  "Diagnostic run complete." with no `[ERROR]` line.
+  "Diagnostic run complete." with no `[ERROR]` line; the Intune edition's report must contain
+  SECTION 19 and the other two must not.
 - `tests/Test-InteractiveLaunch.ps1`: both editions launched the way a double-click
   launches them (Windows Terminal handoff through a stand-in `wt.exe`, a folder with
   spaces, a `name (1).cmd` file name). The transcript must show a finished run, no
@@ -707,6 +795,71 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Maximum tolerance for computer clock synchronization](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/maximum-tolerance-for-computer-clock-synchronization) - Microsoft Learn: the Kerberos clock tolerance is 5 minutes by default.
 - [Diagnose MDM enrollment failures](https://learn.microsoft.com/en-us/windows/client-management/mdm-diagnose-enrollment) - Microsoft Learn: the `HKLM\SOFTWARE\Microsoft\Enrollments` key and the DeviceManagement-Enterprise-Diagnostics-Provider Admin log.
 - [RegistryKey.OpenBaseKey(RegistryHive, RegistryView) Method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.openbasekey) - Microsoft Learn: opening the registry with an explicit view (`Get-ToolkitRegistryItem`).
+- [Windows Autopilot known issues](https://learn.microsoft.com/en-us/autopilot/known-issues) - Microsoft Learn: Autopilot and Enrollment Status Page error codes (TPM attestation, hybrid join) used for the administrator versus device split in the AI report.
+- [Windows Autopilot troubleshooting FAQ](https://learn.microsoft.com/en-us/autopilot/troubleshooting-faq) - Microsoft Learn: Autopilot event IDs and the `MdmDiagnosticsTool.exe -area Autopilot;TPM` collection.
+- [Windows user is not authorized to enroll in Intune](https://learn.microsoft.com/en-us/troubleshoot/mem/intune/device-enrollment/windows-user-cannot-enroll) - Microsoft Learn: device limit, platform restriction, Windows Home and Entra join setting causes.
+- [Windows failed to apply the MDM Policy settings error](https://learn.microsoft.com/en-us/troubleshoot/mem/intune/device-enrollment/windows-failed-to-apply-mdm-policy) - Microsoft Learn: the expected gpupdate message on hybrid joined enrolled PCs.
+- [Collect MDM logs](https://learn.microsoft.com/en-us/windows/client-management/mdm-collect-logs) - Microsoft Learn: `MdmDiagnosticsTool.exe` areas and the files in the CAB.
+- [MDM registration error values](https://learn.microsoft.com/en-us/windows/win32/mdmreg/mdm-registration-constants) - Microsoft Learn: the `MENROLL_E_...` codes, including `0x80180024`.
+- [Troubleshooting Windows device enrollment errors in Intune](https://learn.microsoft.com/en-us/troubleshoot/mem/intune/device-enrollment/troubleshoot-windows-enrollment-errors) - Microsoft Learn: licensing, MDM user scope, device limit and enrollment restriction causes, `0x80180026`, `0x80180014`.
+- [Troubleshooting Windows 10 Group Policy-based auto-enrollment in Intune](https://learn.microsoft.com/en-us/troubleshoot/mem/intune/device-enrollment/troubleshoot-windows-auto-enrollment) - Microsoft Learn: `0x8018002B`, the auto-enrollment task and its prerequisites.
+- [Troubleshooting the Enrollment Status Page](https://learn.microsoft.com/en-us/troubleshoot/mem/intune/device-enrollment/understand-troubleshoot-esp) - Microsoft Learn: `mdmdiagnosticstool -area Autopilot -cab`, `FirstSync`, `EnrollmentStatusTracking` states and `ESPTrackingInfo`.
+- [Enroll a Windows device automatically using Group Policy](https://learn.microsoft.com/en-us/windows/client-management/enroll-a-windows-10-device-automatically-using-group-policy) - Microsoft Learn: the auto-enrollment task name under `EnterpriseMgmt` and the Group Policy setting.
+- [Troubleshoot primary refresh token issues on Windows devices](https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-primary-refresh-token) - Microsoft Learn: `AzureAdPrt` and its diagnostic fields.
+- [Troubleshoot Microsoft Entra hybrid joined devices](https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-hybrid-join-windows-current) - Microsoft Learn: hybrid join diagnostic tests, User Device Registration events and `0x801C...` codes.
+- [Network endpoints for Microsoft Intune](https://learn.microsoft.com/en-us/intune/fundamentals/endpoints) - Microsoft Learn: Intune and Entra host names, and that TLS inspection is not supported for `*.manage.microsoft.com`.
+- [Windows Autopilot requirements](https://learn.microsoft.com/en-us/autopilot/requirements) - Microsoft Learn: Autopilot endpoints, time sync and connectivity test host.
+- [managedDevice resource type](https://learn.microsoft.com/en-us/graph/api/resources/intune-devices-manageddevice?view=graph-rest-1.0) - Microsoft Learn: Intune record properties used in Graph mode.
+- [List managedDevices](https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list?view=graph-rest-1.0) - Microsoft Learn: the managed device query and its permission.
+- [windowsAutopilotDeviceIdentity resource type](https://learn.microsoft.com/en-us/graph/api/resources/intune-enrollment-windowsautopilotdeviceidentity?view=graph-rest-1.0) - Microsoft Learn: Autopilot record properties.
+- [List windowsAutopilotDeviceIdentities](https://learn.microsoft.com/en-us/graph/api/intune-enrollment-windowsautopilotdeviceidentity-list?view=graph-rest-1.0) - Microsoft Learn: the Autopilot query and its permission.
+- [device resource type](https://learn.microsoft.com/en-us/graph/api/resources/device?view=graph-rest-1.0) - Microsoft Learn: Entra device properties (`id` versus `deviceId`, `accountEnabled`, `trustType`).
+- [List devices](https://learn.microsoft.com/en-us/graph/api/device-list?view=graph-rest-1.0) - Microsoft Learn: the `deviceId eq` filter and its permission.
+- [List licenseDetails](https://learn.microsoft.com/en-us/graph/api/user-list-licensedetails?view=graph-rest-1.0) - Microsoft Learn: the user's service plans and their provisioning status.
+- [deviceEnrollmentPlatformRestrictionsConfiguration resource type](https://learn.microsoft.com/en-us/graph/api/resources/intune-onboarding-deviceenrollmentplatformrestrictionsconfiguration?view=graph-rest-1.0) - Microsoft Learn: Windows platform and personal device restrictions.
+- [Microsoft Graph throttling guidance](https://learn.microsoft.com/en-us/graph/throttling) - Microsoft Learn: 429 responses, `Retry-After` and back-off.
+- [Connect-MgGraph](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.authentication/connect-mggraph?view=graph-powershell-1.0) - Microsoft Learn: `-TenantId`, `-Scopes`, `-ContextScope Process`, `-NoWelcome`.
+- [Get-MgContext](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.authentication/get-mgcontext?view=graph-powershell-1.0) - Microsoft Learn: the connected tenant check.
+- [Invoke-MgGraphRequest](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.authentication/invoke-mggraphrequest?view=graph-powershell-1.0) - Microsoft Learn: the read-only Graph requests.
+- [Device actions](https://learn.microsoft.com/en-us/intune/device-management/actions/) - Microsoft Learn: Wipe, Autopilot Reset, Retire and Sync in the Stage 5 list.
+- [Device action: Fresh Start](https://learn.microsoft.com/en-us/intune/device-management/actions/fresh-start) - Microsoft Learn: what Fresh Start keeps and removes.
+- [Intune Management Extension for Windows](https://learn.microsoft.com/en-us/intune/device-management/tools/management-extension-windows) - Microsoft Learn: the `IntuneManagementExtension` service and its logs.
+- [Sync enrolled device for Windows](https://learn.microsoft.com/en-us/intune/user-help/device-actions/sync-device-windows) - Microsoft Learn: the manual sync steps in Stage 1.
+- [Reset-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/reset-appxpackage?view=windowsserver2025-ps) - Microsoft Learn: the Company Portal reset in Stage 2.
+- [Reset or Repair MSIX apps](https://learn.microsoft.com/en-us/windows/msix/desktop/managing-your-msix-reset-and-repair) - Microsoft Learn: Repair keeps app data, Reset deletes it.
+- [Get-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/get-appxpackage?view=windowsserver2025-ps) - Microsoft Learn: Company Portal per-user state.
+- [Get-AppxProvisionedPackage](https://learn.microsoft.com/en-us/powershell/module/dism/get-appxprovisionedpackage?view=windowsserver2025-ps) - Microsoft Learn: Company Portal provisioned for new users.
+- [Start-ScheduledTask](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/start-scheduledtask?view=windowsserver2025-ps) - Microsoft Learn: running the existing auto-enrollment task in Stage 4.
+- [Get-ScheduledTaskInfo](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/get-scheduledtaskinfo?view=windowsserver2025-ps) - Microsoft Learn: last run time and last task result.
+- [System Error Codes (0-499)](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-) - Microsoft Learn: `0x80070002`, `0x80070003`, `0x80070005`.
+- [2.3.1 NTSTATUS Values](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55) - Microsoft Learn: `0xC0000005` `STATUS_ACCESS_VIOLATION`.
+- [Service Trigger Events](https://learn.microsoft.com/en-us/windows/win32/services/service-trigger-events) - Microsoft Learn: trigger-start services and `sc qtriggerinfo`.
+- [netsh winhttp](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh-winhttp) - Microsoft Learn: reading the WinHTTP proxy.
+- [shutdown](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown) - Microsoft Learn: `/r /t /c` and `/a`.
+- [expand](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/expand) - Microsoft Learn: expanding the MDM CAB.
+- [klist](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist) - Microsoft Learn: Kerberos ticket listing, and `-li` (logon ID; the documented example is `klist -li 0x3e7`) for the computer's own tickets in `Toolkit-DomainHealth`.
+- [Nltest](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc731935) - Microsoft Learn: `/dsgetdc`, `/dsgetsite` and `/sc_query` (read-only) versus `/sc_reset` and `/sc_verify`.
+- [Troubleshoot co-management workloads](https://learn.microsoft.com/en-us/troubleshoot/mem/intune/comanage-configmgr/troubleshoot-co-management-workloads) - Microsoft Learn: `CoManagementHandler.log`.
+- [RSACertificateExtensions.GetRSAPrivateKey(X509Certificate2) Method](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.rsacertificateextensions.getrsaprivatekey?view=net-10.0) - Microsoft Learn: private key access test (null when there is no key).
+- [X509Chain Class](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509chain?view=net-9.0) - Microsoft Learn: certificate chain and revocation check.
+- [Get-AuthenticodeSignature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-7.6) - Microsoft Learn: management binary signatures.
+- [Troubleshoot domain controller location issues in Windows](https://learn.microsoft.com/en-US/troubleshoot/windows-server/identity/how-domain-controllers-are-located) - Microsoft Learn: a client finds its domain controller through DNS SRV records; the DC locator SRV lookup in `Toolkit-DomainHealth.ps1`.
+- [Resolve-DnsName](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname?view=windowsserver2025-ps) - Microsoft Learn: `-Type SRV`, used for `_ldap._tcp.dc._msdcs.<domain>` in `Toolkit-DomainHealth.ps1`.
+- [Service overview and network port requirements for Windows](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements) - Microsoft Learn: the Active Directory ports (DNS 53, Kerberos 88, RPC 135, LDAP 389, SMB 445, Global Catalog 3268) tested in `Toolkit-DomainHealth.ps1`.
+- [Applying Group Policy troubleshooting guidance](https://learn.microsoft.com/en-us/troubleshoot/windows-server/group-policy/applying-group-policy-troubleshooting-guidance) - Microsoft Learn: the `Microsoft-Windows-GroupPolicy/Operational` log and SYSVOL access, read by `Toolkit-DomainHealth.ps1`.
+- [Microsoft Entra joined devices](https://learn.microsoft.com/en-us/entra/identity/devices/concept-directory-join) - Microsoft Learn: Entra join works on every Windows 10 and 11 edition except Home; the EntraJoined profile and the Home check in `Toolkit-WindowsEdition.ps1`.
+- [Microsoft Entra hybrid joined devices](https://learn.microsoft.com/en-us/entra/identity/devices/concept-hybrid-join) - Microsoft Learn: joined to on-premises Active Directory and registered with Entra ID; the Hybrid profile in `Toolkit-EntraJoinState.ps1`.
+- [Microsoft Entra registered devices](https://learn.microsoft.com/en-us/entra/identity/devices/concept-device-registration) - Microsoft Learn: registered (Workplace joined) work or school accounts, read by `Get-ToolkitWorkAccounts`.
+- [SoftwareLicensingProduct class](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/sppwmi/softwarelicensingproduct) - Microsoft Learn: `LicenseStatus` values 0 to 6 in `Toolkit-WindowsEdition.ps1`.
+- [Policy CSP - ControlPolicyConflict](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-controlpolicyconflict) - Microsoft Learn: `MDMWinsOverGP`, reported by `Toolkit-MdmPolicyState.ps1`.
+- [Mobile device enrollment](https://learn.microsoft.com/en-us/windows/client-management/mobile-device-enrollment) - Microsoft Learn: the Disable MDM Enrollment policy and its `DisableRegistration` value, read by `Toolkit-MdmPolicyState.ps1`.
+- [EnterpriseDesktopAppManagement CSP](https://learn.microsoft.com/en-us/windows/client-management/mdm/enterprisedesktopappmanagement-csp) - Microsoft Learn: MSI apps under `MSI/{ProductID}` with `Status` and `LastError`, read by `Get-ToolkitMsiLobState`.
+- [Troubleshoot Win32 App Issues](https://learn.microsoft.com/en-us/intune/app-management/deployment/troubleshoot-win32) - Microsoft Learn: the Intune Management Extension log folder and `IntuneManagementExtension.log` / `AppWorkload.log`, read by `Get-ToolkitIntuneExtensionState`.
+- [Intune Management Extension for Windows](https://learn.microsoft.com/en-us/intune/device-management/tools/management-extension-windows) - Microsoft Learn: the extension runs Win32 apps and PowerShell scripts and logs to `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`.
+- [How to monitor co-management in Configuration Manager](https://learn.microsoft.com/en-us/intune/configmgr/comanage/how-to-monitor) - Microsoft Learn: `ComanagementHandler.log` on the client, checked by `Toolkit-CoManagement.ps1`.
+- [Using PowerShell scripting with the WMI Bridge Provider](https://learn.microsoft.com/en-us/windows/client-management/using-powershell-scripting-with-the-wmi-bridge-provider) - Microsoft Learn: namespace `root\cimv2\mdm\dmmap`, which must be read as local system; `Toolkit-MdmWmiBridge.ps1`.
+- [Get-MpComputerStatus](https://learn.microsoft.com/en-us/powershell/module/defender/get-mpcomputerstatus?view=windowsserver2025-ps) - Microsoft Learn: antimalware status (real-time protection, signatures) in `Toolkit-DefenderFirewall.ps1`.
+- [Get-NetFirewallProfile](https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallprofile?view=windowsserver2025-ps) - Microsoft Learn: the Domain, Private and Public firewall profiles in `Toolkit-DefenderFirewall.ps1`.
 
 ## License
 

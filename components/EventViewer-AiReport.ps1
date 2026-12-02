@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-AiReport
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : The 19-section AI diagnostic report and the end-of-run summary.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -393,6 +393,9 @@ report (full values only in the companion files). Never ask the user to post the
     }
     [void]$aiSb.AppendLine('  Uptime / power   : ' + $HostInfo.UptimeHours + 'h since last boot | FastStartup=' + $SystemProfile.FastStartup + ' | PowerPlan=' + $SystemProfile.PowerPlan + ' | PendingReboot=' + $SystemProfile.PendingReboot)
     [void]$aiSb.AppendLine('  Device join      : ' + $(if ($null -ne $JoinInfo -and $null -ne $JoinInfo.Verdict) { $JoinInfo.Verdict.Line + ' (SECTION 17)' } else { 'not collected' }))
+    if (Test-EvdIntuneHosted) {
+        [void]$aiSb.AppendLine('  Intune / MDM     : ' + $(if ($null -ne $script:EvdIntune -and $script:EvdIntune.Ran) { [string]$script:EvdIntune.Result + ' (SECTION 19)' } elseif ($null -ne $script:EvdIntune) { 'audit did not run on this PC (SECTION 19)' } else { 'not collected' }))
+    }
     [void]$aiSb.AppendLine('  Linked changes   : ' + $(if ($null -ne $corr) { (Get-ToolkitItemCount $corr.Linked).ToString() + ' problem signature(s) started within 72h after an update or driver install (SECTION 11-E)' } else { 'not evaluated' }))
     $qIdx = 0
     foreach ($qs in @($suspects | Select-Object -First 3)) {
@@ -697,6 +700,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
 
 '@
     [void]$aiSb.Append(($aiInstructions -replace "`r?`n", [Environment]::NewLine))
+    $intuneRule = Get-EvdIntuneInstructionText
+    if (-not [string]::IsNullOrEmpty($intuneRule)) { [void]$aiSb.Append($intuneRule) }
     [void]$aiSb.AppendLine('')
 
     # SECTION 0
@@ -1243,6 +1248,17 @@ brief and evidence-based. Write for a technician who will act on your answer.
         [void]$aiSb.AppendLine('  (Could not be written: ' + $_.Exception.Message + ')')
     }
     [void]$aiSb.AppendLine('')
+    if (Test-EvdIntuneHosted) {
+        # SECTION 19: Intune / MDM enrollment audit (Intune edition only). Identifiers are masked like SECTION 17.
+        [void]$aiSb.AppendLine('[SECTION 19: INTUNE / MDM ENROLLMENT AUDIT | TIME-FILTERABLE: HYBRID (live state at ' + $collectedAtIso + ' + dated enrollment events) | Read-only]')
+        try {
+            $s19 = (@(Get-EvdIntuneReportLines -JoinInfo $JoinInfo) -join [Environment]::NewLine)
+            [void]$aiSb.AppendLine((Format-EvdMaskIdentifiers -Text $s19))
+        } catch {
+            [void]$aiSb.AppendLine('  (Could not be written: ' + $_.Exception.Message + ')')
+        }
+        [void]$aiSb.AppendLine('')
+    }
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('[BEFORE YOU ANSWER - CHECK EACH ONE]')
     [void]$aiSb.AppendLine('  [ ] Did I use only ONGOING / RECENT findings, and put old ones in the Ignore list?')

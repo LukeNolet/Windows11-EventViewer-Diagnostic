@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Compat - 24H2 & Older)
 :: File    : Invoke-EventViewerDiagnostics-Compat.cmd
-:: Version : 2.14.0
+:: Version : 2.15.0
 :: Target  : Windows 10 (1507-22H2), Windows 11 (21H2-24H2 & LTSC 2024),
 ::           Windows Server 2016-2025 Desktop Experience & Server Core
 ::           (OS Build <= 26100)
@@ -15,7 +15,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Compat, 24H2 and older"
-set "TOOL_VERSION=2.14.0"
+set "TOOL_VERSION=2.15.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (Compat <=24H2)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -4016,7 +4016,7 @@ function Format-ToolkitLocalAiText {
 # >>> COMPONENT components/EventViewer-Host.ps1
 # ============================================================================
 # Component : EventViewer-Host
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Run state, host environment, detailed system profile and the timed prompt.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4456,7 +4456,7 @@ function Read-EvdTimedChoiceCore {
 # >>> COMPONENT components/EventViewer-Events.ps1
 # ============================================================================
 # Component : EventViewer-Events
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Event rating, noise filter, error translations and safe Get-WinEvent helpers.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4834,7 +4834,7 @@ function Save-EvdTriageCsv {
 # >>> COMPONENT components/EventViewer-Triage.ps1
 # ============================================================================
 # Component : EventViewer-Triage
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Six-stage event triage engine (Invoke-EvdEventTriagePipeline).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5260,7 +5260,7 @@ function Invoke-EvdEventTriagePipeline {
 # >>> COMPONENT components/EventViewer-Changes.ps1
 # ============================================================================
 # Component : EventViewer-Changes
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Update, driver and program change list and the changed-since-it-stopped correlation.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5455,7 +5455,7 @@ function Get-EvdChangeCorrelation {
 # >>> COMPONENT components/EventViewer-EvtxExport.ps1
 # ============================================================================
 # Component : EventViewer-EvtxExport
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Portable .evtx exports (wevtutil epl, al, localemetadata).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5554,7 +5554,7 @@ function Export-EvdPortableEvtxLogs {
 # >>> COMPONENT components/EventViewer-LocalAi.ps1
 # ============================================================================
 # Component : EventViewer-LocalAi
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Optional local AI evidence (NVIDIA, WSL 2, Docker Desktop, Ollama):
 #             the options (switches and environment variables), the extra .evtx
@@ -5696,11 +5696,190 @@ function Get-EvdLocalAiReportLines {
     return @($out.ToArray())
 }
 # <<< COMPONENT components/EventViewer-LocalAi.ps1
+# >>> COMPONENT components/EventViewer-Intune.ps1
+# ============================================================================
+# Component : EventViewer-Intune
+# Version   : 2.15.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Glue between Event Viewer and the Intune MDM Diagnostic modules
+#             (modules/intune/IntuneMdm-*.ps1, embedded verbatim in the Intune
+#             edition only): the options, the read-only collection step that calls
+#             the guest's Invoke-ImdChecks, the join-state cross-check and the
+#             SECTION 19 lines of the AI report. Embedded unchanged into every
+#             launcher by tools/sync-components.mjs; without the guest modules
+#             every function here returns "not hosted" and the report is unchanged.
+# ============================================================================
+# ============================================================================
+# MODULE 7C: INTUNE / MDM ENROLLMENT AUDIT (INTUNE EDITION, READ-ONLY)
+# ============================================================================
+$script:EvdIntune = $null
+# Step-ImdActivity calls in IntuneMdm-Collection.ps1 for one audit run (phase J, network, is skipped
+# with /SkipIntuneNetwork). tests/Test-EventViewerPayload.ps1 checks this number against the module.
+$script:EvdIntuneStepCount = 10
+
+function Test-EvdIntuneHosted {
+    # True only in the Intune edition: the guest's host entry is embedded in this script.
+    return [bool](Get-Command -Name 'Invoke-ImdChecks' -CommandType Function -ErrorAction SilentlyContinue)
+}
+
+function Get-EvdIntuneOptions {
+    # Switches come from the launcher (/SkipIntune -> EVD_SKIP_INTUNE, /SkipIntuneNetwork ->
+    # EVD_INTUNE_SKIP_NETWORK). Hosted = the guest modules are embedded (Intune edition only).
+    param(
+        [Parameter(Mandatory = $false)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Notes
+    )
+    $hosted = Test-EvdIntuneHosted
+    return [pscustomobject]@{
+        Hosted      = $hosted
+        Skip        = ((-not $hosted) -or ($env:EVD_SKIP_INTUNE -eq '1'))
+        SkipNetwork = ($env:EVD_INTUNE_SKIP_NETWORK -eq '1')
+    }
+}
+
+function Get-EvdIntuneStepCount {
+    # Numbered steps the Intune audit adds to the run (0 when it is off).
+    param([Parameter(Mandatory = $true)]$Options)
+    if ($Options.Skip) { return 0 }
+    return $(if ($Options.SkipNetwork) { $script:EvdIntuneStepCount - 1 } else { $script:EvdIntuneStepCount })
+}
+
+function Get-EvdIntuneJoinCrossCheck {
+    # Event Viewer and the Intune modules each read dsregcmd /status (Evd Join module, shared
+    # Toolkit-Dsregcmd). One line says whether the two reads agree on the join type.
+    param(
+        [Parameter(Mandatory = $false)]$JoinInfo = $null,
+        [Parameter(Mandatory = $false)]$Run = $null
+    )
+    if ($null -eq $JoinInfo -or $null -eq $Run -or $null -eq (Get-ToolkitSafeProperty -InputObject $Run -PropertyName 'Entra' -DefaultValue $null)) {
+        return 'Join cross-check  : not possible (one of the two join reads is missing).'
+    }
+    $d = Get-ToolkitSafeProperty -InputObject $JoinInfo -PropertyName 'Dsreg' -DefaultValue $null
+    if ($null -eq $d -or -not [bool](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'Parsed' -DefaultValue $false)) {
+        return 'Join cross-check  : not possible (Event Viewer could not read dsregcmd /status).'
+    }
+    $a = [bool]$d.AzureAdJoined; $e = [bool]$d.EnterpriseJoined; $dm = [bool]$d.DomainJoined
+    $evdType = $(if ($a -and $dm) { 'HybridJoined' } elseif ($a) { 'EntraJoined' } elseif ($e -and $dm) { 'OnPremDrsJoined' } elseif ($dm) { 'DomainJoined' } else { 'Workgroup' })
+    $imdType = [string](Get-ToolkitSafeProperty -InputObject $Run.Entra -PropertyName 'JoinType' -DefaultValue 'Unknown')
+    if ($imdType -eq 'Unknown') { return 'Join cross-check  : not possible (the Intune audit could not read dsregcmd /status).' }
+    if ($evdType -eq $imdType) { return ('Join cross-check  : both reads say ' + $evdType + ' (agree).') }
+    return ('Join cross-check  : DIFFERENT. Event Viewer read ' + $evdType + ', the Intune audit read ' + $imdType + '. dsregcmd was run twice a few minutes apart: a join change during the run, or one read failed. Treat the join type as unconfirmed.')
+}
+
+function Invoke-EvdIntuneCollection {
+    # One block of numbered steps (the guest's own phases). OutDir '' = no files (export mode 2): the
+    # report section still gets the summary. Sets $script:EvdIntune; never throws, never ends the run.
+    param(
+        [Parameter(Mandatory = $true)]$Options,
+        [Parameter(Mandatory = $false)][string]$OutDir = '',
+        [Parameter(Mandatory = $false)][int]$LookbackHours = 336,
+        [switch]$AllTime,
+        [Parameter(Mandatory = $false)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Notes
+    )
+    $script:EvdIntune = $null
+    if ($Options.Skip) { return $null }
+    try {
+        # The guest's script-level settings (its launcher sets them): audit only, never a change.
+        $script:ImdToolName = 'Windows 11 Intune MDM Diagnostic (hosted by Event Viewer)'
+        $script:ImdToolVersion = '1.2.1'
+        $script:ImdWhatIf = $false
+        $script:ImdCmdlet = $null
+        # The guest numbers its own steps; continue after the host's last one.
+        $script:ImdStep = [int]$script:EvdStep
+        $days = [math]::Max(1, [int][math]::Ceiling($LookbackHours / 24.0))
+        if ($AllTime) { $days = 30 }
+        $res = Invoke-ImdChecks -LookbackDays $days -SkipNetwork ([bool]$Options.SkipNetwork)
+        $script:EvdStep = [math]::Max([int]$script:EvdStep, [int]$script:ImdStep)
+        $run = $res.Run
+        $files = @()
+        if ($null -ne $run -and -not [string]::IsNullOrWhiteSpace($OutDir)) {
+            [void](New-Item -ItemType Directory -Path $OutDir -Force)
+            $run.OutputDir = $OutDir
+            [void](Write-ImdOutputs -Run $run)
+            $files = @($run.Files)
+        }
+        $script:EvdIntune = [pscustomobject]@{ Ran = ($null -ne $run); Result = [string]$res.Result; ExitCode = [int]$res.ExitCode; Run = $run; Files = $files }
+        if ($null -eq $run) {
+            Write-Host '  - [WARN] Intune / MDM audit could not run on this PC (see the dependency lines above and the log).' -ForegroundColor Yellow
+            if ($null -ne $Notes) { $Notes.Add('Intune / MDM audit did not run: the Intune dependency check failed or the step stopped.') }
+        } else {
+            Write-Host ('  - [OK]   Intune / MDM audit: ' + [string]$res.Result + $(if ($OutDir) { ' (companion\intune: Summary.txt, FinalReport.html, AI_Report.txt and the CSV / JSON evidence)' } else { '' })) -ForegroundColor $(if ([int]$res.ExitCode -eq 0) { 'Green' } else { 'Yellow' })
+        }
+        Write-Host ''
+        return $script:EvdIntune
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('Intune / MDM audit failed: ' + $_.Exception.Message) }
+        Write-ToolkitError $_ 'Invoke-EvdIntuneCollection'
+        Write-Host '  - [WARN] Intune / MDM audit failed; see the log. The rest of the run is not affected.' -ForegroundColor Yellow
+        Write-Host ''
+        $script:EvdIntune = $null
+        return $null
+    }
+}
+
+function Get-EvdIntuneReportLines {
+    # Body of SECTION 19 (the header line is written by the report). Empty when the edition does not
+    # host the Intune modules, so the Main and Compat reports are unchanged.
+    param([Parameter(Mandatory = $false)]$JoinInfo = $null)
+    if (-not (Test-EvdIntuneHosted)) { return @() }
+    $out = New-Object System.Collections.Generic.List[string]
+    if ($null -eq $script:EvdIntune) {
+        $out.Add('Intune / MDM audit: not collected in this run (/SkipIntune, console-only export mode, or the step failed; see SECTION 16 notes).')
+        return @($out.ToArray())
+    }
+    if (-not $script:EvdIntune.Ran) {
+        $out.Add('Intune / MDM audit: did not run (its dependency check failed on this PC). Not checked: say "not checked", not "healthy".')
+        return @($out.ToArray())
+    }
+    $run = $script:EvdIntune.Run
+    $out.Add('Overall status    : ' + $script:EvdIntune.Result + ' (read-only audit; exit code ' + $script:EvdIntune.ExitCode + ')')
+    $out.Add((Get-EvdIntuneJoinCrossCheck -JoinInfo $JoinInfo -Run $run))
+    $out.Add('Files             : companion\intune\Summary.txt, FinalReport.html, AI_Report.txt (the Intune tool''s own sanitized report), Findings.json and the CSV evidence files (export mode 1 only).')
+    $out.Add('')
+    foreach ($l in @((Format-ImdSummaryText -Run $run) -split "`r?`n")) {
+        if ($l -match '^(Output|Started)\s+:') { continue }
+        if ($l -match '^Mode\s+:') { continue }
+        $out.Add($l)
+    }
+    return @($out.ToArray())
+}
+
+function Get-EvdIntuneInstructionText {
+    # Rule 13 of the AI report instructions; empty when the edition does not host the Intune modules.
+    if (-not (Test-EvdIntuneHosted)) { return '' }
+    $t = @'
+
+13. INTUNE / MDM ENROLLMENT (SECTION 19, Intune edition only)
+   - SECTION 19 is a read-only audit of Microsoft Intune / MDM enrollment, run from
+     an elevated administrator session. It answers "is this PC enrolled and
+     healthy", never "should it be". A PC with no Entra join, no MDM URL and no
+     enrollment is a normal personal or workgroup PC: report it as such. Never
+     suggest enrolling, joining or registering it, and never call missing
+     enrollment a fault unless the user says the PC is meant to be managed.
+   - Use the OVERALL STATUS and the findings list as the tool states them; do not
+     promote a finding to a root cause on your own. Findings marked historical,
+     not used for repair or old (recency rule 2) are context only.
+   - Rows in the coverage table that say partial, skipped or needs-admin /
+     needs-user were NOT checked: say "not checked", not "healthy". Entra user
+     state (AzureAdPrt, NgcSet) describes this elevated account, not the user who
+     reports the problem.
+   - If the join cross-check says DIFFERENT, report the join type as unconfirmed
+     and ask for dsregcmd /status again before any join, sign-in or policy advice.
+   - Fixes belong to the organisation's Intune / Entra administrators. Never
+     suggest deleting enrollments, removing the MDM account, dsregcmd /leave,
+     resetting the PC or editing the Enrollments registry keys. Repairs exist only
+     in the standalone Intune MDM Diagnostic tool (-Mode Repair, typed
+     confirmations), not in this report.
+   - The tool's own sanitized report is companion\intune\AI_Report.txt; use it for
+     the full phase-by-phase detail and its own instructions.
+'@
+    return ($t -replace "`r?`n", [Environment]::NewLine)
+}
+# <<< COMPONENT components/EventViewer-Intune.ps1
 
 # >>> COMPONENT components/EventViewer-Companion.ps1
 # ============================================================================
 # Component : EventViewer-Companion
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Companion diagnostics: storage, reliability, PnP, WinRE, Secure Boot, dumps, drivers, programs.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -6206,7 +6385,7 @@ function Export-EvdCompanionDiagnostics {
 # >>> COMPONENT components/EventViewer-Join.ps1
 # ============================================================================
 # Component : EventViewer-Join
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Device join, Entra ID, domain and MDM state (read-only commands).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -6551,7 +6730,7 @@ function Save-EvdJoinFiles {
 # >>> COMPONENT components/EventViewer-Recency.ps1
 # ============================================================================
 # Component : EventViewer-Recency
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Recency labels for the AI report (current versus historical evidence).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -6841,7 +7020,7 @@ function Get-EvdAiAreaList {
 # >>> COMPONENT components/EventViewer-AiReport.ps1
 # ============================================================================
 # Component : EventViewer-AiReport
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : The 19-section AI diagnostic report and the end-of-run summary.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -7234,6 +7413,9 @@ report (full values only in the companion files). Never ask the user to post the
     }
     [void]$aiSb.AppendLine('  Uptime / power   : ' + $HostInfo.UptimeHours + 'h since last boot | FastStartup=' + $SystemProfile.FastStartup + ' | PowerPlan=' + $SystemProfile.PowerPlan + ' | PendingReboot=' + $SystemProfile.PendingReboot)
     [void]$aiSb.AppendLine('  Device join      : ' + $(if ($null -ne $JoinInfo -and $null -ne $JoinInfo.Verdict) { $JoinInfo.Verdict.Line + ' (SECTION 17)' } else { 'not collected' }))
+    if (Test-EvdIntuneHosted) {
+        [void]$aiSb.AppendLine('  Intune / MDM     : ' + $(if ($null -ne $script:EvdIntune -and $script:EvdIntune.Ran) { [string]$script:EvdIntune.Result + ' (SECTION 19)' } elseif ($null -ne $script:EvdIntune) { 'audit did not run on this PC (SECTION 19)' } else { 'not collected' }))
+    }
     [void]$aiSb.AppendLine('  Linked changes   : ' + $(if ($null -ne $corr) { (Get-ToolkitItemCount $corr.Linked).ToString() + ' problem signature(s) started within 72h after an update or driver install (SECTION 11-E)' } else { 'not evaluated' }))
     $qIdx = 0
     foreach ($qs in @($suspects | Select-Object -First 3)) {
@@ -7538,6 +7720,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
 
 '@
     [void]$aiSb.Append(($aiInstructions -replace "`r?`n", [Environment]::NewLine))
+    $intuneRule = Get-EvdIntuneInstructionText
+    if (-not [string]::IsNullOrEmpty($intuneRule)) { [void]$aiSb.Append($intuneRule) }
     [void]$aiSb.AppendLine('')
 
     # SECTION 0
@@ -8084,6 +8268,17 @@ brief and evidence-based. Write for a technician who will act on your answer.
         [void]$aiSb.AppendLine('  (Could not be written: ' + $_.Exception.Message + ')')
     }
     [void]$aiSb.AppendLine('')
+    if (Test-EvdIntuneHosted) {
+        # SECTION 19: Intune / MDM enrollment audit (Intune edition only). Identifiers are masked like SECTION 17.
+        [void]$aiSb.AppendLine('[SECTION 19: INTUNE / MDM ENROLLMENT AUDIT | TIME-FILTERABLE: HYBRID (live state at ' + $collectedAtIso + ' + dated enrollment events) | Read-only]')
+        try {
+            $s19 = (@(Get-EvdIntuneReportLines -JoinInfo $JoinInfo) -join [Environment]::NewLine)
+            [void]$aiSb.AppendLine((Format-EvdMaskIdentifiers -Text $s19))
+        } catch {
+            [void]$aiSb.AppendLine('  (Could not be written: ' + $_.Exception.Message + ')')
+        }
+        [void]$aiSb.AppendLine('')
+    }
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('[BEFORE YOU ANSWER - CHECK EACH ONE]')
     [void]$aiSb.AppendLine('  [ ] Did I use only ONGOING / RECENT findings, and put old ones in the Ignore list?')
@@ -8177,7 +8372,7 @@ function Show-EvdRunSummary {
 # >>> COMPONENT components/EventViewer-Archive.ps1
 # ============================================================================
 # Component : EventViewer-Archive
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Archive packaging (Compress-Archive, .NET ZipFile, tar.exe) and the export space check.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -8317,7 +8512,7 @@ function Confirm-EvdExportSpace {
 # >>> COMPONENT components/EventViewer-Entry.ps1
 # ============================================================================
 # Component : EventViewer-Entry
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
 #             (read-only collection, returns the result) and Invoke-EvdTool (the
@@ -8402,7 +8597,11 @@ try {
 
     Write-Host '============================================================================' -ForegroundColor Cyan
     $isCompatEdition = ($env:EVD_EDITION -like 'Compat*')
-    if ($isCompatEdition) {
+    $isIntuneEdition = ($env:EVD_EDITION -like 'Intune*')
+    if ($isIntuneEdition) {
+        Write-Host (' Windows Event Viewer & System Diagnostics Toolkit [Intune edition, BETA] (v' + $env:EVD_VERSION + ')') -ForegroundColor White
+        Write-Host ' Event Viewer triage plus a read-only Intune / MDM enrollment audit | Windows 10 / 11 / Server | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
+    } elseif ($isCompatEdition) {
         Write-Host (' Windows Event Viewer & System Diagnostics Toolkit [Compat, 24H2 and older] (v' + $env:EVD_VERSION + ')') -ForegroundColor White
         Write-Host ' Target: Windows 10 / Windows 11 24H2 and older / Server 2016-2025 | Runtime: PowerShell 7.x / 5.1' -ForegroundColor Gray
     } else {
@@ -8436,7 +8635,9 @@ try {
     # Edition advisory: both editions run the same payload and every fallback is runtime-detected,
     # so running the "other" edition is safe; this only points the technician at the matching file.
     $isNewClient = (($hostInfo.BuildInt -ge 26200) -and (-not $hostInfo.IsServer))
-    if ($isCompatEdition -and $isNewClient) {
+    if ($isIntuneEdition) {
+        # The Intune edition runs on every supported build: no edition advisory.
+    } elseif ($isCompatEdition -and $isNewClient) {
         $warnMsg = 'Detected ' + $hostInfo.Caption + ' (Build ' + $hostInfo.FullBuild + '). This Compat edition targets Windows 11 24H2 and older, Windows 10 and Windows Server 2016-2025. Invoke-EventViewerDiagnostics.cmd is the matching edition for Windows 11 25H2 and newer.'
         Write-Host ('[INFO] ' + $warnMsg) -ForegroundColor Cyan
         Write-Host '       Continuing: results are identical, only the edition label differs.' -ForegroundColor Gray
@@ -8506,6 +8707,10 @@ try {
     $laOn = (-not $laOpts.Skip) -and ($modeChoice -ne '3')
     $totalSteps = $(if ($modeChoice -eq '1') { 11 } elseif ($modeChoice -eq '2') { 9 } else { 7 })
     if ($laOn) { $totalSteps++ }
+    # Optional Intune / MDM audit (Intune edition only; /SkipIntune turns it off; not run in console-only mode 3)
+    $imdOpts = Get-EvdIntuneOptions -Notes $notes
+    $imdOn = (-not $imdOpts.Skip) -and ($modeChoice -ne '3')
+    if ($imdOn) { $totalSteps += (Get-EvdIntuneStepCount -Options $imdOpts) }
     Start-ToolkitActivity -Name 'Event Viewer Diagnostic' -TotalSteps $totalSteps
 
     $triage = Invoke-EvdEventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
@@ -8531,6 +8736,7 @@ try {
 
         $compData = Export-EvdCompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
         if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir '' -Notes $notes) }
+        if ($imdOn) { [void](Invoke-EvdIntuneCollection -Options $imdOpts -OutDir '' -LookbackHours $lookbackHours -AllTime:$script:CurrentAllTime -Notes $notes) }
         $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
         $aiResult = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
 
@@ -8567,6 +8773,7 @@ try {
         $compData = Export-EvdCompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
         Save-EvdJoinFiles -JoinInfo $joinInfo -CompDir $compDir
         if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir (Join-Path $compDir 'local_ai') -Notes $notes) }
+        if ($imdOn) { [void](Invoke-EvdIntuneCollection -Options $imdOpts -OutDir (Join-Path $compDir 'intune') -LookbackHours $lookbackHours -AllTime:$script:CurrentAllTime -Notes $notes) }
 
         $aiStagingPath = Join-Path $stagingDir 'AI_Noteworthy_Events_Report.txt'
         $zipParentDir = [System.IO.Path]::GetDirectoryName($zipPath)

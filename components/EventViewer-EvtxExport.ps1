@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-EvtxExport
-# Version   : 2.14.0
+# Version   : 2.15.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Portable .evtx exports (wevtutil epl, al, localemetadata).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
