@@ -8077,7 +8077,9 @@ brief and evidence-based. Write for a technician who will act on your answer.
         }
         [void]$aiSb.AppendLine('Not checked       : domain controller locator, computer secure channel and time source (local-only run: no ping, no network calls). Do not call them healthy or failed.')
         [object[]]$jMdm = @($JoinInfo.MdmEnrollments)
-        [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)' + $(if ($JoinInfo.MdmBuiltInCount -gt 0) { '; ' + $JoinInfo.MdmBuiltInCount + ' built-in Local/Cloud/Deploy Authority entr' + $(if ($JoinInfo.MdmBuiltInCount -eq 1) { 'y' } else { 'ies' }) + ' ignored: they are not enrollments' } else { '' }))
+        $mdmBuiltIn = 0
+        try { $mdmBuiltIn = [int](Get-ToolkitSafeProperty -InputObject $JoinInfo -PropertyName 'MdmBuiltInCount' -DefaultValue 0) } catch {}
+        [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)' + $(if ($mdmBuiltIn -gt 0) { '; ' + $mdmBuiltIn + ' built-in Local/Cloud/Deploy Authority entr' + $(if ($mdmBuiltIn -eq 1) { 'y' } else { 'ies' }) + ' ignored: they are not enrollments' } else { '' }))
         foreach ($me in $jMdm) {
             [void]$aiSb.AppendLine('  - ProviderID=' + $me.ProviderID + ' | UPN=' + $me.UPN + ' | EnrollmentType=' + $me.EnrollmentType + ' | EnrollmentState=' + $me.EnrollmentState + ' | Id=' + $me.EnrollmentId)
         }
