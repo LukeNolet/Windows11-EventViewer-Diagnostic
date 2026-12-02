@@ -662,10 +662,10 @@ brief and evidence-based. Write for a technician who will act on your answer.
      organisation's admin; "FAILED. ERROR" means the test could not reach Entra
      ID (check the network first).
    - "No domain controller reachable" off the corporate network or without VPN
-     is normal. A failed secure channel (nltest /sc_query) while a domain
-     controller IS reachable is a real finding. Kerberos sign-in also fails when
-     the clock differs from the domain controller by more than the Kerberos
-     tolerance (5 minutes by default; w32tm /query /status shows the source).
+     is normal. The domain controller locator, secure channel and time source are NOT
+     checked (local-only run, no network calls); do not call them healthy or failed.
+     Kerberos sign-in fails when the clock differs from the domain controller by
+     more than the Kerberos tolerance (5 minutes by default).
    - Join, AAD, MDM and Group Policy log errors follow rule 2 (recency). AAD
      errors are common on healthy PCs (for example while offline or right after
      sign-in); only ONGOING errors that match the symptom matter.
@@ -1202,7 +1202,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
         if ($JoinInfo.IsDomain) {
             [void]$aiSb.AppendLine('Domain           : ' + $JoinInfo.DomainName + ' | DC locator (nltest /dsgetdc)=' + $(if ($null -eq $JoinInfo.DcFound) { 'not checked' } elseif ($JoinInfo.DcFound) { 'found ' + $JoinInfo.DcName } else { 'no domain controller reachable' }) + ' | Secure channel (nltest /sc_query)=' + $(if ($null -eq $JoinInfo.SecureChannelOk) { 'not checked' } elseif ($JoinInfo.SecureChannelOk) { 'OK' } else { 'FAILED' }))
         } else {
-            [void]$aiSb.AppendLine('Domain           : not domain joined (nltest and gpresult not run)')
+            [void]$aiSb.AppendLine('Domain           : not domain joined (gpresult not run)')
         }
         [object[]]$jMdm = @($JoinInfo.MdmEnrollments)
         [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)')

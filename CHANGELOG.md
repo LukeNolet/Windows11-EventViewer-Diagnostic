@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 ## [Unreleased]
 
 ### Changed
+- Join checks are local-only: `nltest /dsgetdc`, `nltest /sc_query` and `w32tm /query /status` are no longer
+  run (they can contact the network). The report shows DC locator and secure channel as "not checked" and a
+  note says so. `dsregcmd /status`, the MDM registry read and `gpresult /r /scope:computer` remain.
 - Mode 1 now writes the ZIP bundle, its staging folder and the report copy into the `logs` folder next to
   the script (the same folder as the debug log and transcript) instead of next to the script. `logs\` is
   created when missing and is git-ignored; if it cannot be written the files go to `%TEMP%` with a `[WARN]`

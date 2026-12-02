@@ -163,23 +163,20 @@ different things from different providers.
 
 ## Device join, Entra ID and domain
 
-Every run (all three export modes) checks how the PC is joined, with read-only commands
-only. Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
+Every run (all three export modes) checks how the PC is joined, with read-only, local-only commands
+(no ping and no network calls: the domain controller locator, secure channel test and time
+source query are not run, and the report says "not checked"). Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
 no `gpupdate`.
 
 | Command or source | When | What it shows |
 | --- | --- | --- |
 | `dsregcmd /status` | Always | Join type, tenant, device ID, `DeviceAuthStatus`, PRT and MDM URL |
-| `w32tm /query /status` | Always | Time source and last sync (Kerberos sign-in needs a clock within 5 minutes of the domain controller by default) |
-| `nltest /dsgetdc:<domain>` | Domain joined | Whether a domain controller can be found and which one |
-| `nltest /sc_query:<domain>` | Domain joined | State of the computer's secure channel to the domain |
 | `gpresult /r /scope:computer` | Domain joined | Applied computer Group Policy objects and when policy was last applied |
 | Group Policy Operational log | Domain joined | Critical and Error events in the lookback window |
 | `HKLM\SOFTWARE\Microsoft\Enrollments` | Always (registry read) | MDM enrollments with a provider (Intune shows as `MS DM Server`), UPN, type and state |
 | AAD Operational, User Device Registration Admin and DeviceManagement Enterprise Diagnostics Provider Admin logs | Entra joined, hybrid, registered or MDM-enrolled | Critical and Error events in the lookback window |
 
-`nltest` and `gpresult` stop after 45 and 120 seconds, so a domain controller that cannot
-be reached does not hang the run; a stopped command is listed in the collection notes.
+`gpresult` stops after 120 seconds; a stopped command is listed in the collection notes.
 
 The join type comes from the `AzureAdJoined` / `EnterpriseJoined` / `DomainJoined` fields:
 `YES/NO/NO` Microsoft Entra joined, `NO/NO/YES` Active Directory domain joined,
@@ -507,7 +504,7 @@ and is git-ignored). If `logs\` cannot be written they go to `%TEMP%` instead, a
 | `companion\cbs_sr_tail.txt`, `companion\dism_log_tail.txt` | The last 5000 Component-Based Servicing (CBS) `[SR]` lines (System File Checker runs) and the last 500 dism.log lines |
 | `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Third-party driver packages (`Get-WindowsDriver -Online`, `pnputil /enum-drivers` as fallback) and in-use driver versions |
 | `companion\installed_programs.csv` | Installed programs from the Uninstall registry keys |
-| `companion\device_join_status.txt` | Join verdict and the full output of `dsregcmd /status`, `w32tm /query /status` and, on domain-joined PCs, `nltest /dsgetdc`, `nltest /sc_query` and `gpresult /r /scope:computer` |
+| `companion\device_join_status.txt` | Join verdict and the full output of `dsregcmd /status` and, on domain-joined PCs, `gpresult /r /scope:computer` |
 | `companion\mdm_enrollments.csv` | MDM enrollments (`EnrollmentId`, `ProviderID`, `UPN`, `EnrollmentType`, `EnrollmentState`, `DiscoveryUrl`) |
 | `companion\local_ai\*.txt` | Local AI stack snapshots (see [Local AI stack](#local-ai-stack-optional)); only the ones that apply to this PC |
 | `companion\device_join_events.csv` | Critical and Error events from the Group Policy, AAD, User Device Registration and DeviceManagement logs |
