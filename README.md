@@ -109,6 +109,11 @@ Invoke-EventViewerDiagnostics.cmd /AllTime /Level3 /NoLog
 than 5.1, PowerShell in Constrained Language Mode, or cancelled (including Ctrl+C), `2`
 blocked because the Windows Event Log service is not running.
 
+In a `/NonInteractive` run without Administrator rights (no UAC question is possible), and when
+the UAC question is declined or times out, the launcher writes `logs\Launcher_Debug.log` next
+to the script (else `%TEMP%`; one file, overwritten; no computer, user or path names) and
+prints one line: `[ABORTED] Not running as Administrator. Log: <path>`; exit code `1`.
+
 When the script was started without Administrator rights and you accept the UAC prompt,
 the first window waits for the elevated window and ends with the same exit code (Ctrl+C in
 the elevated window gives `1`). If the elevated window hands the run to Windows Terminal,

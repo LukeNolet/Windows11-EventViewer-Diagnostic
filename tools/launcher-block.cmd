@@ -156,20 +156,28 @@ if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
 if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
 if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
 
+if not "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_NOADMIN_ASK
+:: Non-interactive: nobody can answer a UAC question. Write a short log (logs folder next to the
+:: script, else %TEMP%) and show one line that points to it. Single-line ifs on purpose: a path
+:: with a closing parenthesis would break a parenthesised block.
+set "TK_ABORT_WHY=Not running as Administrator (non-interactive session, no elevation offered)."
+call :TK_NOADMIN_LOG
+if defined TK_LOGDIR echo [ABORTED] Not running as Administrator. Log: %TK_LOGDIR%\Launcher_Debug.log
+if not defined TK_LOGDIR echo [ABORTED] Not running as Administrator. No log could be written.
+exit /b 1
+:TK_NOADMIN_ASK
 echo [WARNING] This script was NOT launched as Administrator.
 if defined TOOL_ADMIN_REASON echo           %TOOL_ADMIN_REASON%
 if defined TOOL_ADMIN_REASON2 echo           %TOOL_ADMIN_REASON2%
 echo.
-if "%TOOLKIT_NONINTERACTIVE%"=="1" (
-    echo [ABORTED] Non-interactive session lacks Administrator privileges.
-    exit /b 1
-)
 if /I "%TOOL_UAC_DEFAULT%"=="N" (
     "%SYS_DIR%\choice.exe" /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to No in 60s): "
 ) else (
     "%SYS_DIR%\choice.exe" /C YN /T 60 /D Y /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to Yes in 60s): "
 )
 if not "%ERRORLEVEL%"=="1" (
+    set "TK_ABORT_WHY=Elevation declined or timed out at the UAC question."
+    call :TK_NOADMIN_LOG
     echo.
     echo [ABORTED] Elevation declined or timed out. Right-click the script and
     echo           select "Run as administrator" ^(or launch from an elevated prompt^).
@@ -197,6 +205,26 @@ if "%TK_ELEV_EXIT%"=="1223" (
 :: The elevated window's exit code (0 when it handed off to Windows Terminal; see README)
 if "%TK_ELEV_EXIT%"=="-1073741510" set "TK_ELEV_EXIT=1"
 exit /b %TK_ELEV_EXIT%
+:: Writes logs\Launcher_Debug.log (one file, overwritten each time) before the payload exists.
+:: Falls back to %TEMP%. Sets TK_LOGDIR to the folder used, or clears it when nothing was writable.
+:: Records no computer, user or path names.
+:TK_NOADMIN_LOG
+set "TK_LOGDIR=%SCRIPT_DIR%logs"
+if not exist "%TK_LOGDIR%\" md "%TK_LOGDIR%" >nul 2>&1
+copy /y nul "%TK_LOGDIR%\Launcher_Debug.log" >nul 2>&1
+if errorlevel 1 set "TK_LOGDIR=%TEMP%"
+copy /y nul "%TK_LOGDIR%\Launcher_Debug.log" >nul 2>&1
+if errorlevel 1 set "TK_LOGDIR="
+if not defined TK_LOGDIR exit /b 1
+>>"%TK_LOGDIR%\Launcher_Debug.log" echo Launcher log : written before the PowerShell payload started
+>>"%TK_LOGDIR%\Launcher_Debug.log" echo Time         : %DATE% %TIME%
+>>"%TK_LOGDIR%\Launcher_Debug.log" echo Tool         : %TOOL_NAME% v%TOOL_VERSION%
+>>"%TK_LOGDIR%\Launcher_Debug.log" echo Result       : ABORTED, exit code 1
+>>"%TK_LOGDIR%\Launcher_Debug.log" echo Reason       : %TK_ABORT_WHY%
+if defined TOOL_ADMIN_REASON >>"%TK_LOGDIR%\Launcher_Debug.log" echo Needs admin : %TOOL_ADMIN_REASON%
+if defined TOOL_ADMIN_REASON2 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Needs admin : %TOOL_ADMIN_REASON2%
+>>"%TK_LOGDIR%\Launcher_Debug.log" echo Next step    : run this script from an elevated window, or accept the UAC question.
+exit /b 0
 
 :TK_ADMIN_OK
 :: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
