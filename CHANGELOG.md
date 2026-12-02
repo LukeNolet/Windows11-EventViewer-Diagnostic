@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- Join checks are local-only: `nltest /dsgetdc`, `nltest /sc_query` and `w32tm /query /status` are no longer
+  run (they can contact the network). The report shows DC locator and secure channel as "not checked" and a
+  note says so. `dsregcmd /status`, the MDM registry read and `gpresult /r /scope:computer` remain.
+- Mode 1 now writes the ZIP bundle, its staging folder and the report copy into the `logs` folder next to
+  the script (the same folder as the debug log and transcript) instead of next to the script. `logs\` is
+  created when missing and is git-ignored; if it cannot be written the files go to `%TEMP%` with a `[WARN]`
+  line. New function `Get-EvdBundleOutputDir`. Mode 2 output is unchanged. Needs only the signed-in user.
+
 ### Added
 - Only PowerShell and Windows Terminal published by Microsoft are used: a valid Microsoft Authenticode
   signature, or for Store apps the package with publisher id `8wekyb3d8bbwe`; anything else is ignored with a

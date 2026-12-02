@@ -87,6 +87,32 @@ function Compress-EvdDiagnosticBundle {
 }
 
 # ============================================================================
+# BUNDLE OUTPUT FOLDER (the ZIP goes to the logs folder, not next to the script)
+# ============================================================================
+function Get-EvdBundleOutputDir {
+    # Returns the folder for the Mode 1 ZIP, its staging folder and the report copy: the logs
+    # folder under the script's folder (the same folder as the debug log and transcript). It is
+    # created when missing. When it cannot be written, Resolve-ToolkitWritableDir falls back to
+    # %TEMP% (then %PUBLIC%\Documents) and says so. Needs only the signed-in user's rights.
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$ScriptDir,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    if ([string]::IsNullOrWhiteSpace($ScriptDir)) { $ScriptDir = [string]$env:TEMP }
+    $logsDir = Join-Path $ScriptDir 'logs'
+    try {
+        if (-not (Test-Path -LiteralPath $logsDir)) { [void][System.IO.Directory]::CreateDirectory($logsDir) }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('The logs folder could not be created for the ZIP bundle: ' + $_.Exception.Message) }
+    }
+    return (Resolve-ToolkitWritableDir -PreferredDir $logsDir -Notes $Notes)
+}
+
+# ============================================================================
 # EXPORT SPACE CHECK (typed confirmation when the full export could fill the drive)
 # ============================================================================
 function Confirm-EvdExportSpace {
@@ -106,7 +132,7 @@ function Confirm-EvdExportSpace {
     # Staging copy + ZIP + companion files and report (about 64 MB)
     $needBytes = ($logBytes * 2) + 64MB
     $outDir = $PreferredDir
-    try { $outDir = Resolve-ToolkitWritableDir -PreferredDir $PreferredDir -Notes $Notes } catch { return '1' }
+    try { $outDir = Get-EvdBundleOutputDir -ScriptDir $PreferredDir -Notes $Notes } catch { return '1' }
     $drive = $null
     try { $drive = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($outDir)) } catch { return '1' }
     if ($null -eq $drive -or -not $drive.IsReady) { return '1' }

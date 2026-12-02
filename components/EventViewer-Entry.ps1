@@ -224,7 +224,8 @@ try {
             try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $aiSidecarPath + '"') -ErrorAction SilentlyContinue | Out-Null } catch {}
         }
     } elseif ($modeChoice -eq '1') {
-        $outDir = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
+        # The ZIP, its staging folder and the report copy go to logs\ (falls back to %TEMP%)
+        $outDir = Get-EvdBundleOutputDir -ScriptDir $env:SCRIPT_DIR -Notes $notes
         $bundleName = 'EventViewer_Diagnostics_' + $stamp
         $stagingDir = Join-Path $outDir $bundleName
         $zipPath = Join-Path $outDir ($bundleName + '.zip')
@@ -306,7 +307,7 @@ try {
         }
         $script:EvdCancelCleanup = @()
         if ($removedPartial) {
-            Write-Host '[CANCELLED] The run was stopped before it finished. The incomplete EventViewer_Diagnostics_* folder and ZIP were deleted; reports saved before the stop (a CSV or AI report next to the script) may be incomplete.' -ForegroundColor Yellow
+            Write-Host '[CANCELLED] The run was stopped before it finished. The incomplete EventViewer_Diagnostics_* folder and ZIP were deleted; reports saved before the stop (a CSV or AI report) may be incomplete.' -ForegroundColor Yellow
         } else {
             Write-Host '[CANCELLED] The run was stopped before it finished. Files saved so far (a CSV or AI report) may be incomplete.' -ForegroundColor Yellow
         }

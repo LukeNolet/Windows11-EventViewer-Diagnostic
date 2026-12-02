@@ -6214,11 +6214,10 @@ function Export-EvdCompanionDiagnostics {
 # ============================================================================
 # MODULE 7D: DEVICE JOIN, ENTRA ID, DOMAIN AND MDM STATE (READ-ONLY COMMANDS)
 # ============================================================================
-# Every run: dsregcmd /status (join type, tenant, device and PRT state) and
-# w32tm /query /status (time source; Kerberos needs a close clock).
-# Domain-joined PCs : nltest /dsgetdc:<domain> (domain controller locator),
-#                     nltest /sc_query:<domain> (computer secure channel),
-#                     gpresult /r /scope:computer (applied computer policies) and
+# LOCAL-ONLY: no command here contacts the network (no ping, no domain controller locator,
+# no secure channel test, no time source query). nltest and w32tm are not run.
+# Every run: dsregcmd /status (join type, tenant, device and PRT state; local state only).
+# Domain-joined PCs : gpresult /r /scope:computer (applied computer policies, local) and
 #                     Group Policy Operational errors in the window.
 # Entra joined / hybrid / registered / MDM-enrolled PCs: the MDM enrollments under
 #                     HKLM\SOFTWARE\Microsoft\Enrollments and the errors in the AAD,
@@ -6425,33 +6424,20 @@ function Get-EvdJoinDiagnostics {
     if ([string]::IsNullOrEmpty($domainName) -and $dsreg.DomainJoined) { $domainName = $dsreg.DomainName }
     $isDomain = ($partOfDomain -or $dsreg.DomainJoined)
 
-    Write-ToolkitActivityStatus -Text 'w32tm /query /status'
-    & $addCmd 'w32tm /query /status' (Invoke-EvdReadOnlyCommand -FilePath (Join-Path $sys32 'w32tm.exe') -Arguments '/query /status' -TimeoutSeconds 30)
-
     $dcFound = $null
     $scOk = $null
     $dcName = ''
     $events = [System.Collections.Generic.List[object]]::new()
     $logNames = [System.Collections.Generic.List[string]]::new()
     if ($isDomain -and -not [string]::IsNullOrWhiteSpace($domainName)) {
-        $nltest = Join-Path $sys32 'nltest.exe'
-        Write-ToolkitActivityStatus -Text ('nltest /dsgetdc:' + $domainName)
-        $dc = Invoke-EvdReadOnlyCommand -FilePath $nltest -Arguments ('/dsgetdc:' + $domainName) -TimeoutSeconds 45
-        & $addCmd ('nltest /dsgetdc:' + $domainName) $dc
-        if ($dc.Ran -and -not $dc.TimedOut) {
-            $dcFound = ($dc.ExitCode -eq 0)
-            $dcLine = @($dc.Output | Where-Object { $_ -match '^\s*DC:\s*\\\\' } | Select-Object -First 1)
-            if ((Get-ToolkitItemCount $dcLine) -gt 0) { $dcName = ([string]$dcLine[0] -replace '^\s*DC:\s*\\\\', '').Trim() }
-        } elseif ($dc.TimedOut) { $dcFound = $false }
-        Write-ToolkitActivityStatus -Text ('nltest /sc_query:' + $domainName)
-        $sc = Invoke-EvdReadOnlyCommand -FilePath $nltest -Arguments ('/sc_query:' + $domainName) -TimeoutSeconds 45
-        & $addCmd ('nltest /sc_query:' + $domainName) $sc
-        if ($sc.Ran -and -not $sc.TimedOut) { $scOk = ($sc.ExitCode -eq 0) }
+        # Domain controller locator and secure channel (nltest) and the time source (w32tm) are NOT
+        # checked: they would contact the network. DcFound and SecureChannelOk stay $null ("not checked").
+        if ($null -ne $Notes) { $Notes.Add('Domain controller locator, secure channel and time source were not checked (local-only mode: no network calls).') }
         Write-ToolkitActivityStatus -Text 'gpresult /r /scope:computer'
         & $addCmd 'gpresult /r /scope:computer' (Invoke-EvdReadOnlyCommand -FilePath (Join-Path $sys32 'gpresult.exe') -Arguments '/r /scope:computer' -TimeoutSeconds 120)
         $logNames.Add('Microsoft-Windows-GroupPolicy/Operational')
     } elseif ($isDomain) {
-        if ($null -ne $Notes) { $Notes.Add('Domain joined but the domain name could not be read; nltest and gpresult were not run.') }
+        if ($null -ne $Notes) { $Notes.Add('Domain joined but the domain name could not be read; gpresult was not run.') }
     }
 
     Write-ToolkitActivityStatus -Text 'MDM enrollments (registry, read-only)'
@@ -7503,10 +7489,10 @@ brief and evidence-based. Write for a technician who will act on your answer.
      organisation's admin; "FAILED. ERROR" means the test could not reach Entra
      ID (check the network first).
    - "No domain controller reachable" off the corporate network or without VPN
-     is normal. A failed secure channel (nltest /sc_query) while a domain
-     controller IS reachable is a real finding. Kerberos sign-in also fails when
-     the clock differs from the domain controller by more than the Kerberos
-     tolerance (5 minutes by default; w32tm /query /status shows the source).
+     is normal. The domain controller locator, secure channel and time source are NOT
+     checked (local-only run, no network calls); do not call them healthy or failed.
+     Kerberos sign-in fails when the clock differs from the domain controller by
+     more than the Kerberos tolerance (5 minutes by default).
    - Join, AAD, MDM and Group Policy log errors follow rule 2 (recency). AAD
      errors are common on healthy PCs (for example while offline or right after
      sign-in); only ONGOING errors that match the symptom matter.
@@ -8043,7 +8029,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
         if ($JoinInfo.IsDomain) {
             [void]$aiSb.AppendLine('Domain           : ' + $JoinInfo.DomainName + ' | DC locator (nltest /dsgetdc)=' + $(if ($null -eq $JoinInfo.DcFound) { 'not checked' } elseif ($JoinInfo.DcFound) { 'found ' + $JoinInfo.DcName } else { 'no domain controller reachable' }) + ' | Secure channel (nltest /sc_query)=' + $(if ($null -eq $JoinInfo.SecureChannelOk) { 'not checked' } elseif ($JoinInfo.SecureChannelOk) { 'OK' } else { 'FAILED' }))
         } else {
-            [void]$aiSb.AppendLine('Domain           : not domain joined (nltest and gpresult not run)')
+            [void]$aiSb.AppendLine('Domain           : not domain joined (gpresult not run)')
         }
         [object[]]$jMdm = @($JoinInfo.MdmEnrollments)
         [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)')
@@ -8264,6 +8250,32 @@ function Compress-EvdDiagnosticBundle {
 }
 
 # ============================================================================
+# BUNDLE OUTPUT FOLDER (the ZIP goes to the logs folder, not next to the script)
+# ============================================================================
+function Get-EvdBundleOutputDir {
+    # Returns the folder for the Mode 1 ZIP, its staging folder and the report copy: the logs
+    # folder under the script's folder (the same folder as the debug log and transcript). It is
+    # created when missing. When it cannot be written, Resolve-ToolkitWritableDir falls back to
+    # %TEMP% (then %PUBLIC%\Documents) and says so. Needs only the signed-in user's rights.
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$ScriptDir,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Notes
+    )
+    if ([string]::IsNullOrWhiteSpace($ScriptDir)) { $ScriptDir = [string]$env:TEMP }
+    $logsDir = Join-Path $ScriptDir 'logs'
+    try {
+        if (-not (Test-Path -LiteralPath $logsDir)) { [void][System.IO.Directory]::CreateDirectory($logsDir) }
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('The logs folder could not be created for the ZIP bundle: ' + $_.Exception.Message) }
+    }
+    return (Resolve-ToolkitWritableDir -PreferredDir $logsDir -Notes $Notes)
+}
+
+# ============================================================================
 # EXPORT SPACE CHECK (typed confirmation when the full export could fill the drive)
 # ============================================================================
 function Confirm-EvdExportSpace {
@@ -8283,7 +8295,7 @@ function Confirm-EvdExportSpace {
     # Staging copy + ZIP + companion files and report (about 64 MB)
     $needBytes = ($logBytes * 2) + 64MB
     $outDir = $PreferredDir
-    try { $outDir = Resolve-ToolkitWritableDir -PreferredDir $PreferredDir -Notes $Notes } catch { return '1' }
+    try { $outDir = Get-EvdBundleOutputDir -ScriptDir $PreferredDir -Notes $Notes } catch { return '1' }
     $drive = $null
     try { $drive = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($outDir)) } catch { return '1' }
     if ($null -eq $drive -or -not $drive.IsReady) { return '1' }
@@ -8541,7 +8553,8 @@ try {
             try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $aiSidecarPath + '"') -ErrorAction SilentlyContinue | Out-Null } catch {}
         }
     } elseif ($modeChoice -eq '1') {
-        $outDir = Resolve-ToolkitWritableDir -PreferredDir $env:SCRIPT_DIR -Notes $notes
+        # The ZIP, its staging folder and the report copy go to logs\ (falls back to %TEMP%)
+        $outDir = Get-EvdBundleOutputDir -ScriptDir $env:SCRIPT_DIR -Notes $notes
         $bundleName = 'EventViewer_Diagnostics_' + $stamp
         $stagingDir = Join-Path $outDir $bundleName
         $zipPath = Join-Path $outDir ($bundleName + '.zip')
@@ -8623,7 +8636,7 @@ try {
         }
         $script:EvdCancelCleanup = @()
         if ($removedPartial) {
-            Write-Host '[CANCELLED] The run was stopped before it finished. The incomplete EventViewer_Diagnostics_* folder and ZIP were deleted; reports saved before the stop (a CSV or AI report next to the script) may be incomplete.' -ForegroundColor Yellow
+            Write-Host '[CANCELLED] The run was stopped before it finished. The incomplete EventViewer_Diagnostics_* folder and ZIP were deleted; reports saved before the stop (a CSV or AI report) may be incomplete.' -ForegroundColor Yellow
         } else {
             Write-Host '[CANCELLED] The run was stopped before it finished. Files saved so far (a CSV or AI report) may be incomplete.' -ForegroundColor Yellow
         }
