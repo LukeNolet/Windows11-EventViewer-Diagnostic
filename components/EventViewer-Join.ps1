@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Join
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Device join, Entra ID, domain and MDM state (read-only commands).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.

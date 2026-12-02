@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Events
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Event rating, noise filter, error translations and safe Get-WinEvent helpers.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -11,7 +11,7 @@
 $script:CommonErrorTranslations = @{
     '41'         = 'Kernel-Power 41: The system rebooted without cleanly shutting down first (power loss, crash, or holding the power button).'
     '6008'       = 'EventLog 6008: The previous system shutdown was unexpected.'
-    '1001'       = 'BugCheck / WER-SystemErrorReporting 1001: The computer rebooted from a bugcheck (blue screen); the stop code is in the message.'
+    '1001'       = 'BugCheck / WER-SystemErrorReporting 1001: The computer rebooted from a bugcheck (blue screen); the stop code is in the message (0x116, 0x117, 0x141 and 0x142 are GPU timeout / reset stop codes, see SECTION 18).'
     '1000'       = 'Application Error 1000: An application process crashed (faulting module and exception code are in the message).'
     '1002'       = 'Application Hang 1002: An application stopped responding and was closed.'
     '7'          = 'disk 7: The device has a bad block.'
@@ -83,7 +83,7 @@ function Get-EvdEventImportanceRating {
         return [PSCustomObject]@{ Score = 5; Tier = 'CRITICAL'; PriorityTag = '[CRITICAL-P0]'; Label = '5/5 [CRITICAL-P0]' }
     }
     if ($EventId -in @(11, 17, 19, 20, 47, 1000, 1001, 1002, 104, 1795, 1796, 4101, 4625, 4719, 4740, 7000, 7001, 7023, 7031, 7034, 1116, 1117, 24620) -or
-        ($prov -match '(?i)Kernel-PnP|Display|nvlddmkm|amdkmdag|igfx|Netwtw|DriverFrameworks|WHEA-Logger')) {
+        ($prov -match '(?i)Kernel-PnP|Display|nvlddmkm|DxgKrnl|amdkmdag|igfx|Netwtw|DriverFrameworks|WHEA-Logger')) {
         return [PSCustomObject]@{ Score = 4; Tier = 'HIGH'; PriorityTag = '[HIGH-P1]'; Label = '4/5 [HIGH-P1]' }
     }
     if ($EventId -in @(1074, 1808) -or ($Level -in @(2, 3))) {

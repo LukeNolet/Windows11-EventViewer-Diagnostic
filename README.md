@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.13.2-blue)
+![Release](https://img.shields.io/badge/Release-v2.14.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -65,7 +65,7 @@ run time.
    The full report opens in Notepad when the run finishes.
 
 While it runs, each stage prints a step line such as
-`[06:35:18] Step 10 of 11: Writing the AI diagnostic report (18 sections)`, a status line
+`[06:35:18] Step 10 of 11: Writing the AI diagnostic report (19 sections)`, a status line
 shows the current item, and the window title and taskbar button show that the script is
 still working. There is no progress bar at the top of the window.
 
@@ -80,9 +80,19 @@ still working. There is no progress bar at the top of the window.
 | `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
 | `/NoLog` | Do not write the debug log and transcript to `logs\` |
 | `/AllowScroll` | Keep normal scrollback during the run |
+| `/SkipLocalAi` | Do not collect the local AI evidence (see [Local AI stack](#local-ai-stack-optional)) |
+| `/IncludeDockerLogs` | Also read the logs of Docker containers that have "ollama" in their name or image (can contain prompts) |
 | `/?` | Show help |
 
-Switches accept `/` or `-`.
+Switches accept `/` or `-`. Two numbers have no switch (the launcher only takes on/off
+switches); set them in the environment before the run:
+
+| Environment variable | Effect |
+| --- | --- |
+| `TOOLKIT_LOCALAI_LOGTAIL` | Lines kept of the WSL kernel log and of each container log, 10 to 5000 (default 200) |
+| `TOOLKIT_LOCALAI_TIMEOUT` | Time limit per local AI command in seconds, 3 to 300 (default 20) |
+
+A value outside the range is ignored and a note in SECTION 16 says so.
 
 ```cmd
 :: Unattended run with the defaults (14 days, Level 2, full bundle)
@@ -142,6 +152,10 @@ the run continues without a log and a `[WARN]` line says so. `/NoLog` turns logg
    always, plus domain and Intune checks when they apply (see
    [Device join, Entra ID and domain](#device-join-entra-id-and-domain)).
 
+8. Local AI stack (optional, read-only): GPU stop codes (0x116, 0x117, 0x141, 0x142),
+   Display 4101 (TDR), `nvlddmkm` and DxgKrnl events, and snapshots of NVIDIA, WSL 2 and
+   Docker Desktop (see [Local AI stack](#local-ai-stack-optional)).
+
 Known background noise (for example DCOM 10016) is counted but kept out of the findings.
 Event IDs are always read together with their provider, because the same number means
 different things from different providers.
@@ -191,6 +205,54 @@ SECTION 17 names that account and the AI instructions say `AzureAdPrt=NO` there 
 proof of a sign-in problem. The report also contains the tenant name, tenant ID, device
 ID and MDM UPN, which identify the organisation and device.
 
+## Local AI stack (optional)
+
+For a PC that runs local AI (an NVIDIA GPU, WSL 2, Docker Desktop, Ollama in a container)
+the tool adds read-only evidence that the normal event logs do not hold. It is on by
+default in export modes 1 and 2 and is skipped on a PC without NVIDIA, WSL or Docker (SECTION 18 then
+says nothing was found). `/SkipLocalAi` turns it off; mode 3 (console only) never runs it.
+Nothing is started, changed or uploaded. The shared component is
+`Toolkit-LocalAiStack` (see the
+[component catalogue](https://github.com/LukeNolet/Powershell-sub-components-#readme)).
+
+| Snapshot | File in `companion\local_ai\` (mode 1) | Needs |
+| --- | --- | --- |
+| `nvidia-smi -q` | `nvidia_smi_q.txt` | any |
+| `TdrLevel`, `TdrDelay`, `TdrDdiDelay`, `TdrLimitTime`, `TdrLimitCount`, `HwSchMode` (registry, read-only) | `graphics_registry.txt` | any |
+| `wsl --version`, `wsl --status`, `wsl -l -v` | `wsl_version.txt`, `wsl_status.txt`, `wsl_list.txt` | user |
+| `.wslconfig` of the account running the script | `wslconfig.txt` | user |
+| WSL kernel log (`dmesg`), only from a distribution that is already running; NVRM, Xid, dxg and out-of-memory lines are listed in SECTION 18 | `wsl_dmesg.txt` | user |
+| `docker info`, `docker ps -a` | `docker_info.txt`, `docker_ps_a.txt` | user |
+| `docker logs` of containers with "ollama" in the name or image (only with `/IncludeDockerLogs`) | `docker_logs_<container>.txt` | user |
+
+Mode 2 writes no files; SECTION 18 holds the status table, fault lines and key facts. Each
+snapshot has a time limit (`TOOLKIT_LOCALAI_TIMEOUT`, default 20 s; 240 s for all of them)
+because `nvidia-smi`, `wsl` and `docker` can hang when the GPU driver or the Docker engine is
+stuck, and ends as `timed-out` instead of hanging the run. Every row has a status:
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | Collected |
+| `not-installed` | NVIDIA driver, WSL or Docker is not on this PC (normal) |
+| `not-running` | Docker engine not running, or no WSL distribution is running (WSL is never started to read its log) |
+| `needs-admin` | Access denied: run elevated or as a member of `docker-users` |
+| `needs-user` | WSL, Docker and `.wslconfig` are per-user; run as the signed-in user, not SYSTEM |
+| `timed-out` | The command did not answer in time and was stopped |
+| `not-applicable` | This `wsl.exe` does not support the option (older in-box WSL) |
+| `skipped` | Left out by a switch (container logs without `/IncludeDockerLogs`) |
+| `failed` | The command ended with an error (the first line is shown) |
+
+With Administrator rights from a different account than the signed-in user, WSL, Docker and
+`.wslconfig` describe the elevated account, not the signed-in user. Passwords inside URLs
+(proxy settings in `docker info`) are masked. `docker inspect`, Docker `config.json`, environment
+variables and `docker desktop diagnose --upload` are never used.
+
+Optional `.evtx` channels, exported only on a PC where NVIDIA, WSL or Docker was found and only
+if the PC has them: `Microsoft-Windows-Hyper-V-Compute-Admin`, `-Compute-Operational`,
+`-Worker-Admin`, `-VID-Admin`, `-VmSwitch-Operational`, `-Hypervisor-Operational`,
+`Microsoft-Windows-DxgKrnl-Admin`, `-Operational` and `Microsoft-Windows-LxssManager/Operational`.
+The manifest shows `Skipped-NotPresent` for the ones that do not exist.
+
 ## Update and change timeline
 
 The report's SECTION 11 is built from four sources:
@@ -224,7 +286,7 @@ In order, a run shows:
 5. For Mode 1, a free-space check. If the export would leave less than 2 GB (or 5% of
    the drive) free, you type `CONTINUE` to go on; anything else switches to Mode 2.
 6. One numbered step line per stage, for example
-   `[06:35:18] Step 10 of 11: Writing the AI diagnostic report (18 sections)`, with a live
+   `[06:35:18] Step 10 of 11: Writing the AI diagnostic report (19 sections)`, with a live
    status line under it, and the findings of each check (`[PASS]`, `[WARN]`, `[ALERT]`,
    `[SKIP]` when the event provider does not exist on this Windows, `[BLOCKED]`).
    Detail Level 1, 2 or 3 sets how many events each check prints and how long each
@@ -425,10 +487,10 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 
 | File | Content |
 | --- | --- |
-| `AI_Noteworthy_Events_Report.txt` | The report (SECTION 0-17) with instructions for an AI assistant at the top |
+| `AI_Noteworthy_Events_Report.txt` | The report (SECTION 0-18) with instructions for an AI assistant at the top |
 | `priority_event_triage.csv` | Every rated event |
 | `top_error_providers.csv` | Top error providers per log |
-| `evtx\*.evtx`, `evtx\LocaleMetaData\` | Portable copies of 7 logs (`wevtutil epl` and `wevtutil al`) |
+| `evtx\*.evtx`, `evtx\LocaleMetaData\` | Portable copies of 7 logs, plus the optional Hyper-V, DxgKrnl and WSL logs on a PC with NVIDIA, WSL or Docker (`wevtutil epl` and `wevtutil al`) |
 | `companion\update_history.csv` | Quality, driver, .NET and Defender updates, failures and uninstalls |
 | `companion\feature_update_history.csv` | Windows versions this PC has run, with dates |
 | `companion\driver_install_history.csv` | Driver installs and updates |
@@ -443,6 +505,7 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 | `companion\installed_programs.csv` | Installed programs from the Uninstall registry keys |
 | `companion\device_join_status.txt` | Join verdict and the full output of `dsregcmd /status`, `w32tm /query /status` and, on domain-joined PCs, `nltest /dsgetdc`, `nltest /sc_query` and `gpresult /r /scope:computer` |
 | `companion\mdm_enrollments.csv` | MDM enrollments (`EnrollmentId`, `ProviderID`, `UPN`, `EnrollmentType`, `EnrollmentState`, `DiscoveryUrl`) |
+| `companion\local_ai\*.txt` | Local AI stack snapshots (see [Local AI stack](#local-ai-stack-optional)); only the ones that apply to this PC |
 | `companion\device_join_events.csv` | Critical and Error events from the Group Policy, AAD, User Device Registration and DeviceManagement logs |
 
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
@@ -543,14 +606,14 @@ recommending fixes for problems that have already stopped:
 Each `.cmd` file is a short batch launcher followed by an embedded PowerShell script
 after the line `#===PS1_START===`. The launcher is the shared LAUNCHER v1 block, and the
 console guards, running indicator, typed confirmation, memory check, output folder
-helper, safe helpers, Secure Boot check, BitLocker check, update timeline and pending-restart check are
+helper, safe helpers, Secure Boot check, BitLocker check, update timeline, pending-restart check, time-limited command runner and local AI stack snapshot are
 verbatim copies of the shared components in
 [LukeNolet/Powershell-sub-components-](https://github.com/LukeNolet/Powershell-sub-components-).
 The copies live in [`components/shared/`](components/shared/) and are pasted into both
 `.cmd` files between `# >>> COMPONENT components/shared/<name>.ps1` and
 `# <<< COMPONENT ...` lines by `node tools/sync-components.mjs`. The tool's own code is in
 `components/EventViewer-*.ps1` (Host, Events, Triage, Changes, EvtxExport, Companion, Join,
-Recency, AiReport, Archive, Entry), embedded the same way, so the two editions share one copy and
+Recency, LocalAi, AiReport, Archive, Entry), embedded the same way, so the two editions share one copy and
 all functions carry the `Evd` prefix (`functionPrefix` in `toolkit.json`). `EventViewer-Entry.ps1` has
 `Test-EvdDependencies`, the host entry `Invoke-EvdChecks` (dependency check, event triage and
 device join state, no prompts or exports, returns `Tool`, `ExitCode`, `Result`, `Triage`, `Join`,
@@ -593,6 +656,9 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Creating Get-WinEvent queries with FilterHashtable](https://learn.microsoft.com/en-us/powershell/scripting/samples/creating-get-winevent-queries-with-filterhashtable) - Microsoft Learn: provider, ID, level and time filters.
 - [Advanced troubleshooting for Event ID 41: "The system has rebooted without cleanly shutting down first"](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart) - Microsoft Learn: Kernel-Power 41 and the BugcheckCode rule.
 - [WHEA Hardware Error Events](https://learn.microsoft.com/en-us/windows-hardware/drivers/whea/whea-hardware-error-events) - Microsoft Learn: WHEA-Logger events.
+- [Timeout Detection and Recovery (TDR)](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/timeout-detection-and-recovery) - Microsoft Learn: bugchecks 0x116, 0x117, 0x141 and 0x142 and the TDR registry values read in SECTION 18.
+- [Basic commands for WSL](https://learn.microsoft.com/en-us/windows/wsl/basic-commands) - Microsoft Learn: `wsl --version`, `--status`, `--list --verbose` and `--list --running`.
+- [Advanced settings configuration in WSL](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) - Microsoft Learn: the `.wslconfig` file in the user profile.
 - [Get-StorageReliabilityCounter](https://learn.microsoft.com/en-us/powershell/module/storage/get-storagereliabilitycounter) - Microsoft Learn: SMART counters in SECTION 6.
 - [Win32_ReliabilityRecords class](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/racwmiprov/win32-reliabilityrecords) - Microsoft Learn: Reliability Monitor records in SECTION 10.
 - [Get-PnpDevice](https://learn.microsoft.com/en-us/powershell/module/pnpdevice/get-pnpdevice) - Microsoft Learn: devices in error in SECTION 7.

@@ -5,7 +5,8 @@
 # is executed as a tool), then checks the pure logic with made-up data:
 #   - update title classification (Get-ToolkitUpdateKind, shared Toolkit-UpdateHistory)
 #   - change correlation (Get-EvdChangeCorrelation)
-#   - the AI report: quick facts, instructions and all 18 sections are written
+#   - the AI report: quick facts, instructions and all 19 sections are written
+#   - local AI stack: options from the environment, GPU bugcheck lines, SECTION 18
 #   - recency labels (Get-EvdRecency, Get-EvdLogLineTimes): ONGOING / RECENT / QUIET /
 #     HISTORICAL in SECTION 4 and SECTION 12, and the repair gate in the instructions
 #   - changes after a signature stopped (Get-EvdChangeList, Get-EvdChangesAfter)
@@ -115,6 +116,30 @@ Assert-True ($aft.Label -like 'AfterLastSeen  : 3 change(s) since it stopped: *C
 $aft = Get-EvdChangesAfter -Changes $chg -LastSeen $now.AddHours(-1) -EventText @('x')
 Assert-True ($aft.Count -eq 0 -and $aft.Label -like '*no update, driver or program change recorded since it stopped') ('nothing after it stopped: ' + $aft.Label)
 
+# 2d. Local AI stack: options, GPU fault lines and SECTION 18 (no program is run)
+$env:EVD_SKIP_LOCAL_AI = '0'; $env:EVD_DOCKER_LOGS = '1'; $env:TOOLKIT_LOCALAI_LOGTAIL = '500'; $env:TOOLKIT_LOCALAI_TIMEOUT = '999'
+$laNotes = [System.Collections.Generic.List[string]]::new()
+$laOpt = Get-EvdLocalAiOptions -Notes $laNotes
+Assert-True ((-not $laOpt.Skip) -and $laOpt.IncludeDockerLogs -and $laOpt.LogTail -eq 500 -and $laOpt.TimeoutSec -eq 20 -and $laNotes.Count -eq 1) 'local AI options: LOGTAIL accepted, out-of-range TIMEOUT ignored with a note'
+$env:EVD_SKIP_LOCAL_AI = '1'
+Assert-True ((@(Get-EvdLocalAiEvtxChannels -Options (Get-EvdLocalAiOptions)).Count) -eq 0) '/SkipLocalAi: no extra .evtx channels'
+foreach ($v in 'EVD_SKIP_LOCAL_AI', 'EVD_DOCKER_LOGS', 'TOOLKIT_LOCALAI_LOGTAIL', 'TOOLKIT_LOCALAI_TIMEOUT') { Remove-Item -LiteralPath ('Env:' + $v) -ErrorAction SilentlyContinue }
+$gpuEv = @(
+    [PSCustomObject]@{ EventId = 1001; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; TimeCreated = '2026-12-01 10:00:00'; Message = 'The computer has rebooted from a bugcheck. The bugcheck was: 0x00000117 (0x1, 0x2, 0x3, 0x4).' },
+    [PSCustomObject]@{ EventId = 1001; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; TimeCreated = '2026-12-02 09:00:00'; Message = 'The bugcheck was: 0x00000117 (0x1).' },
+    [PSCustomObject]@{ EventId = 1001; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; TimeCreated = '2026-12-02 09:30:00'; Message = 'The bugcheck was: 0x0000000a (0x1).' },
+    [PSCustomObject]@{ EventId = 4101; ProviderName = 'Display'; TimeCreated = '2026-12-02 08:00:00'; Message = 'Display driver stopped responding and has successfully recovered.' }
+)
+[object[]]$gpuLines = @(Get-EvdGpuFaultLines -Events $gpuEv)
+Assert-True (($gpuLines -join "`n") -match 'GPU bugcheck 0x117 VIDEO_TDR_TIMEOUT_DETECTED x2, last 2026-12-02 09:00:00' -and ($gpuLines -join "`n") -notmatch '0x00a|0x0a') 'GPU bugcheck 0x117 counted twice, an unrelated bugcheck ignored'
+Assert-True (($gpuLines -join "`n") -match 'Display 4101 x1 \(display driver stopped responding') 'Display 4101 (TDR) is counted'
+$script:EvdLocalAi = $null
+$secNone = (Get-EvdLocalAiReportLines -Events @()) -join "`n"
+Assert-True ($secNone -match 'no GPU bugcheck' -and $secNone -match 'not collected in this run') 'SECTION 18 says "not collected" when the snapshot did not run'
+$script:EvdLocalAi = [PSCustomObject]@{ Presence = [PSCustomObject]@{ Nvidia = $false; Wsl = $false; Docker = $false }; Context = 'ElevatedUser'; Items = @(); Highlights = @(); TimeoutSec = 20; LogTail = 200; IncludeDockerLogs = $false; Detected = $false; Seconds = 0.1; OkCount = 0; NotOkCount = 0 }
+Assert-True (((Get-EvdLocalAiReportLines -Events @()) -join "`n") -match 'no NVIDIA driver, WSL or Docker was found') 'SECTION 18 says nothing was found on a PC without NVIDIA, WSL or Docker'
+$script:EvdLocalAi = $null
+
 # 3. Full AI report from made-up data
 $script:DetailLevel = 2
 $script:CurrentAllTime = $false
@@ -130,7 +155,7 @@ try {
     $report = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($report.Contains('[QUICK FACTS]')) 'report has [QUICK FACTS]'
     Assert-True ($report.Contains('[AI_INSTRUCTIONS]')) 'report has [AI_INSTRUCTIONS]'
-    foreach ($n in 0..17) { Assert-True ($report.Contains('[SECTION ' + $n + ':')) ('report has SECTION ' + $n) }
+    foreach ($n in 0..18) { Assert-True ($report.Contains('[SECTION ' + $n + ':')) ('report has SECTION ' + $n) }
     Assert-True ($report.Contains('11-E. Change correlation')) 'SECTION 11 has the change correlation part'
     Assert-True ($report.Contains('2. CURRENT OR HISTORICAL?') -and $report.Contains('REPAIR GATE')) 'instructions tell the AI to weigh recency before recommending repairs'
     Assert-True ($report -match 'EventID=4101 \|[^\r\n]*\r?\nTimeSpan[^\r\n]*\r?\nRecency: Status=ONGOING') 'recurring recent signature is labelled ONGOING in SECTION 4'
