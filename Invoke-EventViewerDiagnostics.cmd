@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Main - 25H2 & Newer)
 :: File    : Invoke-EventViewerDiagnostics.cmd
-:: Version : 2.13.0
+:: Version : 2.13.1
 :: Target  : Windows 11 25H2 and Newer (OS Build 26200+)
 :: Note    : For Windows 11 24H2 & older, Windows 10, or Windows Server
 ::           2016-2025 (Build <= 26100), use Invoke-EventViewerDiagnostics-Compat.cmd
@@ -13,7 +13,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Main, 25H2 and newer"
-set "TOOL_VERSION=2.13.0"
+set "TOOL_VERSION=2.13.1"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (25H2+)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
@@ -3272,7 +3272,7 @@ function Write-ToolkitDependencyReport {
 # >>> COMPONENT components/EventViewer-Host.ps1
 # ============================================================================
 # Component : EventViewer-Host
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Run state, host environment, detailed system profile and the timed prompt.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -3712,7 +3712,7 @@ function Read-EvdTimedChoiceCore {
 # >>> COMPONENT components/EventViewer-Events.ps1
 # ============================================================================
 # Component : EventViewer-Events
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Event rating, noise filter, error translations and safe Get-WinEvent helpers.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4090,7 +4090,7 @@ function Save-EvdTriageCsv {
 # >>> COMPONENT components/EventViewer-Triage.ps1
 # ============================================================================
 # Component : EventViewer-Triage
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Six-stage event triage engine (Invoke-EvdEventTriagePipeline).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4516,7 +4516,7 @@ function Invoke-EvdEventTriagePipeline {
 # >>> COMPONENT components/EventViewer-Changes.ps1
 # ============================================================================
 # Component : EventViewer-Changes
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Update, driver and program change list and the changed-since-it-stopped correlation.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4711,7 +4711,7 @@ function Get-EvdChangeCorrelation {
 # >>> COMPONENT components/EventViewer-EvtxExport.ps1
 # ============================================================================
 # Component : EventViewer-EvtxExport
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Portable .evtx exports (wevtutil epl, al, localemetadata).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4802,7 +4802,7 @@ function Export-EvdPortableEvtxLogs {
 # >>> COMPONENT components/EventViewer-Companion.ps1
 # ============================================================================
 # Component : EventViewer-Companion
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Companion diagnostics: storage, reliability, PnP, WinRE, Secure Boot, dumps, drivers, programs.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5308,7 +5308,7 @@ function Export-EvdCompanionDiagnostics {
 # >>> COMPONENT components/EventViewer-Join.ps1
 # ============================================================================
 # Component : EventViewer-Join
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Device join, Entra ID, domain and MDM state (read-only commands).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5653,7 +5653,7 @@ function Save-EvdJoinFiles {
 # >>> COMPONENT components/EventViewer-Recency.ps1
 # ============================================================================
 # Component : EventViewer-Recency
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Recency labels for the AI report (current versus historical evidence).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5943,7 +5943,7 @@ function Get-EvdAiAreaList {
 # >>> COMPONENT components/EventViewer-AiReport.ps1
 # ============================================================================
 # Component : EventViewer-AiReport
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : The 18-section AI diagnostic report and the end-of-run summary.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -6451,9 +6451,11 @@ brief and evidence-based. Write for a technician who will act on your answer.
 
 4. SOURCES (in this order)
    learn.microsoft.com and support.microsoft.com (KB articles, Windows release
-   health); the PC / motherboard maker's support page for the exact Manufacturer,
-   Model and SKU in SECTION 1; the hardware or application vendor; elevenforum.com
-   tutorials. Do not suggest driver-updater, registry-cleaner or "optimizer" tools
+   health at learn.microsoft.com/windows/release-health); msrc.microsoft.com
+   (Security Update Guide) and cisa.gov (Known Exploited Vulnerabilities, KEV) for
+   security questions; the PC / motherboard maker's support page for the exact
+   Manufacturer, Model and SKU in SECTION 1; the hardware or application vendor;
+   elevenforum.com tutorials (community, last). Do not suggest driver-updater, registry-cleaner or "optimizer" tools
    or undocumented registry hacks. Drivers: the PC maker's version first, otherwise
    the chip vendor's signed (WHQL) driver.
 
@@ -6474,7 +6476,21 @@ brief and evidence-based. Write for a technician who will act on your answer.
    - Kernel-Power 41 with BugcheckCode 0 = power loss or forced off; non-zero =
      a bugcheck (blue screen): match it to SECTION 8 dumps and BugCheck 1001.
    - WHEA-Logger 17/18/19/47: hardware path (CPU, RAM, PCIe). Check BIOS version and
-     overclock / XMP / EXPO settings before blaming Windows.
+     overclock / XMP / EXPO settings before blaming Windows. One corrected (nonfatal)
+     WHEA event is informational; act on repeated or fatal ones.
+   - Update error codes (first step, in this order: restart, free disk space, date
+     and time, Windows Update troubleshooter): 0x800F0922 = low space / System
+     Reserved partition / VPN; 0xC1900101 = driver; 0x80070005 = permissions or
+     antivirus; 0x80073712, 0x800F081F, 0x800F0831 = component store (the only
+     codes that may lead to DISM). Any other code: "unknown", then the Windows
+     Update troubleshooter and the Microsoft support page for that code.
+   - Security: for a missing or failed security update, tell the user to look the KB
+     up in the Microsoft Security Update Guide and the CVE in the CISA KEV catalog.
+     "In KEV" = exploited in the wild: install that update soon. Never name CVEs or
+     KB numbers from memory.
+   - Release health: before calling an update the cause, tell the user to open the
+     release health page for their exact Windows version and search the KB (status
+     Confirmed or Resolved, fixing KB). Never state a known issue from memory.
    - disk 7/51/153 or storahci / stornvme 129: confirm with SECTION 6 SMART counters
      before calling a disk failed; check cables, firmware and power settings.
    - Secure Boot 2023: NotStarted, InProgress and PendingReboot are normal. Only
@@ -6529,7 +6545,8 @@ brief and evidence-based. Write for a technician who will act on your answer.
      Viewer, sfc, DISM, chkdsk, reagentc, dsregcmd, Get-PhysicalDisk, Get-WinEvent)
      in Windows PowerShell 5.1 syntax. No PowerShell 7-only syntax, no extra
      modules, no scripts longer than 5 lines, no registry edits, no bcdedit /
-     diskpart / format, no deleting folders (System32, WinSxS, SoftwareDistribution),
+     diskpart / format, no deleting folders (System32, WinSxS, SoftwareDistribution; clearing the
+     Windows Update cache is also [CHANGES SYSTEM]),
      no "registry cleaner", "optimizer" or driver-updater tools.
    - Never suggest a BIOS / firmware update unless the PC maker's page for this exact
      model lists a fix for the symptom; then require AC power, a backed-up BitLocker
@@ -7224,7 +7241,7 @@ function Show-EvdRunSummary {
 # >>> COMPONENT components/EventViewer-Archive.ps1
 # ============================================================================
 # Component : EventViewer-Archive
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Archive packaging (Compress-Archive, .NET ZipFile, tar.exe) and the export space check.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -7364,7 +7381,7 @@ function Confirm-EvdExportSpace {
 # >>> COMPONENT components/EventViewer-Entry.ps1
 # ============================================================================
 # Component : EventViewer-Entry
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
 #             (read-only collection, returns the result) and Invoke-EvdTool (the

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Archive
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Archive packaging (Compress-Archive, .NET ZipFile, tar.exe) and the export space check.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.

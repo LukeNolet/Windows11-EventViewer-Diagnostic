@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Changes
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Update, driver and program change list and the changed-since-it-stopped correlation.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
