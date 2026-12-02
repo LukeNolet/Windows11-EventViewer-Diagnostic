@@ -728,10 +728,46 @@ Every pull request runs:
   `docs/guide/guide.html` (or bumping the version) run `node tools/build-guide.mjs` (needs
   Playwright with Chromium) and commit the new PDF and `docs/guide/guide.source.sha256`, which
   holds the hash of the `guide.html` and version the PDF was built from.
+- `tools/Watch-DiagnosticRun.ps1`: parse check only (see "Watching a test run" above); it is exercised in the VM.
 - `npm test`, `npm run lint` and `npm run build` for the documentation viewer in `src/`.
 
 To browse the scripts and docs locally: `npm install` then `npm run dev`.
 
+### Watching a test run (debugger VM)
+
+`tools\Watch-DiagnosticRun.ps1` is an optional, read-only helper for test runs in the debugger VM, so nobody has
+to say "done" after each run. Start it once in a normal (not elevated) window and leave it open:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Watch-DiagnosticRun.ps1
+```
+
+It needs only the signed-in user and never starts the script, elevates, or changes any setting; you still start
+the diagnostic run yourself and answer its UAC question. It refuses to run on anything but a Hyper-V guest
+(the host-vs-debugger check) unless `-AllowHost` is passed with your yes for that run.
+
+It watches the `logs` folder (next to the repo root, else next to the script; `-LogDir` overrides) for a new
+`EventViewerDiagnostics_Debug_*.log`. When that log gets its `Session End | ExitCode=N` line it waits for the
+ZIP to stop growing and writes `Watcher_Status_Latest.txt` (plus a dated copy, last 20 kept) into the same
+folder. The first line is `STATE=<state> ExitCode=<n>`:
+
+| State | Meaning |
+|---|---|
+| `COMPLETE` | Exit code 0, transcript shows "Diagnostic run complete.", no `[ERROR]` lines |
+| `COMPLETE_WITH_ERRORS` | The run ended but the exit code is not 0, an `[ERROR]` line exists, or the finish line is missing |
+| `ABORTED` | The launcher wrote `Launcher_Debug.log` (not elevated, UAC declined or timed out) |
+| `STALLED` | No new debug log line for `-StallMinutes` (default 20) and no `Session End` line |
+| `SUPERSEDED` | A newer run started before this one wrote its `Session End` line (closed or cancelled); the watcher then follows the newer run |
+
+The status also lists the debug log, transcript, report and ZIP names, whether the ZIP opens, its entry count,
+backslash entry names and empty files, and the `[ERROR]` and `[WARN]` lines of the debug log. It checks files
+only; the report itself still needs reading. `Watcher_Heartbeat.txt` is rewritten every poll (`WATCHING`,
+`RUNNING`, `WATCHER_STOPPED`) and `Watcher_Debug.log` holds the watcher's own log. The terminal shows only a
+short line per run. A run started with `/NoLog` writes no debug log and cannot be watched.
+
+Switches: `-LogDir`, `-PollSeconds` (5), `-StallMinutes` (20), `-TimeoutMinutes` (0 = none), `-ExitAfterRun`,
+`-IncludeExisting` (also report the newest existing run), `-AllowHost`. All of it stays in the git-ignored `logs`
+folder; never commit it.
 </details>
 
 ## Sources
