@@ -320,8 +320,12 @@ try {
     Assert-True ($repJ.Contains('UPN=u***@contoso.com') -and -not $repJ.Contains('user@contoso.com')) 'e-mail names are masked in SECTION 17'
     Assert-True ($repJ -notmatch '(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b') 'no full GUID is left in the report'
     $tClean = [PSCustomObject]@{ Events = @(); Stats = [ordered]@{}; TopProviders = @(); SuppressedNoiseCount = 0; UpdateTimeline = $null; Correlation = $null }
+    # Secure Boot state is read from the machine running the test (a CI runner may have it disabled): pin it
+    $sbOriginal = (Get-Item function:Get-EvdSecureBootState).ScriptBlock
+    function Get-EvdSecureBootState { [PSCustomObject]@{ NeedsAttention = $false; Verdict = 'Updated'; Summary = 'test' } }
     $rClean = Write-UnifiedAiDiagnosticReport -Triage $tClean -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $repClean = [System.IO.File]::ReadAllText($outFile)
+    Set-Item -Path function:Get-EvdSecureBootState -Value $sbOriginal
     Assert-True ($repClean.Contains('TOOL VERDICT   : NOTHING URGENT') -and $repClean.Contains('AREAS TO CHECK : none') -and $repClean.Contains('no action needed')) 'a clean PC gets the NOTHING URGENT verdict and no areas to check'
     Assert-True ($repJ.Contains('TOOL VERDICT   : 1 CURRENT finding(s)') -or $repJ -match 'TOOL VERDICT   : \d+ CURRENT finding') 'a PC with a failed update gets a CURRENT verdict'
 } catch {
