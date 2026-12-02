@@ -366,7 +366,13 @@ function Export-EvdCompanionDiagnostics {
     Write-ToolkitActivityStatus -Text 'Windows Driver Store (third-party driver packages)'
     $drvStoreRows = [System.Collections.Generic.List[object]]::new()
     $drvStoreSource = ''
-    if ($null -ne (Get-Command -Name 'Get-WindowsDriver' -ErrorAction SilentlyContinue)) {
+    # Get-WindowsDriver is a Windows PowerShell (DISM module) cmdlet. Under PowerShell 7 it is loaded
+    # through the compatibility layer and fails ("Class not registered"), and every failed attempt
+    # writes errors into dism.log that the report would then list as ongoing DISM problems. So it is
+    # only used under Windows PowerShell 5.x; PowerShell 7 goes straight to pnputil.
+    $isWinPs5 = ($PSVersionTable.PSVersion.Major -lt 6)
+    if (-not $isWinPs5 -and $null -ne $Notes) { $Notes.Add('Get-WindowsDriver skipped under PowerShell 7 (the DISM module fails there and writes errors to dism.log); using pnputil /enum-drivers.') }
+    if ($isWinPs5 -and $null -ne (Get-Command -Name 'Get-WindowsDriver' -ErrorAction SilentlyContinue)) {
         try {
             foreach ($wd in @(Get-WindowsDriver -Online -ErrorAction Stop)) {
                 if ($null -eq $wd) { continue }
