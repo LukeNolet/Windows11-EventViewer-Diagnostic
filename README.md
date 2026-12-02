@@ -757,6 +757,7 @@ folder. The first line is `STATE=<state> ExitCode=<n>`:
 | `COMPLETE_WITH_ERRORS` | The run ended but the exit code is not 0, an `[ERROR]` line exists, or the finish line is missing |
 | `ABORTED` | The launcher wrote `Launcher_Debug.log` (not elevated, UAC declined or timed out) |
 | `STALLED` | No new debug log line for `-StallMinutes` (default 20) and no `Session End` line |
+| `SUPERSEDED` | A newer run started before this one wrote its `Session End` line (closed or cancelled); the watcher then follows the newer run |
 
 The status also lists the debug log, transcript, report and ZIP names, whether the ZIP opens, its entry count,
 backslash entry names and empty files, and the `[ERROR]` and `[WARN]` lines of the debug log. It checks files

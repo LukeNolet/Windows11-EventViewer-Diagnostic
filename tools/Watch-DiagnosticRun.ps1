@@ -1,5 +1,5 @@
 # Component : tools/Watch-DiagnosticRun.ps1
-# Version   : 1.0.0
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or later (also parses on 5.0). No Administrator rights needed.
 # Purpose   : Watches the logs folder of a diagnostic run in the debugger VM and writes a
 #             status summary when the run ends, so nobody has to say "done" after each run.
@@ -12,7 +12,7 @@
 #             <logs>\Watcher_Status_<date_time>.txt (last 20 kept)
 #             <logs>\Watcher_Heartbeat.txt         (rewritten every poll; shows the watcher is alive)
 #             <logs>\Watcher_Debug.log             (verbose log of the watcher itself)
-# States    : WATCHING, RUNNING, COMPLETE, COMPLETE_WITH_ERRORS, ABORTED, STALLED, WATCHER_STOPPED
+# States    : WATCHING, RUNNING, COMPLETE, COMPLETE_WITH_ERRORS, ABORTED, STALLED, SUPERSEDED, WATCHER_STOPPED
 # Exit code : 0 watcher ended normally, 1 refused (host machine) or logs folder not usable.
 param(
     [string]$LogDir = '',
@@ -112,14 +112,14 @@ function Wait-FileStable {
 }
 
 function New-RunStatus {
-    param([string]$LogsFolder, [System.IO.FileInfo]$Debug, [hashtable]$End, [string]$StateOverride, [string]$Reason)
+    param([string]$LogsFolder, [System.IO.FileInfo]$Debug, [hashtable]$End, [string]$StateOverride, [string]$Reason, [DateTime]$Until = [DateTime]::MaxValue)
     $tag = [regex]::Match($Debug.Name, '_(\d{8}_\d{6}|\d{4}-\d{2}-\d{2}_\d{6}|[0-9_-]+)\.log$').Groups[1].Value
     $transcript = Get-ChildItem -LiteralPath $LogsFolder -Filter 'EventViewerDiagnostics_Transcript_*.log' -ErrorAction SilentlyContinue |
-        Where-Object { $_.LastWriteTime -ge $Debug.CreationTime.AddMinutes(-1) } | Sort-Object LastWriteTime | Select-Object -Last 1
+        Where-Object { $_.LastWriteTime -ge $Debug.CreationTime.AddMinutes(-1) -and $_.LastWriteTime -lt $Until } | Sort-Object LastWriteTime | Select-Object -Last 1
     $zipFile = Get-ChildItem -LiteralPath $LogsFolder -Filter 'EventViewer_Diagnostics_*.zip' -ErrorAction SilentlyContinue |
-        Where-Object { $_.LastWriteTime -ge $Debug.CreationTime.AddMinutes(-1) } | Sort-Object LastWriteTime | Select-Object -Last 1
+        Where-Object { $_.LastWriteTime -ge $Debug.CreationTime.AddMinutes(-1) -and $_.LastWriteTime -lt $Until } | Sort-Object LastWriteTime | Select-Object -Last 1
     $report = Get-ChildItem -LiteralPath $LogsFolder -Filter 'AI_Noteworthy_Events_Report_*.txt' -ErrorAction SilentlyContinue |
-        Where-Object { $_.LastWriteTime -ge $Debug.CreationTime.AddMinutes(-1) } | Sort-Object LastWriteTime | Select-Object -Last 1
+        Where-Object { $_.LastWriteTime -ge $Debug.CreationTime.AddMinutes(-1) -and $_.LastWriteTime -lt $Until } | Sort-Object LastWriteTime | Select-Object -Last 1
 
     $debugText = Read-SharedText -Path $Debug.FullName
     $errLines = @(); $warnLines = @()
@@ -202,7 +202,7 @@ if (-not $logs) {
 }
 if (-not $logs) { Write-Host '[ERROR] Logs folder not usable. Pass -LogDir <folder>.'; exit 1 }
 $script:WatcherLog = Join-Path $logs 'Watcher_Debug.log'
-Write-WatcherLog ('Watcher 1.0.0 started. PS ' + $PSVersionTable.PSVersion.ToString() + ' | env ' + $envName + ' | poll ' + $PollSeconds + ' s | stall ' + $StallMinutes + ' min | existing=' + $IncludeExisting.IsPresent)
+Write-WatcherLog ('Watcher 1.1.0 started. PS ' + $PSVersionTable.PSVersion.ToString() + ' | env ' + $envName + ' | poll ' + $PollSeconds + ' s | stall ' + $StallMinutes + ' min | existing=' + $IncludeExisting.IsPresent)
 Write-Host ('Watching for diagnostic runs. Status file: ' + (Join-Path $logs 'Watcher_Status_Latest.txt'))
 
 $seen = @{}
@@ -247,6 +247,18 @@ try {
             else {
                 $active.Refresh()
                 $end = Get-RunEnd -DebugPath $active.FullName
+                # A newer debug log means the tracked run was closed or replaced without a Session End line.
+                $newer = Get-ChildItem -LiteralPath $logs -Filter 'EventViewerDiagnostics_Debug_*.log' -ErrorAction SilentlyContinue |
+                    Where-Object { -not $seen.ContainsKey($_.FullName) } | Sort-Object CreationTime | Select-Object -First 1
+                if (-not $end.Ended -and $null -ne $newer) {
+                    $old = New-RunStatus -LogsFolder $logs -Debug $active -End $end -StateOverride 'SUPERSEDED' -Reason 'a newer run started before this one wrote its Session End line (closed or cancelled)' -Until $newer.CreationTime
+                    Publish-Status -LogsFolder $logs -Status $old
+                    Write-WatcherLog ('Run superseded: ' + $active.Name + ' by ' + $newer.Name)
+                    $seen[$newer.FullName] = 'active'; $active = $newer
+                    Write-Host 'Earlier run was replaced by a newer one; watching the newer run.'
+                    $finished++
+                    continue
+                }
                 Set-Heartbeat -LogsFolder $logs -State 'RUNNING' -Detail ('Log=' + $active.Name + ' LastWrite=' + $active.LastWriteTime.ToString('HH:mm:ss'))
                 $status = $null
                 if ($end.Ended) {
