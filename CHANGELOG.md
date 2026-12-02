@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   Windows PowerShell 5.1, `Compress-Archive` stored backslashes (`companion\x.txt`), which the ZIP format does not
   allow and some tools show as one odd file name. `Compress-Archive` and `tar.exe` remain as fallbacks (tar.exe
   still handles files over 2 GB). Found in the VM report audit.
+- Under PowerShell 7 the driver store check no longer calls `Get-WindowsDriver` (the DISM module fails there with
+  "Class not registered" and each attempt wrote errors into `dism.log`, which SECTION 12 then listed as ongoing
+  DISM errors). It goes straight to `pnputil /enum-drivers`; Windows PowerShell 5.1 is unchanged. Found in the VM
+  report audit.
 
 ### Changed
 - README Sources: removed a duplicate "PowerShell Support Lifecycle" entry (the more detailed one is kept). Documentation only;

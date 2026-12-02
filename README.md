@@ -509,7 +509,7 @@ and is git-ignored). If `logs\` cannot be written they go to `%TEMP%` instead, a
 | `companion\secure_boot_servicing.csv` | Secure Boot 2023 certificate status and verdict |
 | `companion\winre_status.txt` | `reagentc /info` (Windows Recovery Environment status only) |
 | `companion\cbs_sr_tail.txt`, `companion\dism_log_tail.txt` | The last 5000 Component-Based Servicing (CBS) `[SR]` lines (System File Checker runs) and the last 500 dism.log lines |
-| `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Third-party driver packages (`Get-WindowsDriver -Online`, `pnputil /enum-drivers` as fallback) and in-use driver versions |
+| `companion\driver_store.csv`, `companion\hardware_signed_drivers.csv` | Third-party driver packages (`Get-WindowsDriver -Online` under Windows PowerShell 5.1; under PowerShell 7 it is skipped, because the DISM module fails there and writes errors to `dism.log`, and `pnputil /enum-drivers` is used; the Signer column shows `Signed` from the first and the signer name from the second) and in-use driver versions |
 | `companion\installed_programs.csv` | Installed programs from the Uninstall registry keys |
 | `companion\device_join_status.txt` | Join verdict and the full output of `dsregcmd /status` and, on domain-joined PCs, `gpresult /r /scope:computer` |
 | `companion\mdm_enrollments.csv` | MDM enrollments (`EnrollmentId`, `ProviderID`, `UPN`, `EnrollmentType`, `EnrollmentState`, `DiscoveryUrl`) |
