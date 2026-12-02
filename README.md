@@ -77,6 +77,7 @@ still working. There is no progress bar at the top of the window.
 | `/Level1`, `/Level2`, `/Level3` | Default the detail-level prompt to that level |
 | `/NonInteractive` | No prompts or pauses; defaults are used, and a typed confirmation is answered "no" unless `TOOLKIT_CONFIRM=CONTINUE` is set |
 | `/ForcePS5` | Use Windows PowerShell 5.1 even if PowerShell 7 is installed |
+| `/AllowPreview` | Use PowerShell 7 preview (pre-release) without asking when no stable PowerShell 7 exists |
 | `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
 | `/NoLog` | Do not write the debug log and transcript to `logs\` |
 | `/AllowScroll` | Keep normal scrollback during the run |
@@ -127,7 +128,7 @@ repair Windows). It only warns for 32-bit PowerShell on 64-bit Windows and for m
 `Get-BitLockerVolume`, `Get-PhysicalDisk`, `Get-StorageReliabilityCounter`, `Get-WindowsDriver`,
 `Get-PnpDevice` or `Get-HotFix` (those sections are skipped or use a fallback). It also says
 whether PowerShell 7 can be installed safely on this PC and the exact command (optional; 32-bit
-Windows is not supported). PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. Both editions run the same code, so there is no build limit besides
+Windows is not supported). PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. Only PowerShell and Windows Terminal published by Microsoft are used (valid Microsoft signature, or the Microsoft Store package from publisher id `8wekyb3d8bbwe`); anything else is ignored with a warning. PowerShell **preview** is used only when no stable PowerShell 7 exists: the tool warns and asks first (default: Windows PowerShell 5.1), `/AllowPreview` skips the question, and a non-interactive run falls back to 5.1. Both editions run the same code, so there is no build limit besides
 10240; the edition advisory still points to the matching file.
 
 Logs are written only to the `logs` folder next to the script, never shown in the terminal:
