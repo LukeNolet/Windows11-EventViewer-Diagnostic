@@ -701,7 +701,6 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Using command line arguments for Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/command-line-arguments) - Microsoft Learn: the Windows Terminal handoff.
 - [Tutorial: Set the progress bar in the Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences) - Microsoft Learn: taskbar progress (OSC 9;4).
 - [Command prompt (Cmd. exe) command-line string limitation](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation) - Microsoft Learn: batch line length limit.
-- [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: supported PowerShell versions.
 - [Registry Redirector](https://learn.microsoft.com/en-us/windows/win32/winprog64/registry-redirector) - Microsoft Learn: a 32-bit process sees `HKLM\Software` through `Wow6432Node`, so the Windows version and pending-restart keys are read from the 64-bit view.
 - [Get-WindowsDriver](https://learn.microsoft.com/en-us/powershell/module/dism/get-windowsdriver) - Microsoft Learn: third-party driver packages in SECTION 13 (without `-All` only third-party drivers are listed).
 - [GetProtectionStatus method of the Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/getprotectionstatus-win32-encryptablevolume) - Microsoft Learn: BitLocker protection status in SECTION 1 (shared Toolkit-BitLockerStatus).
