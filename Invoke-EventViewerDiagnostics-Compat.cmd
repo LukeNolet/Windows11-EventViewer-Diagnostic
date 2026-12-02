@@ -8209,7 +8209,7 @@ function Compress-EvdDiagnosticBundle {
         [AllowEmptyCollection()]
         [System.Collections.Generic.List[string]]$Notes
     )
-    Enter-EvdStep -Label 'Packaging the ZIP bundle (Compress-Archive, .NET ZipFile or tar.exe)'
+    Enter-EvdStep -Label 'Packaging the ZIP bundle (.NET ZipArchive, Compress-Archive or tar.exe)'
 
     # Guard against Windows PowerShell 5.1 (.NET Framework 4.x) ZipArchive 2 GB per-file limit
     $maxSafeBytes = [int64]1932735283
@@ -8223,8 +8223,40 @@ function Compress-EvdDiagnosticBundle {
         Write-Host ('  - [INFO] Large file(s) detected; checking tar.exe for ZIP64 packaging: ' + $names) -ForegroundColor Cyan
     }
 
+    # Preferred: write the ZIP with System.IO.Compression.ZipArchive and forward-slash entry names.
+    # Compress-Archive in Windows PowerShell 5.1 stores names with backslashes (companion\x.txt),
+    # which the ZIP format does not allow and some tools and Linux unzip show as one odd file name.
+    if ((Get-ToolkitItemCount $oversized) -eq 0) {
+        $zipStream = $null
+        $zipArchive = $null
+        try {
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction Stop }
+            Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+            [object[]]$stageFiles = @(Get-ChildItem -LiteralPath $StagingDir -Recurse -File -Force -ErrorAction Stop)
+            if ((Get-ToolkitItemCount $stageFiles) -eq 0) { throw 'Staging directory is empty.' }
+            $rootLen = $StagingDir.TrimEnd('\').Length + 1
+            $zipStream = [System.IO.File]::Open($ZipPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::ReadWrite)
+            $zipArchive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+            foreach ($sf in $stageFiles) {
+                $entryName = $sf.FullName.Substring($rootLen).Replace('\', '/')
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zipArchive, $sf.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+            }
+            $zipArchive.Dispose()
+            $zipArchive = $null
+            $zipStream.Dispose()
+            $zipStream = $null
+            $zipped = (Test-Path -LiteralPath $ZipPath)
+        } catch {
+            if ($null -ne $Notes) { $Notes.Add('ZipArchive packaging failed, trying Compress-Archive: ' + $_.Exception.Message) }
+            if ($null -ne $zipArchive) { try { $zipArchive.Dispose() } catch {} }
+            if ($null -ne $zipStream) { try { $zipStream.Dispose() } catch {} }
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
     $hasCompressCmdlet = ($null -ne (Get-Command -Name 'Compress-Archive' -ErrorAction SilentlyContinue))
-    if ((Get-ToolkitItemCount $oversized) -eq 0 -and $hasCompressCmdlet) {
+    if (-not $zipped -and (Get-ToolkitItemCount $oversized) -eq 0 -and $hasCompressCmdlet) {
         try {
             if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction Stop }
             [string[]]$childPaths = @(Get-ChildItem -LiteralPath $StagingDir -Force | Select-Object -ExpandProperty FullName)
@@ -8235,7 +8267,7 @@ function Compress-EvdDiagnosticBundle {
             if ($null -ne $Notes) { $Notes.Add('Compress-Archive fell back to .NET ZipFile: ' + $_.Exception.Message) }
             if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
         }
-    } elseif ((Get-ToolkitItemCount $oversized) -eq 0) {
+    } elseif (-not $zipped -and (Get-ToolkitItemCount $oversized) -eq 0) {
         if ($null -ne $Notes) { $Notes.Add('Compress-Archive cmdlet unavailable; using .NET System.IO.Compression.ZipFile fallback.') }
     }
 
