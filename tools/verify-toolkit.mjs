@@ -13,7 +13,8 @@
  *     "launcherFiles": ["scripts/Invoke-EventViewerDiagnostics.cmd"],
  *     "versionFiles": ["CHANGELOG.md", "package.json", "metadata.json"],   // optional
  *     "sha256sums": "SHA256SUMS.txt",                                       // optional
- *     "ignore": ["node_modules/", "dist/"]                                  // optional prefixes
+ *     "ignore": ["node_modules/", "dist/"],                                 // optional prefixes
+ *     "functionPrefix": "Evd"                                               // optional, see check 9
  *   }
  *
  * Checks:
@@ -30,6 +31,16 @@
  *  6b. Batch lines above the payload marker stay under 1000 characters.
  *  7. TOOL_ADMIN_REASON / TOOL_TITLE contain no characters that break cmd echo.
  *  8. SHA256SUMS.txt (when configured) matches the files it lists.
+ *  9. Composability (docs/ARCHITECTURE.md in Powershell-sub-components-), so a tool's
+ *     modules can be embedded next to other tools' modules in a host or all-in-one script:
+ *     a. no PowerShell function is defined twice in one launcher payload (the second
+ *        definition would silently replace the first);
+ *     b. no tool function uses the shared "Toolkit" noun prefix;
+ *     c. when toolkit.json sets "functionPrefix", every function the tool defines
+ *        (its own component files and the payload outside COMPONENT blocks) has a noun
+ *        that starts with that prefix: Get-EvdRecency, Invoke-SbTool;
+ *     d. tool module files (components/*.ps1 that are not shared Toolkit-*.ps1) never
+ *        call "exit": only the launcher's last payload lines end the process.
  *
  * Exit code: 0 when every check passes, 1 otherwise.
  */
@@ -208,6 +219,75 @@ function checkSums(rel) {
   }
 }
 
+const FUNC_RE = /^\s*function\s+(?:(?:global|script):)?([A-Za-z]+)-([A-Za-z0-9_]+)\b/i;
+const SHARED_FILE = /(^|\/)Toolkit-[A-Za-z0-9]+\.ps1$/;
+
+// Functions defined in tool-owned code: everything outside "# >>> COMPONENT" blocks that
+// embed shared Toolkit-*.ps1 files. Returns [{ name, noun, line }].
+function toolFunctions(text, { skipShared }) {
+  const out = [];
+  let inShared = false;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const s = l.match(/^# >>> COMPONENT (\S+)\s*$/);
+    if (s) { inShared = skipShared && SHARED_FILE.test(s[1]); continue; }
+    if (/^# <<< COMPONENT /.test(l)) { inShared = false; continue; }
+    if (inShared) continue;
+    const m = l.match(FUNC_RE);
+    if (m) out.push({ name: `${m[1]}-${m[2]}`, noun: m[2], line: i + 1 });
+  }
+  return out;
+}
+
+function checkComposability(cfg, files) {
+  const prefix = cfg.functionPrefix || '';
+  if (prefix && !/^[A-Z][a-z]+$/.test(prefix)) fail(`toolkit.json: functionPrefix "${prefix}" must be one capital letter followed by lower-case letters (Evd, Sb)`);
+  const nounOk = (noun) => noun.startsWith(prefix) && (noun.length === prefix.length || /[A-Z0-9]/.test(noun[prefix.length]));
+  let defined = 0;
+
+  // (a) duplicates across the whole payload, shared components included.
+  for (const rel of cfg.launcherFiles || []) {
+    const p = path.join(ROOT, rel);
+    if (!fs.existsSync(p)) continue;
+    const text = fs.readFileSync(p, 'latin1');
+    const idx = text.indexOf(MARKER);
+    if (idx < 0) continue;
+    const payload = text.slice(idx);
+    const offset = text.slice(0, idx).split('\n').length - 1;
+    const seen = new Map();
+    checks++;
+    for (const f of toolFunctions(payload, { skipShared: false })) {
+      const key = f.name.toLowerCase();
+      if (seen.has(key)) fail(`${rel}: function ${f.name} is defined twice (lines ${seen.get(key) + offset} and ${f.line + offset}); the second silently replaces the first`);
+      else seen.set(key, f.line);
+    }
+    // (b) and (c) for code written inline in the launcher payload.
+    for (const f of toolFunctions(payload, { skipShared: true })) {
+      if (/^Toolkit/.test(f.noun)) continue; // embedded copies are checked by check-shared-drift
+      defined++;
+      checks++;
+      if (prefix && !nounOk(f.noun)) fail(`${rel}:${f.line + offset}: ${f.name} does not use the tool prefix "${prefix}" (functionPrefix in toolkit.json)`);
+    }
+  }
+
+  // (b), (c) and (d) for the tool's own component files.
+  for (const rel of files.filter((f) => /^(components|modular\/lib\/components)\/.+\.ps1$/i.test(f) && !SHARED_FILE.test(f))) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'latin1');
+    for (const f of toolFunctions(text, { skipShared: false })) {
+      defined++;
+      checks++;
+      if (/^Toolkit/.test(f.noun)) fail(`${rel}:${f.line}: ${f.name} uses the shared "Toolkit" prefix; tool functions must not`);
+      else if (prefix && !nounOk(f.noun)) fail(`${rel}:${f.line}: ${f.name} does not use the tool prefix "${prefix}" (functionPrefix in toolkit.json)`);
+    }
+    checks++;
+    const lines = text.split(/\r?\n/);
+    const ex = lines.findIndex((l) => /^\s*exit(\s|$|;)/i.test(l.replace(/#.*$/, '')) || /[;{]\s*exit(\s+\S+)?\s*(;|}|$)/i.test(l.replace(/#.*$/, '')));
+    if (ex >= 0) fail(`${rel}:${ex + 1}: a module file calls exit; return a code and let the launcher exit`);
+  }
+  ok(`${defined} tool functions checked for duplicates${prefix ? ` and the "${prefix}" prefix` : ' (no functionPrefix set yet)'}`);
+}
+
 function main() {
   const cfg = readConfig();
   if (!cfg) return;
@@ -269,6 +349,8 @@ function main() {
   }
 
   if (cfg.sha256sums) checkSums(cfg.sha256sums);
+
+  checkComposability(cfg, files);
 
   console.log('');
   if (failures) {
