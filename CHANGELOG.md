@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   signed-in user.
 
 ### Changed
+- README Sources: removed a duplicate "PowerShell Support Lifecycle" entry (the more detailed one is kept). Documentation only;
+  no script or version change.
 - Join checks are local-only: `nltest /dsgetdc`, `nltest /sc_query` and `w32tm /query /status` are no longer
   run (they can contact the network). The report shows DC locator and secure channel as "not checked" and a
   note says so. `dsregcmd /status`, the MDM registry read and `gpresult /r /scope:computer` remain.
