@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   writes `logs\Launcher_Debug.log` and prints one `[ABORTED]` line pointing to it, instead of writing no log and
   printing several lines. Synced from Powershell-sub-components- 1.11.1 (launcher block). Needs only the
   signed-in user.
+- The Mode 1 ZIP is now written with .NET `ZipArchive` and forward-slash entry names (`companion/x.txt`). Under
+  Windows PowerShell 5.1, `Compress-Archive` stored backslashes (`companion\x.txt`), which the ZIP format does not
+  allow and some tools show as one odd file name. `Compress-Archive` and `tar.exe` remain as fallbacks (tar.exe
+  still handles files over 2 GB). Found in the VM report audit.
 
 ### Changed
 - Join checks are local-only: `nltest /dsgetdc`, `nltest /sc_query` and `w32tm /query /status` are no longer

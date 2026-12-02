@@ -489,7 +489,9 @@ Mode 1 writes `EventViewer_Diagnostics_<date_time>.zip` and a copy of the report
 it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`) into the `logs` folder next to the
 script, the same folder as the debug log and transcript (`logs\` is created when missing
 and is git-ignored). If `logs\` cannot be written they go to `%TEMP%` instead, and a
-`[WARN]` line says where. This needs only the signed-in user's rights. The ZIP holds:
+`[WARN]` line says where. This needs only the signed-in user's rights. The ZIP is written with
+.NET `ZipArchive` and forward-slash entry names (`companion/x.txt`); `Compress-Archive` and
+`tar.exe` are fallbacks. The ZIP holds:
 
 | File | Content |
 | --- | --- |
@@ -692,6 +694,7 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Go back to the previous version of Windows](https://support.microsoft.com/en-us/windows/deployment/install-upgrade/go-back-to-the-previous-version-of-windows) - Microsoft Support: the 10-day feature update rollback.
 - [REAgentC command-line options](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/reagentc-command-line-options) - Microsoft Learn: `reagentc /info`.
 - [Compress-Archive](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.archive/compress-archive) - Microsoft Learn: ZIP packaging and its 2 GB file limit.
+- [ZipArchive Class](https://learn.microsoft.com/en-us/dotnet/api/system.io.compression.ziparchive) and [ZipFileExtensions.CreateEntryFromFile](https://learn.microsoft.com/en-us/dotnet/api/system.io.compression.zipfileextensions.createentryfromfile) - Microsoft Learn: the primary ZIP writer.
 - [ZipFile.CreateFromDirectory Method](https://learn.microsoft.com/en-us/dotnet/api/system.io.compression.zipfile.createfromdirectory) - Microsoft Learn: the .NET ZIP fallback.
 - [SetConsoleMode function](https://learn.microsoft.com/en-us/windows/console/setconsolemode) - Microsoft Learn: QuickEdit and virtual terminal (VT) console modes.
 - [SetThreadExecutionState function (winbase.h)](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate) - Microsoft Learn: keeping the PC awake during the run.
