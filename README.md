@@ -509,6 +509,8 @@ and is git-ignored). If `logs\` cannot be written they go to `%TEMP%` instead, a
 | `companion\local_ai\*.txt` | Local AI stack snapshots (see [Local AI stack](#local-ai-stack-optional)); only the ones that apply to this PC |
 | `companion\device_join_events.csv` | Critical and Error events from the Group Policy, AAD, User Device Registration and DeviceManagement logs |
 
+Run output is never committed: the report file name pattern `AI_Noteworthy_Events_Report*.txt`, the ZIP and `logs/` are in `.gitignore`.
+
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
 copies. Mode 3 writes nothing (except the logs in `logs\`, unless `/NoLog`).
 
