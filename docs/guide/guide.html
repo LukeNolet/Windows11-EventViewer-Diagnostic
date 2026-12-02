@@ -94,7 +94,7 @@ shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit 
 
 <table>
   <tr><th>Export mode</th><th>Writes</th></tr>
-  <tr><td>[1] Full bundle (default)</td><td><code>EventViewer_Diagnostics_&lt;date_time&gt;.zip</code> plus a copy of the report next to it</td></tr>
+  <tr><td>[1] Full bundle (default)</td><td><code>EventViewer_Diagnostics_&lt;date_time&gt;.zip</code> plus a copy of the report next to it, both in the <code>logs</code> folder next to the script (<code>%TEMP%</code> if that is not writable)</td></tr>
   <tr><td>[2] CSV and report</td><td><code>EventViewer_Triage_&lt;date_time&gt;.csv</code> and the report, no <code>.evtx</code> copies</td></tr>
   <tr><td>[3] Console only</td><td>Nothing</td></tr>
 </table>
@@ -123,10 +123,10 @@ shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit 
   <li>Application crashes (1000), hangs (1002) and Windows Error Reporting (1001).</li>
   <li>Windows Update history, failed installs, driver installs, Trusted Platform Module (TPM) events and Secure Boot 2023 certificate status.</li>
   <li>All other System and Application critical and error events, with the top error providers.</li>
-  <li>Device join, Entra ID, domain and MDM state, in every mode: <code>dsregcmd /status</code> and <code>w32tm /query /status</code> always;
-      <code>nltest /dsgetdc</code>, <code>nltest /sc_query</code>, <code>gpresult /r /scope:computer</code> and Group Policy errors on domain-joined PCs;
+  <li>Device join, Entra ID, domain and MDM state, in every mode: <code>dsregcmd /status</code> always;
+      <code>gpresult /r /scope:computer</code> and Group Policy errors on domain-joined PCs (local-only: no ping and no network calls, so the domain controller locator, secure channel and time source are not checked);
       MDM enrollments and AAD / device registration / MDM log errors when the PC is joined, registered or enrolled. A PC that is not joined is
-      normal (scorecard area 12 OK); an unreachable domain controller off the network is INFO.</li>
+      normal (scorecard area 12 OK); a domain controller that was not checked is shown as "not checked".</li>
 </ol>
 <p>Event IDs are always read with their provider: <code>disk</code> ID 7 is a bad block, other providers' ID 7 mean something else.
 Known background noise (for example DCOM 10016) is counted but kept out of the findings.</p>
@@ -193,12 +193,12 @@ suggesting a fix.</p>
 
 <h2>7. Safety</h2>
 <ul>
-  <li>Only writes its own output files (script folder, else <code>%TEMP%</code>, else <code>%PUBLIC%\Documents</code>).</li>
+  <li>Only writes its own output files (script folder and its <code>logs</code> folder, else <code>%TEMP%</code>, else <code>%PUBLIC%\Documents</code>).</li>
   <li>QuickEdit and sleep prevention are changed for this session only and restored at exit; the whole session is replayed into the
       window so it can be scrolled and copied.</li>
   <li><code>reagentc /info</code> only; never <code>reagentc /getrecoverysettings</code>.</li>
   <li>Installed programs are read from the Uninstall registry keys, never from <code>Win32_Product</code>.</li>
-  <li>Join checks are read-only: never <code>dsregcmd /leave</code>, <code>nltest /sc_reset</code> or <code>gpupdate</code>; <code>nltest</code> and <code>gpresult</code> have a time limit.</li>
+  <li>Join checks are read-only: never <code>dsregcmd /leave</code>, <code>nltest /sc_reset</code> or <code>gpupdate</code>; <code>gpresult</code> has a time limit. Nothing contacts the network.</li>
 </ul>
 
 <h2 class="pagebreak">8. Sources</h2>
@@ -230,9 +230,7 @@ suggesting a fix.</p>
   <li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation">Command prompt (Cmd. exe) command-line string limitation</a> - Microsoft Learn: batch line length limit.</li>
   <li><a href="https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle">PowerShell Support Lifecycle</a> - Microsoft Learn: supported PowerShell versions.</li>
   <li><a href="https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-device-dsregcmd">Troubleshoot devices by using the dsregcmd command</a> - Microsoft Learn: join type, DeviceAuthStatus and user-context fields.</li>
-  <li><a href="https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc731935(v=ws.11)">Nltest</a> - Microsoft Learn: <code>/dsgetdc</code> and <code>/sc_query</code>.</li>
   <li><a href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/gpresult">gpresult</a> - Microsoft Learn: <code>/r</code> and <code>/scope computer</code>.</li>
-  <li><a href="https://learn.microsoft.com/en-us/windows-server/networking/windows-time-service/windows-time-service-tools-and-settings">Windows Time service tools and settings</a> - Microsoft Learn: <code>w32tm /query /status</code>.</li>
   <li><a href="https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/maximum-tolerance-for-computer-clock-synchronization">Maximum tolerance for computer clock synchronization</a> - Microsoft Learn: 5-minute Kerberos clock tolerance.</li>
   <li><a href="https://learn.microsoft.com/en-us/windows/client-management/mdm-diagnose-enrollment">Diagnose MDM enrollment failures</a> - Microsoft Learn: the Enrollments registry key and the DeviceManagement Admin log.</li>
 </ul>
