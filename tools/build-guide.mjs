@@ -2,7 +2,7 @@
 // Builds docs/Windows11_EventViewer_Diagnostics_Guide.pdf from docs/guide/guide.html.
 // Usage: node tools/build-guide.mjs
 // Needs Playwright with Chromium (npm install --no-save playwright; npx playwright install chromium).
-// Rules for editing the guide: GEMINI.md
+// Edit docs/guide/guide.html, never the PDF.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
