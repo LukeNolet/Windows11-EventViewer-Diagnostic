@@ -6,6 +6,7 @@
 *.etl
 *.cab
 *.zip
+AI_Noteworthy_Events_Report*.txt
 
 # Temporary and backup artifacts
 *.tmp

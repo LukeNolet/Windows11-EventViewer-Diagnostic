@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   the script (the same folder as the debug log and transcript) instead of next to the script. `logs\` is
   created when missing and is git-ignored; if it cannot be written the files go to `%TEMP%` with a `[WARN]`
   line. New function `Get-EvdBundleOutputDir`. Mode 2 output is unchanged. Needs only the signed-in user.
+- `.gitignore` now ignores `AI_Noteworthy_Events_Report*.txt`. Mode 2 still writes the report next to the script and its
+  file name carries the PC name, so it cannot be committed by accident.
 
 ### Added
 - Only PowerShell and Windows Terminal published by Microsoft are used: a valid Microsoft Authenticode
