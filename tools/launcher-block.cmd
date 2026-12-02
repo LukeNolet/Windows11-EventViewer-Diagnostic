@@ -21,6 +21,7 @@ set "TOOLKIT_LAUNCHER_VERSION=1"
 set "TOOLKIT_FORCE_PS5=0"
 set "TOOLKIT_NONINTERACTIVE=0"
 set "TOOLKIT_SKIP_WT_PROMPT=0"
+set "TOOLKIT_ALLOW_PREVIEW=0"
 set "TOOLKIT_NO_LOG=0"
 set "TOOLKIT_ALLOW_SCROLL=0"
 set "TOOLKIT_TOOL_ARGS="
@@ -45,6 +46,8 @@ if /I "%~1"=="/NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK
 if /I "%~1"=="-NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
 if /I "%~1"=="/NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
 if /I "%~1"=="-NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/AllowPreview" (set "TOOLKIT_ALLOW_PREVIEW=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-AllowPreview" (set "TOOLKIT_ALLOW_PREVIEW=1" & shift & goto TK_PARSE)
 if /I "%~1"=="/NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
 if /I "%~1"=="-NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
 if /I "%~1"=="/AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
@@ -81,6 +84,7 @@ echo Standard switches (all toolkit scripts):
 echo   /ForcePS5        Use Windows PowerShell 5.1 even if PowerShell 7 is installed
 echo   /NonInteractive  No prompts or pauses; abort instead of asking for UAC
 echo   /NoWT            Stay in this console; do not reopen in Windows Terminal
+echo   /AllowPreview    Use PowerShell 7 PREVIEW (pre-release) without asking when no stable PowerShell 7 exists
 echo   /NoLog           Do not write a log file
 echo   /AllowScroll     Keep normal scrollback during the run (no-scroll screen off)
 echo(  /?               Show this help
@@ -100,15 +104,20 @@ if "%TOOL_PS5_ONLY%"=="1" set "TOOLKIT_FORCE_PS5=1"
 set "TK_PS7_EXE="
 set "TK_PS7_TRUST="
 :: PowerShell 7 search order: 1 MSI install, 2 Microsoft Store / MSIX execution alias, 3 the alias found by where.exe
-:: (some Windows builds hide the alias from "if exist"), 4 the Store package folder (needs rights to list WindowsApps).
+:: (some Windows builds hide the alias from "if exist"), 4 the Store package folder (needs rights to list WindowsApps),
+:: 5 PowerShell PREVIEW (MSI or Store alias), only when no stable build exists. Whatever is found is verified as
+:: published by Microsoft, and a preview needs consent, before it is used (section 2b below).
 if not "%TOOLKIT_FORCE_PS5%"=="1" if exist "%PF64%\PowerShell\7\pwsh.exe" set "TK_PS7_EXE=%PF64%\PowerShell\7\pwsh.exe"
 if not "%TOOLKIT_FORCE_PS5%"=="1" if not defined TK_PS7_EXE if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe" set "TK_PS7_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
 if not "%TOOLKIT_FORCE_PS5%"=="1" if not defined TK_PS7_EXE for /f "delims=" %%P in ('"%SYS_DIR%\where.exe" "%LOCALAPPDATA%\Microsoft\WindowsApps:pwsh.exe" 2^>nul') do if not defined TK_PS7_EXE set "TK_PS7_EXE=%%P" & set "TK_PS7_TRUST=1"
 if not "%TOOLKIT_FORCE_PS5%"=="1" if not defined TK_PS7_EXE for /f "delims=" %%P in ('dir /b /ad /o:n "%PF64%\WindowsApps\Microsoft.PowerShell_*__8wekyb3d8bbwe" 2^>nul') do if exist "%PF64%\WindowsApps\%%P\pwsh.exe" set "TK_PS7_EXE=%PF64%\WindowsApps\%%P\pwsh.exe"
+if not "%TOOLKIT_FORCE_PS5%"=="1" if not defined TK_PS7_EXE if exist "%PF64%\PowerShell\7-preview\pwsh.exe" set "TK_PS7_EXE=%PF64%\PowerShell\7-preview\pwsh.exe"
+if not "%TOOLKIT_FORCE_PS5%"=="1" if not defined TK_PS7_EXE if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh-preview.exe" set "TK_PS7_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh-preview.exe"
 if defined TK_PS7_EXE set "TOOLKIT_PS_ENGINE=PowerShell7"
 if defined TK_PS7_EXE set "PS_EXE=%TK_PS7_EXE%"
 set "TK_FWD="
 if "%TOOLKIT_FORCE_PS5%"=="1" set "TK_FWD=%TK_FWD% /ForcePS5"
+if "%TOOLKIT_ALLOW_PREVIEW%"=="1" set "TK_FWD=%TK_FWD% /AllowPreview"
 if "%TOOLKIT_NO_LOG%"=="1" set "TK_FWD=%TK_FWD% /NoLog"
 if "%TOOLKIT_ALLOW_SCROLL%"=="1" set "TK_FWD=%TK_FWD% /AllowScroll"
 set "TK_FWD=%TK_FWD%%TOOLKIT_TOOL_ARGS%"
@@ -131,6 +140,11 @@ if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_FOUND
 if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
 if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
 if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE for /f "delims=" %%P in ('"%SYS_DIR%\where.exe" "%LOCALAPPDATA%\Microsoft\WindowsApps:wt.exe" 2^>nul') do if not defined TK_WT_EXE set "TK_WT_EXE=%%P"
+if not defined TK_WT_EXE for /f "delims=" %%P in ('dir /b /ad /o:n "%PF64%\WindowsApps\Microsoft.WindowsTerminal_*__8wekyb3d8bbwe" 2^>nul') do if exist "%PF64%\WindowsApps\%%P\wt.exe" set "TK_WT_EXE=%PF64%\WindowsApps\%%P\wt.exe"
+:: Use Windows Terminal only when wt.exe is verified as published by Microsoft (signature, or the Microsoft Store package for the alias)
+if defined TK_WT_EXE "%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "$p = $env:TK_WT_EXE; $ms = '^CN=Microsoft Corporation(,|$)'; $ok = $false; try { $s = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction Stop; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match $ms) { $ok = $true } } catch {}; if (-not $ok -and $p -like '*\WindowsApps\*') { try { $k = @(Get-AppxPackage -Name 'Microsoft.WindowsTerminal' -ErrorAction Stop | Where-Object { $_.PublisherId -eq '8wekyb3d8bbwe' -and $_.Publisher -match $ms }); if ($k.Count -gt 0) { $ok = $true } } catch {} }; if ($ok) { exit 0 } else { exit 20 }" >nul 2>&1
+if defined TK_WT_EXE if "%ERRORLEVEL%"=="20" set "TK_WT_EXE="
 :TK_WT_FOUND
 
 :: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
@@ -202,6 +216,34 @@ if "%ERRORLEVEL%"=="0" exit /b 0
 echo [INFO] Unable to launch Windows Terminal; continuing in the current console.
 
 :TK_WT_DONE
+:: 2b. VERIFY THE POWERSHELL 7 FOUND ABOVE (runs only in the instance that will run the payload, so a UAC
+:: relaunch or the Windows Terminal handoff does not ask twice). Exit 0 = Microsoft stable, 10 = Microsoft
+:: PREVIEW, 20 = could not be verified as published by Microsoft.
+if not defined TK_PS7_EXE goto TK_PS7_CHECKED
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "$p = $env:TK_PS7_EXE; $ms = '^CN=Microsoft Corporation(,|$)'; $ok = $false; $pre = ($p -match '\\7-preview\\|pwsh-preview\.exe'); try { $s = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction Stop; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match $ms) { $ok = $true } } catch {}; if (-not $ok -and $p -like '*\WindowsApps\*') { try { $k = @(Get-AppxPackage -Name 'Microsoft.PowerShell*' -ErrorAction Stop | Where-Object { $_.PublisherId -eq '8wekyb3d8bbwe' -and $_.Publisher -match $ms }); if ($k.Count -gt 0) { $ok = $true } } catch {} }; if ($ok -and -not $pre) { try { $v = (Get-Item -LiteralPath $p -ErrorAction Stop).VersionInfo.ProductVersion; if ($v -match '-(preview|rc)') { $pre = $true } } catch {} }; if (-not $ok) { exit 20 }; if ($pre) { exit 10 }; exit 0" >nul 2>&1
+set "TK_PS7_RC=%ERRORLEVEL%"
+if "%TK_PS7_RC%"=="0" goto TK_PS7_CHECKED
+if "%TK_PS7_RC%"=="10" goto TK_PS7_PREVIEW
+echo [WARN] A PowerShell 7 was found but could not be verified as published by Microsoft, so it is not used.
+echo        Falling back to Windows PowerShell 5.1.
+goto TK_PS7_FALLBACK
+:TK_PS7_PREVIEW
+echo [WARN] Only PowerShell 7 PREVIEW was found. Preview builds are pre-release and may be unstable.
+if "%TOOLKIT_ALLOW_PREVIEW%"=="1" goto TK_PS7_CHECKED
+if "%TOOLKIT_NONINTERACTIVE%"=="1" (
+    echo        Falling back to Windows PowerShell 5.1 ^(use /AllowPreview to run on the preview^).
+    goto TK_PS7_FALLBACK
+)
+"%SYS_DIR%\choice.exe" /C YN /T 20 /D N /N /M "Use the preview anyway? [Y/N] (Defaults to No in 20s: Windows PowerShell 5.1 is used): "
+if "%ERRORLEVEL%"=="1" goto TK_PS7_CHECKED
+echo        Falling back to Windows PowerShell 5.1.
+:TK_PS7_FALLBACK
+set "TK_PS7_EXE="
+set "TK_PS7_TRUST="
+set "TOOLKIT_PS_ENGINE=WindowsPowerShell5.1"
+set "PS_EXE=%PS5_EXE%"
+:TK_PS7_CHECKED
+
 :: 3. TOOL ADAPTER (maps TOOLKIT_* to the payload's own names), then the payload
 call :TOOL_ADAPTER
 if not exist "%PS_EXE%" if not defined TK_PS7_TRUST set "PS_EXE=%PS5_EXE%"

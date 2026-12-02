@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-DependencyCheck
-# Version   : 1.2.0
+# Version   : 1.3.0
 # Requires  : Windows PowerShell 5.0 or later or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: none (runs first, before anything else can fail)
 # Purpose   : Start-of-run dependency check that tells the user what to do.
@@ -83,85 +83,151 @@ function Get-ToolkitElevationState {
     return [PSCustomObject]$r
 }
 
+function Test-ToolkitMicrosoftPublisher {
+    # Is this binary published by Microsoft? Read-only. Two proofs, either is enough:
+    #  1. A valid Authenticode signature whose signer is "CN=Microsoft Corporation".
+    #  2. For a Microsoft Store / MSIX app (files under WindowsApps, where the alias file cannot be
+    #     signature-checked): an installed package with the given name whose publisher is
+    #     "CN=Microsoft Corporation" and whose publisher id is 8wekyb3d8bbwe (Microsoft's id).
+    param([string]$Path, [string]$PackageName = '')
+    $res = [ordered]@{ Verified = $false; Method = ''; Publisher = '' }
+    if ([string]::IsNullOrEmpty($Path)) { return [PSCustomObject]$res }
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        if ($null -ne $sig -and [string]$sig.Status -eq 'Valid' -and $null -ne $sig.SignerCertificate) {
+            $subj = [string]$sig.SignerCertificate.Subject
+            if ($subj -match '^CN=Microsoft Corporation(,|$)') { $res.Verified = $true; $res.Method = 'Signature'; $res.Publisher = 'Microsoft Corporation' }
+        }
+    } catch {}
+    if (-not $res.Verified -and -not [string]::IsNullOrEmpty($PackageName) -and $Path -like '*\WindowsApps\*') {
+        try {
+            $pk = @(Get-AppxPackage -Name $PackageName -ErrorAction Stop) | Where-Object { [string]$_.PublisherId -eq '8wekyb3d8bbwe' -and [string]$_.Publisher -match '^CN=Microsoft Corporation(,|$)' } | Select-Object -First 1
+            if ($null -ne $pk) { $res.Verified = $true; $res.Method = 'Package'; $res.Publisher = 'Microsoft Corporation' }
+        } catch {}
+    }
+    return [PSCustomObject]$res
+}
+
+function Get-ToolkitWindowsTerminalStatus {
+    # Windows Terminal (stable) from the Microsoft Store: the wt.exe alias, the package folder, or an
+    # install under Program Files / the user's Programs folder. Only used when published by Microsoft.
+    # Terminal Preview and Canary are not used.
+    $r = [ordered]@{ Installed = $false; Path = ''; Source = ''; Verified = $false; Advice = '' }
+    $cands = New-Object System.Collections.Generic.List[object]
+    $lad = [string]$env:LOCALAPPDATA
+    $pf = [string]$env:ProgramW6432
+    if ([string]::IsNullOrEmpty($pf)) { $pf = [string]$env:ProgramFiles }
+    if (-not [string]::IsNullOrEmpty($lad)) { $cands.Add(@((Join-Path $lad 'Microsoft\WindowsApps\wt.exe'), 'Store')) }
+    if (-not [string]::IsNullOrEmpty($pf)) {
+        $cands.Add(@((Join-Path $pf 'Windows Terminal\wt.exe'), 'ProgramFiles'))
+        try {
+            foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $pf 'WindowsApps') -Directory -Filter 'Microsoft.WindowsTerminal_*__8wekyb3d8bbwe' -ErrorAction Stop | Sort-Object Name)) {
+                $cands.Add(@((Join-Path $d.FullName 'wt.exe'), 'Store'))
+            }
+        } catch {}
+    }
+    if (-not [string]::IsNullOrEmpty($lad)) { $cands.Add(@((Join-Path $lad 'Programs\Windows Terminal\wt.exe'), 'UserProgram')) }
+    foreach ($c in $cands) {
+        if (-not (Test-Path -LiteralPath $c[0])) { continue }
+        $v = Test-ToolkitMicrosoftPublisher -Path $c[0] -PackageName 'Microsoft.WindowsTerminal'
+        if ($v.Verified) { $r.Installed = $true; $r.Path = $c[0]; $r.Source = $c[1]; $r.Verified = $true; break }
+        if ($r.Advice -eq '') { $r.Advice = 'A wt.exe at ' + $c[0] + ' was ignored because it could not be verified as published by Microsoft.' }
+    }
+    if (-not $r.Installed -and $r.Advice -eq '') { $r.Advice = 'Windows Terminal (Microsoft Store) was not found; the tool runs in the console window instead.' }
+    return [PSCustomObject]$r
+}
+
 function Get-ToolkitPowerShell7Status {
     param([datetime]$Now = (Get-Date))
     $os = Get-ToolkitDepOsFacts
     $pf = [string]$env:ProgramW6432
     if ([string]::IsNullOrEmpty($pf)) { $pf = [string]$env:ProgramFiles }
-    $msi = ''
-    if (-not [string]::IsNullOrEmpty($pf)) { $msi = Join-Path $pf 'PowerShell\7\pwsh.exe' }
-    $path = $msi
+    $lad = [string]$env:LOCALAPPDATA
     $r = [ordered]@{
-        Installed = $false; Path = $path; Source = ''; Version = ''; Supported = $null; EndOfSupport = $null
+        Installed = $false; Path = ''; Source = ''; Version = ''; Supported = $null; EndOfSupport = $null
+        Preview = $false; Verified = $false; Publisher = ''; Rejected = ''; StableFallback = 'Windows PowerShell 5.1'
         CanInstall = $false; InstallCommand = ''; Advice = ''; Status = 'Info'
     }
-    # Search order (same as the launcher): 1 MSI, 2 pwsh on PATH, 3 the Microsoft Store execution
-    # alias, 4 the Store package folder, 5 the Store package list. A Store / MSIX install lives
-    # under WindowsApps, never under Program Files, so the MSI path alone misses it.
-    $found = ''; $src = ''; $pkgVersion = ''
-    if (-not [string]::IsNullOrEmpty($msi) -and (Test-Path -LiteralPath $msi)) { $found = $msi; $src = 'MSI' }
-    if ($found -eq '') {
-        try {
-            $cmd = @(Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue) | Select-Object -First 1
-            if ($null -ne $cmd -and -not [string]::IsNullOrEmpty([string]$cmd.Source)) {
-                $found = [string]$cmd.Source
-                if ($found -like '*\WindowsApps\*') { $src = 'Store' } else { $src = 'PATH' }
+    # Candidates, stable first (same order as the launcher): MSI, pwsh on PATH, the Microsoft Store
+    # execution alias, the Store package folder, the Store package list; then the preview builds
+    # (preview MSI, preview alias, preview package). A Store / MSIX install lives under WindowsApps,
+    # never under Program Files, so the MSI path alone misses it. Every candidate must be published
+    # by Microsoft (Test-ToolkitMicrosoftPublisher) or it is ignored and listed in Rejected.
+    $cands = New-Object System.Collections.Generic.List[object]
+    if (-not [string]::IsNullOrEmpty($pf)) { $cands.Add(@((Join-Path $pf 'PowerShell\7\pwsh.exe'), 'MSI', 'Microsoft.PowerShell', '')) }
+    try {
+        foreach ($cm in @(Get-Command -Name 'pwsh' -CommandType Application -All -ErrorAction SilentlyContinue)) {
+            if (-not [string]::IsNullOrEmpty([string]$cm.Source)) {
+                $srcName = 'PATH'
+                if ([string]$cm.Source -like '*\WindowsApps\*') { $srcName = 'Store' }
+                $cands.Add(@([string]$cm.Source, $srcName, 'Microsoft.PowerShell', ''))
             }
-        } catch {}
-    }
-    if ($found -eq '') {
-        $lad = [string]$env:LOCALAPPDATA
-        if (-not [string]::IsNullOrEmpty($lad)) {
-            $alias = Join-Path $lad 'Microsoft\WindowsApps\pwsh.exe'
-            if (Test-Path -LiteralPath $alias) { $found = $alias; $src = 'Store' }
         }
-    }
-    if ($found -eq '' -and -not [string]::IsNullOrEmpty($pf)) {
+    } catch {}
+    if (-not [string]::IsNullOrEmpty($lad)) { $cands.Add(@((Join-Path $lad 'Microsoft\WindowsApps\pwsh.exe'), 'Store', 'Microsoft.PowerShell', '')) }
+    if (-not [string]::IsNullOrEmpty($pf)) {
         # Listing WindowsApps needs rights the user may not have; failure just means "not found here".
         try {
-            $dirs = @(Get-ChildItem -LiteralPath (Join-Path $pf 'WindowsApps') -Directory -Filter 'Microsoft.PowerShell_*__8wekyb3d8bbwe' -ErrorAction Stop | Sort-Object Name)
-            foreach ($d in $dirs) {
-                $exe = Join-Path $d.FullName 'pwsh.exe'
-                if (Test-Path -LiteralPath $exe) { $found = $exe; $src = 'Store' }
+            foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $pf 'WindowsApps') -Directory -Filter 'Microsoft.PowerShell_*__8wekyb3d8bbwe' -ErrorAction Stop | Sort-Object Name)) {
+                $cands.Add(@((Join-Path $d.FullName 'pwsh.exe'), 'Store', 'Microsoft.PowerShell', ''))
             }
         } catch {}
     }
-    if ($found -eq '') {
-        # Store package list (Windows PowerShell 5.1 and 7 both have Get-AppxPackage; it can be unavailable
-        # in some sessions, which is fine).
-        try {
-            $pkg = @(Get-AppxPackage -Name 'Microsoft.PowerShell' -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
-            if ($null -ne $pkg -and -not [string]::IsNullOrEmpty([string]$pkg.InstallLocation)) {
-                $found = Join-Path ([string]$pkg.InstallLocation) 'pwsh.exe'
-                $src = 'Store'
-                $pkgVersion = [string]$pkg.Version
-            }
-        } catch {}
+    try {
+        # Store package list (Get-AppxPackage can be unavailable in some sessions, which is fine).
+        $pkg = @(Get-AppxPackage -Name 'Microsoft.PowerShell' -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
+        if ($null -ne $pkg -and -not [string]::IsNullOrEmpty([string]$pkg.InstallLocation)) {
+            $cands.Add(@((Join-Path ([string]$pkg.InstallLocation) 'pwsh.exe'), 'Store', 'Microsoft.PowerShell', [string]$pkg.Version))
+        }
+    } catch {}
+    if (-not [string]::IsNullOrEmpty($pf)) { $cands.Add(@((Join-Path $pf 'PowerShell\7-preview\pwsh.exe'), 'MSI', 'Microsoft.PowerShellPreview', '')) }
+    if (-not [string]::IsNullOrEmpty($lad)) { $cands.Add(@((Join-Path $lad 'Microsoft\WindowsApps\pwsh-preview.exe'), 'Store', 'Microsoft.PowerShellPreview', '')) }
+    try {
+        $pkp = @(Get-AppxPackage -Name 'Microsoft.PowerShellPreview' -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
+        if ($null -ne $pkp -and -not [string]::IsNullOrEmpty([string]$pkp.InstallLocation)) {
+            $cands.Add(@((Join-Path ([string]$pkp.InstallLocation) 'pwsh.exe'), 'Store', 'Microsoft.PowerShellPreview', [string]$pkp.Version))
+        }
+    } catch {}
+    $stable = $null; $preview = $null; $rejected = New-Object System.Collections.Generic.List[string]
+    foreach ($c in $cands) {
+        if ($null -ne $stable) { break }
+        $cp = [string]$c[0]
+        if (-not (Test-Path -LiteralPath $cp)) { continue }
+        $ver = [string]$c[3]
+        if ($ver -eq '') { try { $ver = [string](Get-Item -LiteralPath $cp -ErrorAction Stop).VersionInfo.ProductVersion } catch {} }
+        $isPre = ($cp -match '\\7-preview\\|pwsh-preview\.exe|PowerShellPreview') -or ($ver -match '-(preview|rc)') -or ([string]$c[2] -like '*Preview')
+        $pk = [string]$c[2]
+        if ($isPre) { $pk = 'Microsoft.PowerShellPreview' }
+        $v = Test-ToolkitMicrosoftPublisher -Path $cp -PackageName $pk
+        if (-not $v.Verified) { $rejected.Add($cp); continue }
+        $hit = [PSCustomObject]@{ Path = $cp; Source = [string]$c[1]; Version = $ver; Publisher = $v.Publisher; Preview = $isPre }
+        if ($isPre) { if ($null -eq $preview) { $preview = $hit } } else { $stable = $hit }
     }
-    if ($found -ne '') {
-        $path = $found
-        $r.Path = $found
-        $r.Source = $src
-        $r.Installed = $true
-        try { $r.Version = [string](Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo.ProductVersion } catch {}
+    $pick = $stable
+    if ($null -eq $pick) { $pick = $preview }
+    $r.Rejected = ($rejected.ToArray() -join '; ')
+    if ($null -ne $pick) {
+        $r.Installed = $true; $r.Verified = $true
+        $r.Path = $pick.Path; $r.Source = $pick.Source; $r.Version = $pick.Version; $r.Publisher = $pick.Publisher; $r.Preview = $pick.Preview
         if ([string]::IsNullOrEmpty($r.Version)) {
             # The Store alias is a reparse point that does not report a file version; ask the package.
-            if ($pkgVersion -eq '') {
-                try {
-                    $pk2 = @(Get-AppxPackage -Name 'Microsoft.PowerShell' -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
-                    if ($null -ne $pk2) { $pkgVersion = [string]$pk2.Version }
-                } catch {}
-            }
-            $r.Version = $pkgVersion
+            try {
+                $pn = 'Microsoft.PowerShell'
+                if ($r.Preview) { $pn = 'Microsoft.PowerShellPreview' }
+                $pk2 = @(Get-AppxPackage -Name $pn -ErrorAction Stop) | Sort-Object { [version]$_.Version } | Select-Object -Last 1
+                if ($null -ne $pk2) { $r.Version = [string]$pk2.Version }
+            } catch {}
         }
         $mm = [regex]::Match([string]$r.Version, '^(\d+\.\d+)')
-        $row = $null
-        if ($mm.Success) { $row = @($script:ToolkitPs7Support | Where-Object { $_.Minor -eq $mm.Groups[1].Value }) | Select-Object -First 1 }
-        if ($null -ne $row) {
-            $r.EndOfSupport = $row.EndOfSupport
-            $r.Supported = ($Now -le $row.EndOfSupport)
-        } elseif ($mm.Success) {
-            $r.Supported = ([version]($mm.Groups[1].Value + '.0') -gt [version]'7.6.0')
+        if (-not $r.Preview) {
+            $row = $null
+            if ($mm.Success) { $row = @($script:ToolkitPs7Support | Where-Object { $_.Minor -eq $mm.Groups[1].Value }) | Select-Object -First 1 }
+            if ($null -ne $row) {
+                $r.EndOfSupport = $row.EndOfSupport
+                $r.Supported = ($Now -le $row.EndOfSupport)
+            } elseif ($mm.Success) {
+                $r.Supported = ([version]($mm.Groups[1].Value + '.0') -gt [version]'7.6.0')
+            }
         }
     }
     $arch = ([string]$os.Architecture).ToUpperInvariant()
@@ -182,7 +248,10 @@ function Get-ToolkitPowerShell7Status {
         } else {
             $r.InstallCommand = 'winget install --id Microsoft.PowerShell --source winget'
         }
-        if ($r.Installed -and $r.Supported -eq $false) {
+        if ($r.Installed -and $r.Preview) {
+            $r.Status = 'Warn'
+            $r.Advice = 'Only PowerShell 7 PREVIEW (' + $r.Version + ', ' + $r.Source + ') is installed. Preview builds are pre-release and not supported for production use. The launcher asks before using it (or use /AllowPreview) and otherwise falls back to Windows PowerShell 5.1. Install the stable release to avoid the question: ' + $r.InstallCommand
+        } elseif ($r.Installed -and $r.Supported -eq $false) {
             $r.Status = 'Warn'
             $upd = $r.InstallCommand
             if ($r.Source -eq 'Store') { $upd = 'update it in the Microsoft Store (Downloads and updates), or: winget upgrade --id Microsoft.PowerShell' }
@@ -191,7 +260,9 @@ function Get-ToolkitPowerShell7Status {
         } elseif ($r.Installed) {
             $r.Advice = 'PowerShell ' + $r.Version + ' is installed (' + $r.Source + ') and supported.'
         } else {
-            $r.Advice = 'PowerShell 7 is not installed. It is optional: this tool runs on Windows PowerShell 5.1. It is safe to add because it installs side by side and does not replace Windows PowerShell 5.1. To install: ' + $r.InstallCommand
+            $rj = ''
+            if ($r.Rejected -ne '') { $rj = ' A pwsh.exe at ' + $r.Rejected + ' was ignored because it could not be verified as published by Microsoft.' }
+            $r.Advice = 'PowerShell 7 is not installed.' + $rj + ' It is optional: this tool runs on Windows PowerShell 5.1. It is safe to add because it installs side by side and does not replace Windows PowerShell 5.1. To install: ' + $r.InstallCommand
         }
     }
     return [PSCustomObject]$r
