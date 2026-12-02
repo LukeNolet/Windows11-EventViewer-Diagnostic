@@ -533,8 +533,6 @@ the pasted copy inside a `.cmd` file.
 
 - Module-by-module reference: [`docs/SCRIPT_REFERENCE.md`](docs/SCRIPT_REFERENCE.md)
 - Printable guide: [`docs/Windows11_EventViewer_Diagnostics_Guide.pdf`](docs/Windows11_EventViewer_Diagnostics_Guide.pdf)
-- Rules for AI assistants that edit this repository or rebuild the guide:
-  [`GEMINI.md`](GEMINI.md)
 - Changes: [`CHANGELOG.md`](CHANGELOG.md)
 
 ### Checks
