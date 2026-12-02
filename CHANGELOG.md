@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   file name carries the PC name, so it cannot be committed by accident.
 
 ### Added
+- Guide staleness check: `tools/build-guide.mjs` writes `docs/guide/guide.source.sha256` (hash of `guide.html` plus
+  the version) beside the PDF, and `tools/check-editions.mjs` (run by the Event Viewer checks workflow) fails when
+  `guide.html` or the version changed without a rebuilt PDF. No scheduled job is needed.
 - Only PowerShell and Windows Terminal published by Microsoft are used: a valid Microsoft Authenticode
   signature, or for Store apps the package with publisher id `8wekyb3d8bbwe`; anything else is ignored with a
   warning. Windows Terminal from the Microsoft Store is found (alias, `where.exe`, package folder).

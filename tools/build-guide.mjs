@@ -3,6 +3,7 @@
 // Usage: node tools/build-guide.mjs
 // Needs Playwright with Chromium (npm install --no-save playwright; npx playwright install chromium).
 // Edit docs/guide/guide.html, never the PDF.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -41,4 +42,9 @@ try {
   await browser.close();
   fs.rmSync(tmp, { force: true });
 }
+// Record which guide.html (and version) this PDF was built from. tools/check-editions.mjs fails when
+// guide.html or the version changed without a rebuild, so a stale PDF cannot be merged unnoticed.
+const rawHtml = fs.readFileSync(SRC, 'utf8').replace(/\r\n/g, '\n');
+const sourceHash = crypto.createHash('sha256').update(rawHtml + '\nversion=' + version).digest('hex');
+fs.writeFileSync(path.join(ROOT, 'docs', 'guide', 'guide.source.sha256'), `${sourceHash}  guide.html v${version}\n`);
 console.log(`[GUIDE] ${path.relative(ROOT, OUT)} (v${version})`);
