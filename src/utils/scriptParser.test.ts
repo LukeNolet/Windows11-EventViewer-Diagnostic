@@ -34,10 +34,10 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
 
   assert.ok(raw.includes('function Invoke-ToolkitNativeCommand'), `${label}: must use the shared Invoke-ToolkitNativeCommand for PS 5.x stderr safety`);
   assert.ok(!psPayload.includes('2>$null'), `${label}: PowerShell payload must route native tools via Invoke-ToolkitNativeCommand, never raw 2>$null`);
-  assert.ok(raw.includes('function Get-DetailedSystemProfile'), `${label}: must collect detailed hardware/disk/GPU/BitLocker/service profile`);
+  assert.ok(raw.includes('function Get-EvdDetailedSystemProfile'), `${label}: must collect detailed hardware/disk/GPU/BitLocker/service profile`);
   assert.ok(raw.includes('SystemSKUNumber') && raw.includes('function Get-ToolkitBitLockerState') && raw.includes('function Format-EvdBitLockerSummary'), `${label}: must capture SystemSKU and BitLocker status (language-independent shared component, not manage-bde text)`);
   assert.ok(!psPayload.includes('manage-bde.exe'), `${label}: BitLocker status must not parse translated manage-bde output`);
-  assert.ok(raw.includes('function Write-UnifiedAiDiagnosticReport'), `${label}: must emit the 17-section AI diagnostic report`);
+  assert.ok(raw.includes('function Write-EvdUnifiedAiDiagnosticReport'), `${label}: must emit the 17-section AI diagnostic report`);
   assert.ok(raw.includes('[AI_INSTRUCTIONS]'), `${label}: AI report must include the [AI_INSTRUCTIONS] contract`);
   assert.ok(raw.includes('SECTION 16:'), `${label}: AI report must include SECTION 0 through SECTION 16`);
   assert.ok(raw.includes('TIME-FILTERABLE: YES') && raw.includes('TIME-FILTERABLE: HYBRID') && raw.includes('TIME-FILTERABLE: NO'), `${label}: AI report must tag sections for time-window filtering`);
@@ -45,11 +45,11 @@ function assertSharedMicrosoftLearnCompliance(raw: string, label: string) {
   assert.ok(raw.includes('UTF8Encoding($false)'), `${label}: AI report must write UTF-8 No-BOM`);
   assert.ok(raw.includes('GetDirectoryName($zipPath)') && !psPayload.includes('Split-Path -Parent'), `${label}: must use wildcard-safe Path.GetDirectoryName instead of Split-Path -Parent`);
   assert.ok(raw.includes('update_history.csv') && raw.includes('feature_update_history.csv') && raw.includes('driver_install_history.csv') && raw.includes('driver_store.csv') && raw.includes('hardware_signed_drivers.csv') && raw.includes('installed_programs.csv'), `${label}: must export the update, driver and program inventory companion CSVs`);
-  assert.ok(raw.includes('Get-ToolkitUpdateTimeline -Since $Since -AllTime:$script:CurrentAllTime') && raw.includes('function Get-ChangeCorrelation') && raw.includes('11-E.'), `${label}: must build the update and change timeline and correlate it with event onsets`);
+  assert.ok(raw.includes('Get-ToolkitUpdateTimeline -Since $Since -AllTime:$script:CurrentAllTime') && raw.includes('function Get-EvdChangeCorrelation') && raw.includes('11-E.'), `${label}: must build the update and change timeline and correlate it with event onsets`);
   assert.ok(raw.includes('[QUICK FACTS]') && raw.includes('START FROM THE SYMPTOM AND WHEN IT STARTED'), `${label}: AI report must lead with quick facts and the symptom-start rule`);
   assert.ok(raw.includes('winre_status.txt'), `${label}: must export WinRE /info status only`);
-  assert.ok(!raw.includes('& $choiceExe'), `${label}: Read-TimedChoice must not pipe choice.exe (the prompt stays hidden until a key is pressed)`);
-  assert.ok(raw.includes('Start-Process -FilePath $choiceExe') && raw.includes('-NoNewWindow -Wait -PassThru'), `${label}: Read-TimedChoice fallback must run choice.exe on the shared console via Start-Process`);
+  assert.ok(!raw.includes('& $choiceExe'), `${label}: Read-EvdTimedChoice must not pipe choice.exe (the prompt stays hidden until a key is pressed)`);
+  assert.ok(raw.includes('Start-Process -FilePath $choiceExe') && raw.includes('-NoNewWindow -Wait -PassThru'), `${label}: Read-EvdTimedChoice fallback must run choice.exe on the shared console via Start-Process`);
   assert.ok(raw.includes('# >>> COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1') && raw.includes('# <<< COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1'), `${label}: must embed the shared Toolkit-ScrollbackReplay component`);
   assert.ok(raw.includes('# >>> COMPONENT components/shared/Toolkit-SecureBootStatus.ps1') && raw.includes('Get-ToolkitSecureBootState'), `${label}: must embed and use the shared Toolkit-SecureBootStatus component`);
   assert.ok(raw.includes('Enter-ToolkitAltBuffer') && raw.includes('Exit-ToolkitAltBuffer') && raw.includes('Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG'), `${label}: must replay the session into scrollback before the exit prompt`);

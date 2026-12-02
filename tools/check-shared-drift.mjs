@@ -41,6 +41,7 @@ const VENDORED_TOOLS = [
   'sync-launcher.mjs',
   'verify-toolkit.mjs',
   'Test-ToolkitLaunchers.ps1',
+  'Test-ToolkitSyntax.ps1',
 ];
 
 const upstreamArg = process.argv[2];

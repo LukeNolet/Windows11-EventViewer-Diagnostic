@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.13.0] - 2026-12-02
+
+### Added
+- **Dependency check at start** (shared `Toolkit-DependencyCheck`, Administrator required):
+  Windows build, PowerShell version and language mode, `Get-WinEvent`, `Get-CimInstance`,
+  `wevtutil.exe`, optional commands, 32-bit PowerShell, and whether PowerShell 7 can be installed
+  safely, each with an `Action:` line. Nothing is changed when it blocks (exit `1`).
+- Host entry `Invoke-EvdChecks` (dependency check, event triage and device join state, no prompts
+  or exports) that returns the result instead of ending the process, for an all-in-one script.
+
+### Changed
+- The tool's code moved out of the two `.cmd` files into `components/EventViewer-*.ps1`
+  (Host, Events, Triage, Changes, EvtxExport, Companion, Join, Recency, AiReport, Archive, Entry),
+  embedded into both editions by `tools/sync-components.mjs`. The standalone run is now
+  `Invoke-EvdTool`. Behavior is the same.
+- All functions carry the `Evd` prefix (for example `Invoke-EvdEventTriagePipeline`).
+- Logging: a very detailed debug log and a transcript in `logs\` next to the script only (shared
+  `Toolkit-Log`), never shown in the terminal, last 20 runs kept. The old transcript file name
+  `Invoke-EventViewerDiagnostics_<date>.log` and the `%TEMP%` / `%PUBLIC%` log fallback are gone.
+- Shared components, launchers and verify tools synced to Powershell-sub-components- 1.9.0.
+
+
 ## [2.12.0] - 2026-12-02
 
 The AI report is rebuilt for weak and small models and for token efficiency (Main and

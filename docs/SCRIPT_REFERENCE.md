@@ -58,6 +58,8 @@ must not be edited in this repository.
 | `Toolkit-ScrollbackReplay` | No-scroll screen during the run, then the whole session is replayed into normal scrollback so it can be copied |
 | `Toolkit-SessionGuards` | QuickEdit off, idle sleep blocked, both restored at exit; the `[SHIELD]` line |
 | `Toolkit-SafeHelpers` | `Get-ToolkitSafeProperty`, `Get-ToolkitItemCount`, `Invoke-ToolkitNativeCommand`, `Test-ToolkitAdministrator`, `Test-ToolkitInteractiveSession`, `Get-ToolkitRegistryItem` (reads the 64-bit registry view even from 32-bit PowerShell) |
+| `Toolkit-Log` | Debug log and transcript in `logs\` next to the script, never in the terminal |
+| `Toolkit-DependencyCheck` | The dependency check at start, Administrator required |
 | `Toolkit-OutputDir` | `Resolve-ToolkitWritableDir`: script folder, then `%TEMP%`, then `%PUBLIC%\Documents` |
 | `Toolkit-SecureBootStatus` | `Get-ToolkitSecureBootState`: Secure Boot 2023 certificate status and verdict |
 | `Toolkit-MemoryCheck` | `Test-ToolkitFreeMemory -MinimumMB 512 -RecommendedMB 1024` |
@@ -68,21 +70,29 @@ must not be edited in this repository.
 
 ### Tool modules
 
+Since 2.13.0 each module is a file in `components/` (`EventViewer-Host.ps1` for modules 1 and 2,
+`-Events` 3, `-Triage` 4, `-Changes` 5 and 5A, `-EvtxExport` 6, `-Companion` 7, `-Join` 7D,
+`-Recency` 7B, `-AiReport` 8, `-Archive` 9, `-Entry` for the main entrypoint). They are embedded
+into both `.cmd` files between `# >>> COMPONENT components/<file>` markers. Dependency check and
+logging: `Test-EvdDependencies` and `Initialize-ToolkitLog` in the entrypoint; the host entry is
+`Invoke-EvdChecks`, the standalone run is `Invoke-EvdTool`. The shared `Toolkit-Log` and
+`Toolkit-DependencyCheck` components are in the table above.
+
 | Module | Functions | Purpose |
 | --- | --- | --- |
 | 1. Run state | `Get-EvdSecureBootState`, `Enter-EvdStep` | Detail level, lookback mode, step counter; reads Secure Boot state once per run |
-| 2. Host info and system context | `Get-HostEnvironmentInfo`, `Format-EvdBitLockerSummary`, `Get-DetailedSystemProfile`, `Read-TimedChoice`, `Read-EvdTimedChoiceCore` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker (shared `Get-ToolkitBitLockerState`, no `manage-bde` text), pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
-| 3. Rating, noise filter, safe queries | `Get-EventImportanceRating`, `Test-IsBenignEventNoise`, `Show-TerminalOnlyErrorTranslations`, `Get-LogProviderLookup`, `Select-RegisteredProviders`, `Write-ProviderSkip`, `Invoke-SafeWinEventQuery`, `Get-SafeEventTimestamp`, `Get-SafeEventId`, `Get-SafeProviderName`, `Format-EventMessage`, `Add-TriagedEvent`, `Save-TriageCsv` | Per-provider rating (`5/5 [CRITICAL-P0]` to `2/5 [LOW-P3]`), known-noise filter, provider-scoped `Get-WinEvent` queries with a per-provider fallback |
-| 4. Triage engine | `Invoke-EventTriagePipeline` | The six checks listed in the README |
-| 5. Update and change timeline | `Get-ChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
-| 5A. Change list | `Get-EvdChangeList`, `Get-EvdChangesAfter` | One dated list of Windows versions, successful updates, driver installs and (for the report) programs with an install date; the changes after a signature stopped, with programs named in the event text first. `Get-ChangeCorrelation` uses the same list without programs |
-| 6. Portable `.evtx` exports | `Export-PortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
-| 7. Companion data | `Read-SharedLogTail`, `Export-CompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
+| 2. Host info and system context | `Get-EvdHostEnvironmentInfo`, `Format-EvdBitLockerSummary`, `Get-EvdDetailedSystemProfile`, `Read-EvdTimedChoice`, `Read-EvdTimedChoiceCore` | Windows version and build (CIM, registry fallback), Server Core detection, hardware, disks, GPU, BitLocker (shared `Get-ToolkitBitLockerState`, no `manage-bde` text), pending restart, stopped services, CPU clock sample, power plan, Fast Startup; the 30-second prompts |
+| 3. Rating, noise filter, safe queries | `Get-EvdEventImportanceRating`, `Test-EvdIsBenignEventNoise`, `Show-EvdTerminalOnlyErrorTranslations`, `Get-EvdLogProviderLookup`, `Select-EvdRegisteredProviders`, `Write-EvdProviderSkip`, `Invoke-EvdSafeWinEventQuery`, `Get-EvdSafeEventTimestamp`, `Get-EvdSafeEventId`, `Get-EvdSafeProviderName`, `Format-EvdEventMessage`, `Add-EvdTriagedEvent`, `Save-EvdTriageCsv` | Per-provider rating (`5/5 [CRITICAL-P0]` to `2/5 [LOW-P3]`), known-noise filter, provider-scoped `Get-WinEvent` queries with a per-provider fallback |
+| 4. Triage engine | `Invoke-EvdEventTriagePipeline` | The six checks listed in the README |
+| 5. Update and change timeline | `Get-EvdChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
+| 5A. Change list | `Get-EvdChangeList`, `Get-EvdChangesAfter` | One dated list of Windows versions, successful updates, driver installs and (for the report) programs with an install date; the changes after a signature stopped, with programs named in the event text first. `Get-EvdChangeCorrelation` uses the same list without programs |
+| 6. Portable `.evtx` exports | `Export-EvdPortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
+| 7. Companion data | `Read-EvdSharedLogTail`, `Export-EvdCompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
 | 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes`, `Get-EvdAreaRecency`, `Format-EvdAreaRecency` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures, SECTION 12 log lines and each event-based scorecard area |
 | 7C. SFC runs and retried updates | `Get-EvdSfcRuns`, `Get-EvdFailedUpdateStatus` | Splits CBS.log `[SR]` lines into System File Checker runs (CLEAN, REPAIRED, UNREPAIRED) for the SFC verdict; pairs each failed update install with a later successful install of the same KB |
 | 7D. Device join, Entra ID, domain and MDM | `Invoke-EvdReadOnlyCommand`, `ConvertFrom-EvdDsregStatus`, `Get-EvdJoinVerdict`, `Get-EvdMdmEnrollments`, `Get-EvdJoinDiagnostics`, `Save-EvdJoinFiles` | Read-only `dsregcmd /status` and `w32tm /query /status` every run; `nltest /dsgetdc`, `nltest /sc_query`, `gpresult /r /scope:computer` and Group Policy errors on domain-joined PCs; MDM enrollments and AAD / device registration / MDM log errors when joined or enrolled; commands have a time limit |
-| 8. AI diagnostic report | `Write-UnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-17; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
-| 9. Packaging | `Compress-DiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
+| 8. AI diagnostic report | `Write-EvdUnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-17; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
+| 9. Packaging | `Compress-EvdDiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
 ### Main entry
 

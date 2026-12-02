@@ -75,7 +75,7 @@ foreach ($edition in @('Invoke-EventViewerDiagnostics.cmd', 'Invoke-EventViewerD
     Write-Host ('---- ' + $edition + ': Windows Terminal stand-in ----'); Write-Host $wtLog
     Assert-True ($wtLog -match ' -- ') ($edition + ': launcher handed off to Windows Terminal')
     Assert-True ($wtLog -match 'EXIT 0') ($edition + ': the run inside Windows Terminal exited with code 0')
-    $transcripts = @(Get-ChildItem -LiteralPath (Join-Path $dir 'logs') -Filter '*.log' -ErrorAction SilentlyContinue)
+    $transcripts = @(Get-ChildItem -LiteralPath (Join-Path $dir 'logs') -Filter '*_Transcript_*.log' -ErrorAction SilentlyContinue)
     Assert-True ($transcripts.Count -gt 0) ($edition + ': session transcript written')
     if ($transcripts.Count -gt 0) {
         $t = Get-Content -LiteralPath $transcripts[0].FullName -Raw

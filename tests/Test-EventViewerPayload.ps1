@@ -4,7 +4,7 @@
 # the function definitions from the .cmd payload (nothing above "# MAIN ENTRYPOINT"
 # is executed as a tool), then checks the pure logic with made-up data:
 #   - update title classification (Get-ToolkitUpdateKind, shared Toolkit-UpdateHistory)
-#   - change correlation (Get-ChangeCorrelation)
+#   - change correlation (Get-EvdChangeCorrelation)
 #   - the AI report: quick facts, instructions and all 18 sections are written
 #   - recency labels (Get-EvdRecency, Get-EvdLogLineTimes): ONGOING / RECENT / QUIET /
 #     HISTORICAL in SECTION 4 and SECTION 12, and the repair gate in the instructions
@@ -78,7 +78,7 @@ $timeline = [PSCustomObject]@{
     LastQuality = $lcu; LastFeature = $feature; LastFeatureWu = $null; FailedInWindow = @($bad); Uninstalls = @()
     DefenderCount = 3; DefenderLast = $now
 }
-$corr = Get-ChangeCorrelation -Events @($events.ToArray()) -Timeline $timeline -Since $since
+$corr = Get-EvdChangeCorrelation -Events @($events.ToArray()) -Timeline $timeline -Since $since
 Assert-True ((Get-ToolkitItemCount $corr.Linked) -eq 1) 'one signature linked to a recent change'
 Assert-True (@($corr.Linked)[0].Signature -like '*Display*4101*') 'the linked signature is the one that started after the change'
 Assert-True ((@(@($corr.Linked)[0].NearbyChanges)[0].Kind) -eq 'DriverInstall') 'nearest change is the driver installed 1h before'
@@ -126,7 +126,7 @@ $comp = [PSCustomObject]@{ StorageRows = @(); RacRows = @(); PnpRows = @(); WinR
 $notes = [System.Collections.Generic.List[string]]::new()
 $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_report_' + [Guid]::NewGuid().ToString('N') + '.txt')
 try {
-    $r = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $r = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $report = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($report.Contains('[QUICK FACTS]')) 'report has [QUICK FACTS]'
     Assert-True ($report.Contains('[AI_INSTRUCTIONS]')) 'report has [AI_INSTRUCTIONS]'
@@ -145,7 +145,7 @@ try {
     Assert-True ((Get-ToolkitItemCount $r.Scorecard) -eq 12) 'report result carries the 12 scorecard lines for the console summary'
     Assert-True ($null -ne $r.Suspects) 'report result carries the suspects list'
     $comp.CbsResult = [PSCustomObject]@{ Lines = @(($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000008 [SR] Repairing 1 components'), ($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000009 [SR] Repaired file')); Note = 'OK' }
-    $rCbs = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rCbs = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $reportCbs = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($reportCbs -match 'Highlights Recency: Status=HISTORICAL[^\r\n]*Repaired lines=1 \| Cannot repair lines=0') 'old CBS repair lines are dated HISTORICAL in SECTION 12'
     $comp.CbsResult = [PSCustomObject]@{ Lines = @(); Note = 'none' }
@@ -155,11 +155,11 @@ try {
     # An old crash dump is listed but does not raise a flag; a dump inside the window does
     $oldDump = [PSCustomObject]@{ DumpType = 'Minidump'; Name = 'old.dmp'; FullPath = 'C:\Windows\Minidump\old.dmp'; SizeMB = 1; CreationTime = $now.AddDays(-200).ToString('yyyy-MM-dd HH:mm:ss'); LastWriteTime = $now.AddDays(-200).ToString('yyyy-MM-dd HH:mm:ss') }
     $comp.DumpRows = @($oldDump)
-    $r2 = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $r2 = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     Assert-True ($r2.WarnFlags -eq $r.WarnFlags -and (@($r2.Scorecard)[1] -like '*[INFO]*older dump*')) ('old dump is information only: ' + @($r2.Scorecard)[1])
     $newDump = [PSCustomObject]@{ DumpType = 'Minidump'; Name = 'new.dmp'; FullPath = 'C:\Windows\Minidump\new.dmp'; SizeMB = 1; CreationTime = $now.AddDays(-1).ToString('yyyy-MM-dd HH:mm:ss'); LastWriteTime = $now.AddDays(-1).ToString('yyyy-MM-dd HH:mm:ss') }
     $comp.DumpRows = @($newDump, $oldDump)
-    $r3 = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $r3 = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     Assert-True ($r3.WarnFlags -eq ($r.WarnFlags + 1) -and (@($r3.Scorecard)[1] -like '*[WARN]*1 dump file(s) in window (+1 older)*')) ('dump inside the window warns: ' + @($r3.Scorecard)[1])
 } catch {
     Assert-True $false ('report generation threw: ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
@@ -204,7 +204,7 @@ $comp.DismResult = [PSCustomObject]@{ Lines = @(
     ($dStamp + ', Info                  DISM   DISM Package Manager: PID=1 TID=2 Processing complete')); Note = 'OK' }
 $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_report_' + [Guid]::NewGuid().ToString('N') + '.txt')
 try {
-    $rS = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rS = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $repS = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($repS -match 'SECTION 12[^\r\n]*\r?\nSFC verdict    : NOT NEEDED - newest run') 'SECTION 12 starts with the SFC verdict'
     Assert-True ($repS -match '0 highlight line\(s\), routine verify lines left out') 'routine lines of a clean SFC run are not highlights'
@@ -220,7 +220,7 @@ try {
     $crashOld.Add([PSCustomObject]@{ Category = 'Crash/Power'; ImportanceRating = '5/5 [CRITICAL-P0]'; ImportanceScore = 5; ImportanceTier = 'CRITICAL'; TimeCreated = $now.AddDays(-12).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'System'; EventId = 41; ProviderName = 'Microsoft-Windows-Kernel-Power'; Level = 'Critical'; RecordId = '9001'; Message = 'old power loss' })
     $crashOld.Add([PSCustomObject]@{ Category = 'AppCrash'; ImportanceRating = '4/5 [HIGH-P1]'; ImportanceScore = 4; ImportanceTier = 'HIGH'; TimeCreated = $now.AddDays(-10).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'Application'; EventId = 1000; ProviderName = 'Application Error'; Level = 'Error'; RecordId = '9002'; Message = 'Faulting application name: old.exe' })
     $tOld = [PSCustomObject]@{ Events = $crashOld; Stats = [ordered]@{ CrashPowerEvents = 1; AppCrashHangEvents = 1; DriverInstallsInWindow = 1 }; TopProviders = @(); SuppressedNoiseCount = 0; UpdateTimeline = $timeline; Correlation = $corr }
-    $rOld = Write-UnifiedAiDiagnosticReport -Triage $tOld -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rOld = Write-EvdUnifiedAiDiagnosticReport -Triage $tOld -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $repOld = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($rOld.CritFlags -eq 0 -and @($rOld.Scorecard)[1] -like '*[INFO]*1 Crash/Power event(s)*none in the last 7 days*HISTORICAL*') ('a 12-day-old crash is history, not CRITICAL: ' + @($rOld.Scorecard)[1])
     Assert-True (@($rOld.Scorecard)[3] -like '*[INFO]*1 App crash/hang event(s), none in the last 7 days*') ('a 10-day-old app crash is history: ' + @($rOld.Scorecard)[3])
@@ -228,7 +228,7 @@ try {
     Assert-True ($repOld.Contains('[PAST FINDINGS - NOT SEEN IN THE LAST 7 DAYS') -and $repOld -match '\[PAST\] Crash/Shutdown activity') 'SECTION 0 lists the past findings separately'
     $crashOld.Add([PSCustomObject]@{ Category = 'Crash/Power'; ImportanceRating = '5/5 [CRITICAL-P0]'; ImportanceScore = 5; ImportanceTier = 'CRITICAL'; TimeCreated = $now.AddHours(-3).ToString('yyyy-MM-dd HH:mm:ss'); LogName = 'System'; EventId = 41; ProviderName = 'Microsoft-Windows-Kernel-Power'; Level = 'Critical'; RecordId = '9003'; Message = 'new power loss' })
     $tOld.Stats['CrashPowerEvents'] = 2
-    $rNew = Write-UnifiedAiDiagnosticReport -Triage $tOld -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rNew = Write-EvdUnifiedAiDiagnosticReport -Triage $tOld -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     Assert-True ($rNew.CritFlags -eq 1 -and @($rNew.Scorecard)[1] -like '*[CRITICAL]*2 Crash/Power event(s)*newest*ONGOING*') ('a crash 3 hours ago is CRITICAL with its recency: ' + @($rNew.Scorecard)[1])
     Show-EvdRunSummary -AiResult $rOld -TriagedCount 8
     Assert-True $true 'end-of-run scorecard with past findings and the SFC verdict prints without error'
@@ -242,7 +242,7 @@ try {
     [object[]]$fst = @(Get-EvdFailedUpdateStatus -Timeline $tlRetry)
     Assert-True ((Get-ToolkitItemCount $fst) -eq 1 -and -not $fst[0].StillFailing -and $fst[0].LaterInstalled.DateText -eq 'retry') 'a failed install with a later successful install of the same KB is not still failing'
     $tRetry = [PSCustomObject]@{ Events = $events; Stats = [ordered]@{ CrashPowerEvents = 0; DriverInstallsInWindow = 1 }; TopProviders = @(); SuppressedNoiseCount = 0; UpdateTimeline = $tlRetry; Correlation = $corr }
-    $rRetry = Write-UnifiedAiDiagnosticReport -Triage $tRetry -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rRetry = Write-EvdUnifiedAiDiagnosticReport -Triage $tRetry -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $repRetry = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($rRetry.WarnFlags -eq ($rS.WarnFlags - 1) -and @($rRetry.Scorecard)[10] -like '*[INFO]*FailedUpdatesInWindow=1 (all installed later)*') ('failed-then-installed update does not warn: ' + @($rRetry.Scorecard)[10])
     Assert-True ($repRetry.Contains('| later installed retry (no fix needed)')) 'SECTION 11-C says when the failed update was installed'
@@ -302,7 +302,7 @@ $joinTest = [PSCustomObject]@{
 }
 $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_report_' + [Guid]::NewGuid().ToString('N') + '.txt')
 try {
-    $rJ = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile -JoinInfo $joinTest
+    $rJ = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile -JoinInfo $joinTest
     $repJ = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($repJ.Contains('[SECTION 17: DEVICE JOIN, ENTRA ID, DOMAIN & MDM')) 'report has SECTION 17 (device join)'
     Assert-True (@($rJ.Scorecard)[11] -like 'Device Join / Domain  : `[WARN`]*SecureChannel=FAILED*' -and $rJ.WarnFlags -gt $rS.WarnFlags) ('a failed secure channel is scorecard area 12 [WARN]: ' + @($rJ.Scorecard)[11])
@@ -310,7 +310,7 @@ try {
     Assert-True ($repJ -match 'Microsoft-Windows-AAD/Operational: 1 error\(s\) \| Recency: Status=HISTORICAL') 'join log errors carry a recency label'
     Assert-True ($repJ.Contains('11. DEVICE JOIN, ENTRA ID, DOMAIN AND MDM') -and $repJ.Contains('All NO is a workgroup or personal PC: that is normal.') -and $repJ.Contains('AzureAdPrt=NO there is NOT proof')) 'instructions explain join states and stay calm when a PC is not joined'
     Assert-True ($repJ -match 'Device join      : Microsoft Entra hybrid joined') 'quick facts show the join type'
-    $rNoJ = Write-UnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rNoJ = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     Assert-True (@($rNoJ.Scorecard)[11] -like '*[INFO]*Not collected*') 'without join data area 12 is information only'
     # AI report guardrails: READ FIRST block, tool verdict, masked identifiers, closing checklist, size line
     Assert-True ($repJ.Contains('[READ FIRST') -and $repJ.Contains('TOOL VERDICT   :') -and $repJ.Contains('AREAS TO CHECK :') -and $repJ.Contains('END OF REPORT')) 'report has READ FIRST, tool verdict, areas to check and the END OF REPORT marker'
@@ -323,7 +323,7 @@ try {
     # Secure Boot state is read from the machine running the test (a CI runner may have it disabled): pin it
     $sbOriginal = (Get-Item function:Get-EvdSecureBootState).ScriptBlock
     function Get-EvdSecureBootState { [PSCustomObject]@{ NeedsAttention = $false; Verdict = 'Updated'; Summary = 'test' } }
-    $rClean = Write-UnifiedAiDiagnosticReport -Triage $tClean -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $rClean = Write-EvdUnifiedAiDiagnosticReport -Triage $tClean -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $repClean = [System.IO.File]::ReadAllText($outFile)
     Set-Item -Path function:Get-EvdSecureBootState -Value $sbOriginal
     Assert-True ($repClean.Contains('TOOL VERDICT   : NOTHING URGENT') -and $repClean.Contains('AREAS TO CHECK : none') -and $repClean.Contains('no action needed')) 'a clean PC gets the NOTHING URGENT verdict and no areas to check'
@@ -354,7 +354,7 @@ $csvPath = Join-Path ([System.IO.Path]::GetTempPath()) ('evd_test_' + [Guid]::Ne
 try {
     $one = [System.Collections.Generic.List[object]]::new()
     $one.Add([PSCustomObject]@{ Category = 'T'; Message = ('Fehler ' + [char]0x00FC + 'ber') })
-    Save-TriageCsv -Events $one -Path $csvPath
+    Save-EvdTriageCsv -Events $one -Path $csvPath
     $b = [System.IO.File]::ReadAllBytes($csvPath)
     Assert-True ($b.Length -gt 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) ('triage CSV starts with a UTF-8 BOM (encoding ' + $script:EvdCsvEncoding + ')')
 } finally {

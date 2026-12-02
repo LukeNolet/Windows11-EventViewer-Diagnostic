@@ -4,6 +4,7 @@
     "Invoke-EventViewerDiagnostics.cmd",
     "Invoke-EventViewerDiagnostics-Compat.cmd"
   ],
+  "functionPrefix": "Evd",
   "versionFiles": ["CHANGELOG.md", "package.json"],
   "sha256sums": "SHA256SUMS.txt",
   "ignore": ["node_modules/", "dist/"]
