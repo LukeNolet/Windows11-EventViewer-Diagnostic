@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.13.1] - 2026-12-02
+
+### Changed
+- AI report instructions, refined from Microsoft Learn, MSRC and CISA sources: a release health lookup rule (exact Windows version and KB, never a known issue from memory), first steps for common Windows Update error codes (0x800F0922, 0xC1900101, 0x80070005 and the component store codes), a security rule (look the KB up in the Security Update Guide and the CVE in the CISA KEV catalog), a note that one corrected WHEA event is informational, and clearing the Windows Update cache is labelled [CHANGES SYSTEM]. Sources order now lists MSRC and CISA before the community site.
+
+
 ## [2.13.0] - 2026-12-02
 
 ### Added

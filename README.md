@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.13.0-blue)
+![Release](https://img.shields.io/badge/Release-v2.13.1-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -601,6 +601,10 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [3.32.4.4 IUpdateHistoryEntry::Date (Opnum 11)](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-uamg/81f33109-ff5f-4c51-8a1c-412f49c47bab) - Microsoft Learn: history dates are UTC.
 - [Windows Update common errors and mitigation](https://learn.microsoft.com/en-us/windows/deployment/update/windows-update-errors) - Microsoft Learn: update error codes shown in the console.
 - [Error 0x800F0922 caused by corrupted scheduled task when installing Windows updates](https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/error-0x800f0922-installing-windows-updates) - Microsoft Learn: the 0x800F0922 note.
+- [Microsoft Security Update Guide](https://msrc.microsoft.com/update-guide/) - MSRC: where the report sends the reader to look up a KB or CVE.
+- [CISA Known Exploited Vulnerabilities catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) - CISA: CVEs exploited in the wild; the report tells the reader to check a missing security update's CVE here.
+- [Troubleshoot problems updating Windows](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/troubleshoot-problems-updating-windows) - Microsoft Support: first steps for update error codes (restart, space, date and time, troubleshooter).
+- [Windows Hardware Error Architecture definitions](https://learn.microsoft.com/en-us/windows-hardware/drivers/whea/windows-hardware-error-architecture-definitions) - Microsoft Learn: corrected (nonfatal) versus fatal WHEA errors.
 - [Windows release health](https://learn.microsoft.com/en-us/windows/release-health/) - Microsoft Learn: where the report sends the reader to check known issues for an update.
 - [Windows 11, version 25H2 known issues and notifications](https://learn.microsoft.com/en-us/windows/release-health/status-windows-11-25h2) - Microsoft Learn: example known-issues page for the newest edition.
 - [October 23, 2025—KB5070883 (OS Build 17763.7922) Out-of-band](https://support.microsoft.com/en-us/topic/october-23-2025-kb5070883-os-build-17763-7922-out-of-band-860bc03c-52fb-407c-89b2-14ecf4893c5c) - Microsoft Support: a combined SSU and LCU package cannot be removed with `wusa.exe /uninstall`; use DISM `/Remove-Package` with the LCU package name.

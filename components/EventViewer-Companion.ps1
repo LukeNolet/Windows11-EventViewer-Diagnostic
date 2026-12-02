@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Companion
-# Version   : 2.13.0
+# Version   : 2.13.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Companion diagnostics: storage, reliability, PnP, WinRE, Secure Boot, dumps, drivers, programs.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
