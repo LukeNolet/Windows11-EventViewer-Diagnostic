@@ -935,7 +935,9 @@ brief and evidence-based. Write for a technician who will act on your answer.
                 $nv = { param($v, $suffix) if ([string]::IsNullOrWhiteSpace([string]$v)) { 'not available' } else { [string]$v + $suffix } }
                 $tempShown = $(if ([string]$sd.Temperature -eq '0') { 'not available' } else { (& $nv $sd.Temperature 'C') })
                 $tempMaxShown = $(if ([string]$sd.TemperatureMax -eq '0') { 'not available' } else { (& $nv $sd.TemperatureMax 'C') })
-                [void]$aiSb.AppendLine('      Temp=' + $tempShown + ' (Max=' + $tempMaxShown + ') | Wear=' + (& $nv $sd.Wear '%') + ' | PowerOnHours=' + (& $nv $sd.PowerOnHours '') + ' | ReadErr=' + (& $nv $sd.ReadErrorsTotal '') + ' (Uncorr=' + (& $nv $sd.ReadErrorsUncorrected '') + ') | WriteErr=' + (& $nv $sd.WriteErrorsTotal '') + ' (Uncorr=' + (& $nv $sd.WriteErrorsUncorrected '') + ') | MaxLat(ms) R/W/F=' + (& $nv $sd.ReadLatencyMax '') + '/' + (& $nv $sd.WriteLatencyMax '') + '/' + (& $nv $sd.FlushLatencyMax ''))
+                # Wear of 0 with no hours and no temperature is a disk that reports no counters at all (virtual disk), not a new SSD
+                $wearShown = $(if ([string]$sd.Wear -eq '0' -and [string]::IsNullOrWhiteSpace([string]$sd.PowerOnHours) -and $tempShown -eq 'not available') { 'not available' } else { (& $nv $sd.Wear '%') })
+                [void]$aiSb.AppendLine('      Temp=' + $tempShown + ' (Max=' + $tempMaxShown + ') | Wear=' + $wearShown + ' | PowerOnHours=' + (& $nv $sd.PowerOnHours '') + ' | ReadErr=' + (& $nv $sd.ReadErrorsTotal '') + ' (Uncorr=' + (& $nv $sd.ReadErrorsUncorrected '') + ') | WriteErr=' + (& $nv $sd.WriteErrorsTotal '') + ' (Uncorr=' + (& $nv $sd.WriteErrorsUncorrected '') + ') | MaxLat(ms) R/W/F=' + (& $nv $sd.ReadLatencyMax '') + '/' + (& $nv $sd.WriteLatencyMax '') + '/' + (& $nv $sd.FlushLatencyMax ''))
             }
         }
     }
