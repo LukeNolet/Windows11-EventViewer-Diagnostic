@@ -89,6 +89,12 @@ Do:
   status names and thresholds equal to `Get-EvdRecency`. Keep the "resolved by a later
   change" part: the AI must read `AfterLastSeen:` (`Get-EvdChangesAfter`) and SECTION 11
   and 15 before it suggests a fix for an old item.
+- Keep the `[READ FIRST]` block short (it is read first and costs tokens on every run).
+  The verdict, areas and SFC status are computed in code (`Get-EvdAiAreaList`); never
+  hard-code a verdict. Keep the closing `[BEFORE YOU ANSWER]` list and `END OF REPORT`.
+- Keep AI advice broadly compatible: built-in tools, Windows PowerShell 5.1, no registry
+  edits or third-party tools. Identifiers in SECTION 17 stay masked
+  (`Format-EvdMaskIdentifiers`).
 - Keep every section number in the section map equal to the real `[SECTION n:` headers.
 - Keep the file list equal to the files the script really writes.
 

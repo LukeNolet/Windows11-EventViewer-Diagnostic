@@ -102,6 +102,7 @@ must not be edited in this repository.
 
 | Part | Content | Time filter tag |
 | --- | --- | --- |
+| `[READ FIRST]` | Computed tool verdict (`NOTHING URGENT` or n current findings), areas to check, SFC / DISM status, report size and 10 rules for the AI; the same 5-point checklist and `END OF REPORT` close the report | |
 | `[QUICK FACTS]` | Windows version and build, last feature and quality update, update problems, uptime and power settings, changes linked to new problems, top 3 suspects | |
 | `[AI_INSTRUCTIONS]` | Rules for the assistant: start from the symptom date and the changes in the 7 days before it, current or historical (recency labels, resolved by a later update / driver / program change, and the repair gate for SFC, DISM, CHKDSK and resets), evidence and confidence rules, sources, triage order, output format, safety and rollback, section map, files to ask for | |
 | SECTION 0 | Scorecard (12 areas), current suspects and past findings | Whole window |
