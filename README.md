@@ -3,7 +3,7 @@
 ![Main](https://img.shields.io/badge/Main-Windows%2011%2025H2%20and%20newer-0078D4?logo=windows)
 ![Compat](https://img.shields.io/badge/Compat-Windows%2010%20%7C%2011%2024H2%20%7C%20Server%202016--2025-5C2D91?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20and%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v2.13.1-blue)
+![Release](https://img.shields.io/badge/Release-v2.13.2-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A read-only Windows Event Viewer log diagnostic, written in PowerShell, for Windows 10,
@@ -604,6 +604,8 @@ To browse the scripts and docs locally: `npm install` then `npm run dev`.
 - [Microsoft Security Update Guide](https://msrc.microsoft.com/update-guide/) - MSRC: where the report sends the reader to look up a KB or CVE.
 - [CISA Known Exploited Vulnerabilities catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) - CISA: CVEs exploited in the wild; the report tells the reader to check a missing security update's CVE here.
 - [Troubleshoot problems updating Windows](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/troubleshoot-problems-updating-windows) - Microsoft Support: first steps for update error codes (restart, space, date and time, troubleshooter).
+- [Event ID 10016 is logged in Windows](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/event-10016-logged-when-accessing-dcom) - Microsoft Learn: DCOM 10016 is by design and safe to ignore; do not change DCOM permissions.
+- [Guidance for troubleshooting data corruption and disk errors](https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors) - Microsoft Learn: disk events 55, 98, 129, 153 and 157, `chkdsk /scan` first.
 - [Windows Hardware Error Architecture definitions](https://learn.microsoft.com/en-us/windows-hardware/drivers/whea/windows-hardware-error-architecture-definitions) - Microsoft Learn: corrected (nonfatal) versus fatal WHEA errors.
 - [Windows release health](https://learn.microsoft.com/en-us/windows/release-health/) - Microsoft Learn: where the report sends the reader to check known issues for an update.
 - [Windows 11, version 25H2 known issues and notifications](https://learn.microsoft.com/en-us/windows/release-health/status-windows-11-25h2) - Microsoft Learn: example known-issues page for the newest edition.

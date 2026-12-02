@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.13.2] - 2026-12-02
+
+### Changed
+- AI report instructions, refined from Microsoft Learn (Event ID 41, DCOM 10016 and disk corruption guidance): Kernel-Power 41 is never treated as harmless and all-zero fields point to power or hardware; DCOM 10016 is by design and its permissions must not be changed; disk 55 / 98 needs a backup and a read-only `chkdsk /scan` first, with `chkdsk /f /r` labelled [CHANGES SYSTEM]; Storport 129 / 153 must not lead to editing disk timeout values.
+
 ## [2.13.1] - 2026-12-02
 
 ### Changed

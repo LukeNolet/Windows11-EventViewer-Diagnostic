@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-AiReport
-# Version   : 2.13.1
+# Version   : 2.13.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : The 18-section AI diagnostic report and the end-of-run summary.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -532,6 +532,14 @@ brief and evidence-based. Write for a technician who will act on your answer.
    Checks that prevent common mistakes:
    - Kernel-Power 41 with BugcheckCode 0 = power loss or forced off; non-zero =
      a bugcheck (blue screen): match it to SECTION 8 dumps and BugCheck 1001.
+     Event 41 is never "fine": look at what happened just before it. All-zero
+     fields point to power or hardware (check temperatures, power supply, overclock /
+     XMP / EXPO; a volmgr 46 "crash dump initialization failed" means no dump).
+   - DCOM 10016 is by design and harmless (Microsoft). Never advise changing DCOM
+     permissions to silence it.
+   - disk 55 / 98 (file system corruption) = back up first, then a read-only
+     "chkdsk /scan"; "chkdsk /f /r" is [CHANGES SYSTEM]. Storport 129 / 153 = an
+     overloaded or unresponsive disk path: do not edit disk timeout values.
    - WHEA-Logger 17/18/19/47: hardware path (CPU, RAM, PCIe). Check BIOS version and
      overclock / XMP / EXPO settings before blaming Windows. One corrected (nonfatal)
      WHEA event is informational; act on repeated or fatal ones.
