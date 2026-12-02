@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Events
-# Version   : 2.13.1
+# Version   : 2.13.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Event rating, noise filter, error translations and safe Get-WinEvent helpers.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.

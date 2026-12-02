@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Entry
-# Version   : 2.13.1
+# Version   : 2.13.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
 #             (read-only collection, returns the result) and Invoke-EvdTool (the
