@@ -80,7 +80,7 @@ current item, and the window title and taskbar button show that it is still work
 [06:35:02] Step 5 of 11: Windows Update history, update errors, TPM and Secure Boot 2023
 <span class="info">[INFO]</span> ...
 <span class="chg">[CHANGE]</span> ... first seen ... after ...
-[06:35:18] Step 10 of 11: Writing the AI diagnostic report (18 sections)
+[06:35:18] Step 10 of 11: Writing the AI diagnostic report (19 sections)
  HEALTH SCORECARD (same as SECTION 0 of the AI report)
 Overall Health    : <span class="info">ATTENTION NEEDED (2 Warning)</span>
   1. Hardware / WHEA       : <span class="ok">[OK]</span>       0 WHEA hardware errors
@@ -108,6 +108,8 @@ shows no scorecard. Ctrl+C stops the run with <code>[CANCELLED]</code> and exit 
   <tr><td><code>/NoWT</code></td><td>Stay in the current console instead of reopening in Windows Terminal</td></tr>
   <tr><td><code>/NoLog</code></td><td>Do not write a transcript to <code>logs\</code></td></tr>
   <tr><td><code>/AllowScroll</code></td><td>Keep normal scrollback during the run</td></tr>
+  <tr><td><code>/SkipLocalAi</code></td><td>Do not collect the optional local AI evidence (NVIDIA, WSL, Docker)</td></tr>
+  <tr><td><code>/IncludeDockerLogs</code></td><td>Also read the logs of Docker containers with "ollama" in the name or image</td></tr>
   <tr><td><code>/?</code></td><td>Show help</td></tr>
 </table>
 <p><b>Exit codes:</b> 0 finished (findings are in the report); 1 error, not elevated, PowerShell older than 5.1, Constrained Language Mode or cancelled (Ctrl+C);

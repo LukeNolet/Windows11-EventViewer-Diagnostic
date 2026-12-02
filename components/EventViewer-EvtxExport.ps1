@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-EvtxExport
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Portable .evtx exports (wevtutil epl, al, localemetadata).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -14,7 +14,10 @@ function Export-EvdPortableEvtxLogs {
         [string]$EvtxDir,
         [Parameter(Mandatory = $false)]
         [AllowEmptyCollection()]
-        [System.Collections.Generic.List[string]]$Notes
+        [System.Collections.Generic.List[string]]$Notes,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$ExtraChannels = @()
     )
     Enter-EvdStep -Label 'Exporting portable .evtx event logs (wevtutil epl + al)'
     [void](New-Item -ItemType Directory -Path $EvtxDir -Force)
@@ -29,6 +32,11 @@ function Export-EvdPortableEvtxLogs {
         'Microsoft-Windows-Diagnostics-Performance/Operational',
         'Microsoft-Windows-DriverFrameworks-UserMode/Operational'
     )
+    # Optional channels (Hyper-V, DxgKrnl, WSL) for a PC with NVIDIA, WSL or Docker; a channel this PC
+    # does not have is skipped below like any other (wevtutil gl fails), and the manifest says so.
+    foreach ($extra in @($ExtraChannels)) {
+        if (-not [string]::IsNullOrWhiteSpace($extra) -and ($channels -notcontains $extra)) { $channels += $extra }
+    }
 
     $manifest = [System.Collections.Generic.List[object]]::new()
     $idx = 0

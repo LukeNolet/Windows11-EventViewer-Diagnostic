@@ -86,12 +86,13 @@ logging: `Test-EvdDependencies` and `Initialize-ToolkitLog` in the entrypoint; t
 | 4. Triage engine | `Invoke-EvdEventTriagePipeline` | The six checks listed in the README |
 | 5. Update and change timeline | `Get-EvdChangeCorrelation` (the timeline itself is the shared `Get-ToolkitUpdateTimeline`) | Feature, quality, driver and other updates; failures and uninstalls; changes linked to new problem signatures; error rates before and after updates |
 | 5A. Change list | `Get-EvdChangeList`, `Get-EvdChangesAfter` | One dated list of Windows versions, successful updates, driver installs and (for the report) programs with an install date; the changes after a signature stopped, with programs named in the event text first. `Get-EvdChangeCorrelation` uses the same list without programs |
-| 6. Portable `.evtx` exports | `Export-EvdPortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs, plus `evtx_export_manifest.csv` |
+| 6. Portable `.evtx` exports | `Export-EvdPortableEvtxLogs` | `wevtutil gl`, `epl` and `al` for 7 logs plus the optional `-ExtraChannels` (Hyper-V, DxgKrnl, WSL; only on a PC with NVIDIA, WSL or Docker), plus `evtx_export_manifest.csv` |
+| 6b. Local AI stack | `Get-EvdLocalAiOptions`, `Get-EvdLocalAiEvtxChannels`, `Invoke-EvdLocalAiCollection`, `Get-EvdGpuFaultLines`, `Get-EvdLocalAiReportLines` (shared `Toolkit-LocalAiStack`) | Read-only snapshots of NVIDIA, the TDR registry values, WSL, Docker and the WSL kernel log with a time limit and a status per row (`/SkipLocalAi`, `/IncludeDockerLogs`, `TOOLKIT_LOCALAI_LOGTAIL`, `TOOLKIT_LOCALAI_TIMEOUT`); files in `companion\local_ai\` (mode 1) and SECTION 18 |
 | 7. Companion data | `Read-EvdSharedLogTail`, `Export-EvdCompanionDiagnostics` | SMART counters, Reliability Monitor, device errors, WinRE, Secure Boot, crash dumps, CBS and DISM tails, driver store (`Get-WindowsDriver -Online`, `pnputil` fallback), signed drivers, programs, update CSVs |
 | 7B. Recency labels | `Get-EvdRecency`, `Get-EvdLogLineTimes`, `Get-EvdAreaRecency`, `Format-EvdAreaRecency` | Status (ONGOING, RECENT, QUIET, HISTORICAL, UNKNOWN), last seen, pattern, active days and entries since the last boot for SECTION 4 signatures, SECTION 12 log lines and each event-based scorecard area |
 | 7C. SFC runs and retried updates | `Get-EvdSfcRuns`, `Get-EvdFailedUpdateStatus` | Splits CBS.log `[SR]` lines into System File Checker runs (CLEAN, REPAIRED, UNREPAIRED) for the SFC verdict; pairs each failed update install with a later successful install of the same KB |
 | 7D. Device join, Entra ID, domain and MDM | `Invoke-EvdReadOnlyCommand`, `ConvertFrom-EvdDsregStatus`, `Get-EvdJoinVerdict`, `Get-EvdMdmEnrollments`, `Get-EvdJoinDiagnostics`, `Save-EvdJoinFiles` | Read-only `dsregcmd /status` and `w32tm /query /status` every run; `nltest /dsgetdc`, `nltest /sc_query`, `gpresult /r /scope:computer` and Group Policy errors on domain-joined PCs; MDM enrollments and AAD / device registration / MDM log errors when joined or enrolled; commands have a time limit |
-| 8. AI diagnostic report | `Write-EvdUnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-17; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
+| 8. AI diagnostic report | `Write-EvdUnifiedAiDiagnosticReport`, `Show-EvdRunSummary` | `[QUICK FACTS]`, `[AI_INSTRUCTIONS]` and SECTION 0-18; returns the scorecard, current suspects, past findings and the SFC verdict, which `Show-EvdRunSummary` prints at the end of the run |
 | 9. Packaging | `Compress-EvdDiagnosticBundle`, `Confirm-EvdExportSpace` | `Compress-Archive`, then .NET `ZipFile`, then `tar.exe` for bundles over about 1.8 GB; free-space check and the `CONTINUE` confirmation |
 
 ### Main entry
@@ -100,7 +101,7 @@ logging: `Test-EvdDependencies` and `Initialize-ToolkitLog` in the entrypoint; t
 2. Banner, PowerShell version check (5.1 or later), administrator check, free-memory check.
 3. Edition advisory, then the lookback, detail and export prompts.
 4. For Mode 1, the free-space check (`Confirm-EvdExportSpace`).
-5. `Start-ToolkitActivity` with 11 steps (Mode 1), 9 (Mode 2) or 7 (Mode 3).
+5. `Start-ToolkitActivity` with 11 steps (Mode 1), 9 (Mode 2) or 7 (Mode 3), plus one when the local AI step runs (modes 1 and 2, not with `/SkipLocalAi`).
 6. Triage, the device join checks (`Get-EvdJoinDiagnostics`, every mode), then the exports for the chosen mode; Mode 1 and 2 end with the health scorecard in the console.
 7. `finally`: a run stopped by Ctrl+C prints `[CANCELLED]` and exits with 1; then the transcript stops, the guards are restored and the session is replayed.
 7. `finally`: stop the activity indicator, stop the transcript, restore the session
@@ -132,6 +133,7 @@ logging: `Test-EvdDependencies` and `Initialize-ToolkitLog` in the entrypoint; t
 | SECTION 14 | In-use driver versions | NO |
 | SECTION 15 | Installed programs | HYBRID |
 | SECTION 16 | `.evtx` manifest and collection notes | |
+| SECTION 18 | Local AI stack: GPU bugchecks (0x116, 0x117, 0x141, 0x142) and Display / nvlddmkm / DxgKrnl events from the rated list, then the status table, NVRM / Xid / out-of-memory lines and key facts of the NVIDIA, WSL and Docker snapshots (`Get-EvdLocalAiReportLines`) | HYBRID |
 | SECTION 17 | Device join, Entra ID, domain and MDM (`Get-EvdJoinDiagnostics`): join type, verdict, domain controller and secure channel, MDM enrollments, join log errors with recency, verbatim command output | HYBRID |
 
 ## CSV columns

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Triage
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Six-stage event triage engine (Invoke-EvdEventTriagePipeline).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.

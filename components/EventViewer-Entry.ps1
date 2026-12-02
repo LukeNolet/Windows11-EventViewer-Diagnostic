@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : EventViewer-Entry
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
 #             (read-only collection, returns the result) and Invoke-EvdTool (the
@@ -184,7 +184,11 @@ try {
         $modeChoice = Confirm-EvdExportSpace -PreferredDir $env:SCRIPT_DIR -Notes $notes
     }
 
+    # Optional local AI stack evidence (read-only; /SkipLocalAi turns it off; not run in console-only mode 3)
+    $laOpts = Get-EvdLocalAiOptions -Notes $notes
+    $laOn = (-not $laOpts.Skip) -and ($modeChoice -ne '3')
     $totalSteps = $(if ($modeChoice -eq '1') { 11 } elseif ($modeChoice -eq '2') { 9 } else { 7 })
+    if ($laOn) { $totalSteps++ }
     Start-ToolkitActivity -Name 'Event Viewer Diagnostic' -TotalSteps $totalSteps
 
     $triage = Invoke-EvdEventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
@@ -209,6 +213,7 @@ try {
         Write-Host ('[EXPORT] Saved ' + $triagedEventCount + ' triaged event(s) to: ' + $outCsv) -ForegroundColor Green
 
         $compData = Export-EvdCompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
+        if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir '' -Notes $notes) }
         $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
         $aiResult = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
 
@@ -237,11 +242,14 @@ try {
         }
 
         $evtxDir = Join-Path $stagingDir 'evtx'
-        [object[]]$evtxManifest = @(Export-EvdPortableEvtxLogs -EvtxDir $evtxDir -Notes $notes)
+        [string[]]$laChannels = @()
+        if ($laOn) { $laChannels = @(Get-EvdLocalAiEvtxChannels -Options $laOpts) }
+        [object[]]$evtxManifest = @(Export-EvdPortableEvtxLogs -EvtxDir $evtxDir -Notes $notes -ExtraChannels $laChannels)
 
         $compDir = Join-Path $stagingDir 'companion'
         $compData = Export-EvdCompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
         Save-EvdJoinFiles -JoinInfo $joinInfo -CompDir $compDir
+        if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir (Join-Path $compDir 'local_ai') -Notes $notes) }
 
         $aiStagingPath = Join-Path $stagingDir 'AI_Noteworthy_Events_Report.txt'
         $zipParentDir = [System.IO.Path]::GetDirectoryName($zipPath)

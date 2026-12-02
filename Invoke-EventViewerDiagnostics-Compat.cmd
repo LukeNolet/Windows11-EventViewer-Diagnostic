@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows Event Viewer & System Diagnostics Toolkit (Compat - 24H2 & Older)
 :: File    : Invoke-EventViewerDiagnostics-Compat.cmd
-:: Version : 2.13.2
+:: Version : 2.14.0
 :: Target  : Windows 10 (1507-22H2), Windows 11 (21H2-24H2 & LTSC 2024),
 ::           Windows Server 2016-2025 Desktop Experience & Server Core
 ::           (OS Build <= 26100)
@@ -15,12 +15,12 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows Event Viewer and System Diagnostics Toolkit - Compat, 24H2 and older"
-set "TOOL_VERSION=2.13.2"
+set "TOOL_VERSION=2.14.0"
 set "TOOL_TITLE=Windows Event Viewer Diagnostics (Compat <=24H2)"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to export .evtx logs, read Kernel-Power, BugCheck,"
 set "TOOL_ADMIN_REASON2=WHEA, storage, Secure Boot, crash dump, BitLocker and CBS / DISM servicing data."
 set "TOOL_UAC_DEFAULT=Y"
-set "TOOL_SWITCHES=AllTime Level1 Level2 Level3"
+set "TOOL_SWITCHES=AllTime Level1 Level2 Level3 SkipLocalAi IncludeDockerLogs"
 set "TOOL_ALLOW_POSITIONAL=0"
 set "TOOL_PS5_ONLY=0"
 set "TOOL_DEFAULT_EXIT=0"
@@ -292,6 +292,10 @@ set "EVD_DETAIL_LEVEL="
 if "%TOOLKIT_SW_Level1%"=="1" set "EVD_DETAIL_LEVEL=1"
 if "%TOOLKIT_SW_Level2%"=="1" set "EVD_DETAIL_LEVEL=2"
 if "%TOOLKIT_SW_Level3%"=="1" set "EVD_DETAIL_LEVEL=3"
+set "EVD_SKIP_LOCAL_AI=0"
+if "%TOOLKIT_SW_SkipLocalAi%"=="1" set "EVD_SKIP_LOCAL_AI=1"
+set "EVD_DOCKER_LOGS=0"
+if "%TOOLKIT_SW_IncludeDockerLogs%"=="1" set "EVD_DOCKER_LOGS=1"
 goto :eof
 
 #===PS1_START===
@@ -3340,10 +3344,566 @@ function Write-ToolkitDependencyReport {
 }
 # <<< COMPONENT components/shared/Toolkit-DependencyCheck.ps1
 
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/core/Toolkit-BoundedCommand.ps1.
+# Edit components/shared/Toolkit-BoundedCommand.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-BoundedCommand.ps1
+# ============================================================================
+# Component : Toolkit-BoundedCommand
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Run a console program with a hard time limit and capture its output.
+#               Invoke-ToolkitBoundedCommand - stdout lines, stderr text, exit code,
+#                                              TimedOut (the program is stopped).
+#             Invoke-ToolkitNativeCommand has no time limit and
+#             Invoke-ToolkitProcessWithActivity never stops the program, so read-only
+#             commands that can hang (dsregcmd, nltest, gpresult, w32tm, sc, netsh)
+#             use this one. Output is read asynchronously, so a full pipe cannot block.
+#             A relative program name is looked up in System32 first.
+#             1.1.0: writes the command line, exit code and duration to the run log
+#             (Write-ToolkitTrace from Toolkit-Log, when present; never on screen).
+# Source    : Windows11-Intune-MDM-Diagnostic 1.0.0, renamed with the Toolkit-
+#             prefix. Written there first, moved here so later tools reuse it.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+# --- Bounded native command execution ----------------------------------------
+# Invoke-ToolkitNativeCommand has no timeout and Invoke-ToolkitProcessWithActivity
+# never stops the program, so short read-only commands (dsregcmd, nltest,
+# gpresult, w32tm, sc, netsh) run here with a hard timeout instead. Output is
+# read asynchronously so a full pipe cannot block the program.
+function Invoke-ToolkitBoundedCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $false)][string[]]$Arguments = @(),
+        [Parameter(Mandatory = $false)][ValidateRange(1, 3600)][int]$TimeoutSeconds = 60
+    )
+    $result = [ordered]@{
+        FilePath = $FilePath; Arguments = ($Arguments -join ' '); ExitCode = -1; TimedOut = $false
+        Output = @(); ErrorText = ''; Started = $false; DurationSeconds = 0
+    }
+    $exe = $FilePath
+    if (-not [System.IO.Path]::IsPathRooted($exe)) {
+        $candidate = Join-Path ([Environment]::SystemDirectory) $exe
+        if (Test-Path -LiteralPath $candidate) { $exe = $candidate }
+    }
+    if (-not (Test-Path -LiteralPath $exe)) {
+        $result.ErrorText = 'Not found: ' + $FilePath
+        return [PSCustomObject]$result
+    }
+    $quoted = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($Arguments)) {
+        if ($null -eq $a) { continue }
+        if ($a -match '[\s"]') { $quoted.Add('"' + ($a -replace '"', '\"') + '"') } else { $quoted.Add($a) }
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = ($quoted.ToArray() -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    try {
+        [void]$p.Start()
+        $result.Started = $true
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+            $result.TimedOut = $true
+            try { $p.Kill() } catch {}
+            try { [void]$p.WaitForExit(5000) } catch {}
+        } else {
+            $p.WaitForExit()
+            $result.ExitCode = $p.ExitCode
+        }
+        $outText = ''
+        $errText = ''
+        try { if ($outTask.Wait(5000)) { $outText = $outTask.Result } } catch {}
+        try { if ($errTask.Wait(5000)) { $errText = $errTask.Result } } catch {}
+        $result.Output = @($outText -split "`r?`n" | Where-Object { $_ -ne $null })
+        $result.ErrorText = $errText.Trim()
+    } catch {
+        $result.ErrorText = $_.Exception.Message
+    } finally {
+        $sw.Stop()
+        $result.DurationSeconds = [Math]::Round($sw.Elapsed.TotalSeconds, 1)
+        try { $p.Dispose() } catch {}
+    }
+    if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') {
+        Write-ToolkitTrace 'CMD' ($FilePath + ' ' + ($Arguments -join ' ') + ' => exit ' + $result.ExitCode + ', timed out=' + $result.TimedOut + ', ' + @($result.Output).Count + ' line(s), ' + $result.DurationSeconds + ' s')
+    }
+    return [PSCustomObject]$result
+}
+# <<< COMPONENT components/shared/Toolkit-BoundedCommand.ps1
+
+# Shared component, copied from LukeNolet/Powershell-sub-components- components/system/Toolkit-LocalAiStack.ps1.
+# Edit components/shared/Toolkit-LocalAiStack.ps1 and run: node tools/sync-components.mjs
+# >>> COMPONENT components/shared/Toolkit-LocalAiStack.ps1
+# ============================================================================
+# Component : Toolkit-LocalAiStack
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: SafeHelpers, BoundedCommand (Toolkit-Log optional, for the run log)
+# Purpose   : Read-only evidence for a local AI stack (NVIDIA GPU, WSL 2, Docker
+#             Desktop, Ollama in a container). Nothing is started, stopped,
+#             changed or uploaded.
+#               Get-ToolkitLocalAiEventChannels - optional event channels worth
+#                                                 exporting (Hyper-V, DxgKrnl, WSL)
+#               Get-ToolkitLocalAiProviderNames - System-log providers to rate
+#               Get-ToolkitGpuBugcheckInfo      - 0x116 / 0x117 / 0x141 / 0x142
+#                                                 found in a bugcheck message
+#               Test-ToolkitLocalAiPresence     - NVIDIA, WSL, Docker detected?
+#               Invoke-ToolkitLocalAiSnapshot   - every snapshot, one status row
+#                                                 each, raw output to files
+#               Format-ToolkitLocalAiText       - plain-text report section
+#             Snapshots: nvidia-smi -q | wsl --version, --status, -l -v | the
+#             .wslconfig file | TdrDelay, TdrDdiDelay, TdrLevel, TdrLimitTime,
+#             TdrLimitCount and HwSchMode (registry, read-only) | docker info,
+#             docker ps -a, docker logs of an Ollama container (opt-in) | the WSL
+#             kernel log (dmesg) of a distribution that is ALREADY running.
+#             Rules:
+#               - Every program runs with a hard time limit (Toolkit-
+#                 BoundedCommand) and an overall budget; a hung runner ends as
+#                 timed-out, never as a hung script.
+#               - WSL is never started: dmesg is read only when a distribution
+#                 is already running (starting a distribution boots the VM).
+#               - docker inspect, docker config.json, environment variables and
+#                 "docker desktop diagnose --upload" are never used. URL
+#                 passwords in output are masked.
+#               - Container logs can hold prompts and file names, so they are
+#                 collected only with -IncludeDockerLogs.
+#               - A tool that is not installed is one "not-installed" row.
+#             Status per row: ok, not-installed, not-running, needs-admin,
+#             needs-user, needs-system, timed-out, not-applicable, skipped,
+#             failed. "Needs" says whose rights a row wants: any, admin, user
+#             (per-user state: WSL distributions, .wslconfig and Docker belong
+#             to the signed-in user, so SYSTEM gets needs-user) or system.
+#             Event channel names are checked at run time by the caller (wevtutil
+#             gl): a channel that does not exist on this PC is skipped.
+# Source    : Written for the Event Viewer diagnostic tool (research thread
+#             "Research adding local AI diagnostics"); new component because the
+#             probes (timeouts, UTF-16 wsl output, running-distribution check,
+#             Docker error mapping) are self-contained and reusable by any tool.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitLocalAiEventChannels {
+    # Optional channels, in addition to System / Application. Not every PC has them; the
+    # caller skips a channel that wevtutil gl cannot find. Admin = usually needs Administrator.
+    $rows = @(
+        @('Microsoft-Windows-Hyper-V-Compute-Admin', 'HyperV', 'Host Compute Service (WSL 2 and containers run in its utility VM)'),
+        @('Microsoft-Windows-Hyper-V-Compute-Operational', 'HyperV', 'Host Compute Service operational detail'),
+        @('Microsoft-Windows-Hyper-V-Worker-Admin', 'HyperV', 'VM worker process: VM start, stop and fault events'),
+        @('Microsoft-Windows-Hyper-V-VID-Admin', 'HyperV', 'Virtualization Infrastructure Driver: memory and start failures'),
+        @('Microsoft-Windows-Hyper-V-VmSwitch-Operational', 'HyperV', 'Virtual switch (WSL and Docker networking)'),
+        @('Microsoft-Windows-Hyper-V-Hypervisor-Operational', 'HyperV', 'Hypervisor events'),
+        @('Microsoft-Windows-DxgKrnl-Admin', 'Gpu', 'DirectX graphics kernel: GPU scheduler and TDR detail'),
+        @('Microsoft-Windows-DxgKrnl-Operational', 'Gpu', 'DirectX graphics kernel operational detail'),
+        @('Microsoft-Windows-LxssManager/Operational', 'Wsl', 'WSL service')
+    )
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($r in $rows) { $out.Add([PSCustomObject]@{ Channel = $r[0]; Group = $r[1]; Why = $r[2]; Admin = $true }) }
+    return @($out.ToArray())
+}
+
+function Get-ToolkitLocalAiProviderNames {
+    # System / Application log providers that carry GPU and local AI faults (not channels:
+    # nvlddmkm and Display write into the System log).
+    return @('Display', 'nvlddmkm', 'Microsoft-Windows-DxgKrnl', 'Microsoft-Windows-WHEA-Logger', 'Docker Desktop', 'com.docker.service')
+}
+
+function Get-ToolkitGpuBugcheckInfo {
+    # Finds GPU stop codes in the text of a bugcheck event (System 1001 / BugCheck, Kernel-Power
+    # BugcheckCode): 0x116, 0x117, 0x141 and 0x142. Returns zero or more rows.
+    param([Parameter(Mandatory = $false)][AllowEmptyString()][string]$Text = '')
+    $known = [ordered]@{
+        '0x116' = @('VIDEO_TDR_FAILURE', 'The GPU did not recover after a timeout (TDR); the driver could not reset it.')
+        '0x117' = @('VIDEO_TDR_TIMEOUT_DETECTED', 'The GPU stopped responding and the driver recovery did not finish in time.')
+        '0x141' = @('VIDEO_ENGINE_TIMEOUT_DETECTED', 'A GPU engine timed out and Windows could not reset it.')
+        '0x142' = @('VIDEO_TDR_APPLICATION_BLOCKED', 'A program is blocked from the GPU after repeated resets.')
+    }
+    $out = New-Object System.Collections.Generic.List[object]
+    if ([string]::IsNullOrEmpty($Text)) { return @() }
+    foreach ($k in $known.Keys) {
+        $hex = $k.Substring(2)
+        # 0x00000117, 0x117 or a decimal 279 style value is not matched on purpose (too many false hits)
+        if ($Text -match ('(?i)(?<![0-9a-f])0x0*' + $hex + '(?![0-9a-f])')) {
+            $out.Add([PSCustomObject]@{ Code = $k; Name = $known[$k][0]; Meaning = $known[$k][1] })
+        }
+    }
+    return @($out.ToArray())
+}
+
+function Resolve-ToolkitLocalAiProgram {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $dirs = New-Object System.Collections.Generic.List[string]
+    $dirs.Add([Environment]::SystemDirectory)
+    $pf = $env:ProgramFiles
+    if ($env:ProgramW6432) { $pf = $env:ProgramW6432 }
+    if ($Name -eq 'nvidia-smi.exe' -and $pf) { $dirs.Add((Join-Path $pf 'NVIDIA Corporation\NVSMI')) }
+    if ($Name -eq 'docker.exe' -and $pf) { $dirs.Add((Join-Path $pf 'Docker\Docker\resources\bin')) }
+    foreach ($d in $dirs) {
+        try {
+            $p = Join-Path $d $Name
+            if (Test-Path -LiteralPath $p) { return $p }
+        } catch {}
+    }
+    try {
+        $c = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $c -and $c.Source) { return [string]$c.Source }
+    } catch {}
+    return ''
+}
+
+function Test-ToolkitLocalAiPresence {
+    # Cheap detection, no program is run. WSL counts as present when wsl.exe exists AND the WSL
+    # service key or the per-user distribution key exists (wsl.exe is a stub on PCs without WSL).
+    $nvidia = Resolve-ToolkitLocalAiProgram -Name 'nvidia-smi.exe'
+    $wslExe = Resolve-ToolkitLocalAiProgram -Name 'wsl.exe'
+    $docker = Resolve-ToolkitLocalAiProgram -Name 'docker.exe'
+    $wslKeys = $false
+    try {
+        $wslKeys = (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\LxssManager') -or (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss')
+    } catch {}
+    $hasWsl = ($wslExe -ne '') -and $wslKeys
+    $nvAdapter = $false
+    try {
+        $nvAdapter = (@(Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop | Where-Object { [string]$_.Name -match '(?i)NVIDIA' }).Count -gt 0)
+    } catch {}
+    return [PSCustomObject]@{
+        Nvidia = ($nvidia -ne ''); NvidiaPath = $nvidia; NvidiaAdapter = $nvAdapter
+        Wsl = $hasWsl; WslPath = $wslExe
+        Docker = ($docker -ne ''); DockerPath = $docker
+        Any = (($nvidia -ne '') -or $hasWsl -or ($docker -ne ''))
+    }
+}
+
+function ConvertTo-ToolkitLocalAiCleanLines {
+    # wsl.exe writes UTF-16: strip NUL characters and the BOM. Masks passwords inside URLs
+    # (proxy settings in docker info). Returns a string array.
+    param([object[]]$Lines = @(), [string]$ExtraText = '')
+    $out = New-Object System.Collections.Generic.List[string]
+    $all = New-Object System.Collections.Generic.List[string]
+    foreach ($l in @($Lines)) { if ($null -ne $l) { $all.Add([string]$l) } }
+    if ($ExtraText) { foreach ($l in ($ExtraText -split "`r?`n")) { $all.Add($l) } }
+    foreach ($l in $all) {
+        $t = ($l -replace "`0", '') -replace [string][char]0xFEFF, ''
+        $t = $t -replace '(?i)(\b[a-z][a-z0-9+.\-]*://)[^/@\s:]+:[^/@\s]+@', '$1***:***@'
+        $out.Add($t.TrimEnd())
+    }
+    # drop trailing empty lines
+    while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
+    return @($out.ToArray())
+}
+
+function Get-ToolkitLocalAiContext {
+    $isSystem = $false
+    $isAdmin = $false
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $isSystem = [bool]$id.IsSystem
+        $pr = New-Object Security.Principal.WindowsPrincipal($id)
+        $isAdmin = $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or $isSystem
+    } catch {}
+    $kind = 'StandardUser'
+    if ($isSystem) { $kind = 'SYSTEM' } elseif ($isAdmin) { $kind = 'ElevatedUser' }
+    return [PSCustomObject]@{ IsSystem = $isSystem; IsAdmin = $isAdmin; ContextKind = $kind }
+}
+
+function Invoke-ToolkitLocalAiSnapshot {
+    param(
+        [Parameter(Mandatory = $false)][string]$OutDir = '',
+        [Parameter(Mandatory = $false)][ValidateRange(3, 300)][int]$TimeoutSec = 20,
+        [Parameter(Mandatory = $false)][ValidateRange(10, 5000)][int]$LogTail = 200,
+        [Parameter(Mandatory = $false)][ValidateRange(10, 3600)][int]$TotalTimeoutSec = 240,
+        [switch]$IncludeDockerLogs,
+        [Parameter(Mandatory = $false)][ValidateSet('Nvidia', 'Wsl', 'Docker', 'Registry')][string[]]$Skip = @()
+    )
+    $ctx = Get-ToolkitLocalAiContext
+    $presence = Test-ToolkitLocalAiPresence
+    $items = New-Object System.Collections.Generic.List[object]
+    $budget = [System.Diagnostics.Stopwatch]::StartNew()
+    $highlights = New-Object System.Collections.Generic.List[string]
+
+    $trace = {
+        param([string]$Msg)
+        if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') { try { Write-ToolkitTrace 'LOCALAI' $Msg } catch {} }
+    }
+    if ($OutDir) { try { [void](New-Item -ItemType Directory -Path $OutDir -Force -ErrorAction Stop) } catch { $OutDir = '' } }
+    $utf8 = New-Object System.Text.UTF8Encoding($true)
+
+    # One row per snapshot. Lines are kept in memory (already capped) for the report; Raw goes to a file.
+    $addRow = {
+        param([string]$Name, [string]$Group, [string]$Needs, [string]$Status, [string]$Reason, [string[]]$Lines, [string]$FileName, [double]$Seconds)
+        $file = ''
+        if ($OutDir -and $FileName -and $Status -eq 'ok' -and @($Lines).Count -gt 0) {
+            try {
+                $path = Join-Path $OutDir $FileName
+                [System.IO.File]::WriteAllLines($path, [string[]]@($Lines), $utf8)
+                $file = $FileName
+            } catch { $Reason = ($Reason + ' File not written: ' + $_.Exception.Message).Trim() }
+        }
+        $items.Add([PSCustomObject]@{ Name = $Name; Group = $Group; Needs = $Needs; Status = $Status; Reason = $Reason; Lines = @($Lines); File = $file; Seconds = $Seconds })
+        & $trace ($Name + ' => ' + $Status + $(if ($Reason) { ' (' + $Reason + ')' } else { '' }))
+    }
+
+    # Rights gate: SYSTEM has no WSL, Docker or .wslconfig of its own (per-user state).
+    $gate = {
+        param([string]$Needs)
+        if ($Needs -eq 'user' -and $ctx.IsSystem) { return 'needs-user' }
+        if ($Needs -eq 'admin' -and -not $ctx.IsAdmin) { return 'needs-admin' }
+        if ($Needs -eq 'system' -and -not $ctx.IsSystem) { return 'needs-system' }
+        return ''
+    }
+    $userHint = 'Per-user state: run as the signed-in user (not SYSTEM).'
+
+    # Run one program with the time limit and map the result to a status.
+    $run = {
+        param([string]$Exe, [string[]]$ArgList, [string]$Kind)
+        $r = [ordered]@{ Status = 'ok'; Reason = ''; Lines = @(); Seconds = 0; Exit = 0 }
+        if ($budget.Elapsed.TotalSeconds -ge $TotalTimeoutSec) {
+            $r.Status = 'timed-out'; $r.Reason = 'Overall time budget (' + $TotalTimeoutSec + ' s) used up before this command started.'
+            return [PSCustomObject]$r
+        }
+        $left = [int][Math]::Max(3, [Math]::Min($TimeoutSec, [Math]::Floor($TotalTimeoutSec - $budget.Elapsed.TotalSeconds)))
+        $b = Invoke-ToolkitBoundedCommand -FilePath $Exe -Arguments $ArgList -TimeoutSeconds $left
+        $r.Seconds = $b.DurationSeconds
+        $r.Exit = $b.ExitCode
+        $r.Lines = @(ConvertTo-ToolkitLocalAiCleanLines -Lines @($b.Output) -ExtraText ([string]$b.ErrorText))
+        $text = ($r.Lines -join ' ')
+        if (-not $b.Started) { $r.Status = 'not-installed'; $r.Reason = 'Program not found.'; return [PSCustomObject]$r }
+        if ($b.TimedOut) { $r.Status = 'timed-out'; $r.Reason = 'No answer within ' + $left + ' s; the command was stopped.'; return [PSCustomObject]$r }
+        if ($b.ExitCode -ne 0) {
+            $first = ''
+            foreach ($l in $r.Lines) { if ($l.Trim()) { $first = $l.Trim(); break } }
+            if ($first.Length -gt 200) { $first = $first.Substring(0, 200) }
+            if ($text -match '(?i)access is denied|permission denied|requires elevation|elevated|administrator') {
+                $r.Status = 'needs-admin'; $r.Reason = 'Access denied (exit ' + $b.ExitCode + '). Run elevated or as a member of the docker-users group. ' + $first
+            } elseif ($Kind -eq 'docker' -and $text -match '(?i)cannot connect to the docker daemon|error during connect|pipe.*(not found|cannot find)|daemon is not running|dockerDesktopLinuxEngine|failed to connect') {
+                $r.Status = 'not-running'; $r.Reason = 'Docker engine is not running or not reachable. ' + $first
+            } elseif ($Kind -eq 'wsl' -and $text -match '(?i)no installed distributions|not installed|optional component|WSL_E_|has no installed') {
+                $r.Status = 'not-installed'; $r.Reason = $first
+            } elseif ($Kind -eq 'wsl' -and $text -match '(?i)invalid command line|unknown option|--version') {
+                $r.Status = 'not-applicable'; $r.Reason = 'This wsl.exe does not support this option (older in-box WSL). ' + $first
+            } else {
+                $r.Status = 'failed'; $r.Reason = 'Exit ' + $b.ExitCode + '. ' + $first
+            }
+        }
+        return [PSCustomObject]$r
+    }
+    $tail = {
+        param([string[]]$Lines)
+        $l = @($Lines)
+        if ($l.Count -gt $LogTail) { return (@('... (' + ($l.Count - $LogTail) + ' older line(s) not kept; -LogTail ' + $LogTail + ')') + @($l[($l.Count - $LogTail)..($l.Count - 1)])) }
+        return $l
+    }
+
+    # --- NVIDIA ---------------------------------------------------------------
+    if ($Skip -contains 'Nvidia') {
+        & $addRow 'nvidia-smi -q' 'Nvidia' 'any' 'skipped' 'Skipped by request.' @() '' 0
+    } elseif (-not $presence.Nvidia) {
+        $why = 'nvidia-smi.exe not found (no NVIDIA driver).'
+        if ($presence.NvidiaAdapter) { $why = 'An NVIDIA adapter is listed but nvidia-smi.exe is missing (driver not installed or not complete).' }
+        & $addRow 'nvidia-smi -q' 'Nvidia' 'any' 'not-installed' $why @() '' 0
+    } else {
+        $r = & $run $presence.NvidiaPath @('-q') 'nvidia'
+        $lines = $r.Lines
+        if ($r.Status -eq 'ok' -and $lines.Count -gt 0) {
+            foreach ($l in $lines) { if ($l -match '(?i)\bXid\b|GPU is lost|Unable to determine the device handle|No devices were found') { $highlights.Add('nvidia-smi: ' + $l.Trim()) } }
+        }
+        & $addRow 'nvidia-smi -q' 'Nvidia' 'any' $r.Status $r.Reason $lines 'nvidia_smi_q.txt' $r.Seconds
+    }
+
+    # --- Registry (TDR, hardware scheduling) -----------------------------------
+    if ($Skip -contains 'Registry') {
+        & $addRow 'GraphicsDrivers registry values' 'Registry' 'any' 'skipped' 'Skipped by request.' @() '' 0
+    } else {
+        $gd = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+        $regLines = New-Object System.Collections.Generic.List[string]
+        $regLines.Add('Key: HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers (read-only)')
+        $notes = @{
+            TdrLevel = 'Recovery action; 3 = recover (default), 0 = off'
+            TdrDelay = 'Seconds the GPU may be busy before a reset; default 2'
+            TdrDdiDelay = 'Seconds a thread may stay in the driver; default 5'
+            TdrLimitTime = 'Window in seconds for TdrLimitCount; default 60'
+            TdrLimitCount = 'Resets allowed in that window before a bugcheck; default 5'
+            HwSchMode = 'Hardware-accelerated GPU scheduling; 2 = on, 1 = off, not set = driver default'
+        }
+        $anySet = $false
+        foreach ($n in @('TdrLevel', 'TdrDelay', 'TdrDdiDelay', 'TdrLimitTime', 'TdrLimitCount', 'HwSchMode')) {
+            $v = $null
+            try { $v = Get-ToolkitRegValue -Path $gd -Name $n -DefaultValue $null } catch {}
+            if ($null -eq $v) { $regLines.Add($n + ' = (not set)  [' + $notes[$n] + ']') } else { $anySet = $true; $regLines.Add($n + ' = ' + [string]$v + '  [' + $notes[$n] + ']') }
+        }
+        $reason = $(if ($anySet) { 'At least one value is set (an override of the Windows default).' } else { 'No override set: Windows defaults apply.' })
+        & $addRow 'GraphicsDrivers registry values' 'Registry' 'any' 'ok' $reason @($regLines.ToArray()) 'graphics_registry.txt' 0
+    }
+
+    # --- WSL ----------------------------------------------------------------------
+    if ($Skip -contains 'Wsl') {
+        & $addRow 'WSL (all)' 'Wsl' 'user' 'skipped' 'Skipped by request.' @() '' 0
+    } elseif (-not $presence.Wsl) {
+        & $addRow 'WSL (all)' 'Wsl' 'user' 'not-installed' 'WSL is not installed (no wsl.exe with a WSL service or distribution key).' @() '' 0
+    } else {
+        $g = & $gate 'user'
+        if ($g) {
+            & $addRow 'WSL (all)' 'Wsl' 'user' $g $userHint @() '' 0
+        } else {
+            foreach ($spec in @(
+                    @('wsl --version', @('--version'), 'wsl_version.txt'),
+                    @('wsl --status', @('--status'), 'wsl_status.txt'),
+                    @('wsl -l -v', @('-l', '-v'), 'wsl_list.txt'))) {
+                $r = & $run $presence.WslPath $spec[1] 'wsl'
+                & $addRow $spec[0] 'Wsl' 'user' $r.Status $r.Reason $r.Lines $spec[2] $r.Seconds
+            }
+            # .wslconfig (per-user file; its path is the profile of the account running the script)
+            $cfgPath = ''
+            try { if ($env:USERPROFILE) { $cfgPath = Join-Path $env:USERPROFILE '.wslconfig' } } catch {}
+            if (-not $cfgPath -or -not (Test-Path -LiteralPath $cfgPath)) {
+                & $addRow '.wslconfig' 'Wsl' 'user' 'ok' 'No .wslconfig file for this account: WSL defaults apply.' @() '' 0
+            } else {
+                try {
+                    $fi = Get-Item -LiteralPath $cfgPath -ErrorAction Stop
+                    if ($fi.Length -gt 65536) {
+                        & $addRow '.wslconfig' 'Wsl' 'user' 'failed' ('File is larger than 64 KB (' + $fi.Length + ' bytes); not read.') @() '' 0
+                    } else {
+                        $cl = @(ConvertTo-ToolkitLocalAiCleanLines -Lines @(Get-Content -LiteralPath $cfgPath -ErrorAction Stop))
+                        & $addRow '.wslconfig' 'Wsl' 'user' 'ok' ('Profile of the account running this script (' + $ctx.ContextKind + ').') $cl 'wslconfig.txt' 0
+                    }
+                } catch {
+                    $st = $(if ($_.Exception.Message -match '(?i)denied') { 'needs-admin' } else { 'failed' })
+                    & $addRow '.wslconfig' 'Wsl' 'user' $st $_.Exception.Message @() '' 0
+                }
+            }
+            # WSL kernel log: only from a distribution that is already running (never start one)
+            $running = New-Object System.Collections.Generic.List[string]
+            $lr = & $run $presence.WslPath @('--list', '--running', '--quiet') 'wsl'
+            if ($lr.Status -eq 'ok') {
+                foreach ($l in $lr.Lines) { $t = $l.Trim(); if ($t -match '^[A-Za-z0-9][A-Za-z0-9_.\-]*$') { $running.Add($t) } }
+            }
+            if ($running.Count -eq 0) {
+                $why = 'No WSL distribution is running; dmesg is not read because that would start the WSL VM.'
+                if ($lr.Status -eq 'timed-out') { $why = 'Could not list running distributions (timed out); dmesg skipped.' }
+                & $addRow 'WSL kernel log (dmesg)' 'Wsl' 'user' 'not-running' $why @() '' 0
+            } else {
+                $dist = $running[0]
+                $dr = & $run $presence.WslPath @('-d', $dist, '-u', 'root', '--exec', 'dmesg') 'wsl'
+                $dl = & $tail $dr.Lines
+                if ($dr.Status -eq 'ok') {
+                    foreach ($l in $dr.Lines) {
+                        if ($l -match '(?i)NVRM|\bXid\b|dxgkrnl|dxg:|Out of memory|oom-kill|Killed process|segfault|hv_storvsc.*error|call trace') {
+                            if ($highlights.Count -lt 60) { $highlights.Add('WSL dmesg: ' + $l.Trim()) }
+                        }
+                    }
+                }
+                & $addRow 'WSL kernel log (dmesg)' 'Wsl' 'user' $dr.Status ($dr.Reason + ' (read from the running distribution "' + $dist + '"; WSL distributions share one kernel)').Trim() $dl 'wsl_dmesg.txt' $dr.Seconds
+            }
+        }
+    }
+
+    # --- Docker ----------------------------------------------------------------
+    if ($Skip -contains 'Docker') {
+        & $addRow 'Docker (all)' 'Docker' 'user' 'skipped' 'Skipped by request.' @() '' 0
+    } elseif (-not $presence.Docker) {
+        & $addRow 'Docker (all)' 'Docker' 'user' 'not-installed' 'docker.exe not found (Docker Desktop is not installed).' @() '' 0
+    } else {
+        $g = & $gate 'user'
+        if ($g) {
+            & $addRow 'Docker (all)' 'Docker' 'user' $g $userHint @() '' 0
+        } else {
+            $r = & $run $presence.DockerPath @('info') 'docker'
+            & $addRow 'docker info' 'Docker' 'user' $r.Status $r.Reason $r.Lines 'docker_info.txt' $r.Seconds
+            $engineUp = ($r.Status -eq 'ok')
+            if (-not $engineUp -and $r.Status -in @('not-running', 'timed-out', 'needs-admin')) {
+                $why = 'Skipped: docker info said ' + $r.Status + '.'
+                & $addRow 'docker ps -a' 'Docker' 'user' $r.Status $why @() '' 0
+                if ($IncludeDockerLogs) { & $addRow 'docker logs (Ollama container)' 'Docker' 'user' $r.Status $why @() '' 0 }
+            } else {
+                # Pipe-separated, no environment, no mounts: id|name|image|status|ports
+                $r2 = & $run $presence.DockerPath @('ps', '-a', '--format', '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}|{{.Ports}}') 'docker'
+                $psLines = @()
+                if ($r2.Status -eq 'ok') { $psLines = @('ID|NAME|IMAGE|STATUS|PORTS') + @($r2.Lines) }
+                & $addRow 'docker ps -a' 'Docker' 'user' $r2.Status $r2.Reason $psLines 'docker_ps_a.txt' $r2.Seconds
+                if ($IncludeDockerLogs) {
+                    $names = New-Object System.Collections.Generic.List[string]
+                    if ($r2.Status -eq 'ok') {
+                        foreach ($l in $r2.Lines) {
+                            $p = $l -split '\|'
+                            if ($p.Count -ge 3 -and ($p[1] -match '(?i)ollama' -or $p[2] -match '(?i)ollama') -and $p[1] -match '^[A-Za-z0-9][A-Za-z0-9_.\-]*$') { $names.Add($p[1]) }
+                        }
+                    }
+                    if ($names.Count -eq 0) {
+                        & $addRow 'docker logs (Ollama container)' 'Docker' 'user' 'not-installed' 'No container with "ollama" in its name or image was found.' @() '' 0
+                    } else {
+                        $n = 0
+                        foreach ($cn in $names) {
+                            $n++
+                            if ($n -gt 3) { break }
+                            $lr2 = & $run $presence.DockerPath @('logs', '--timestamps', '--tail', [string]$LogTail, $cn) 'docker'
+                            $safe = ($cn -replace '[^A-Za-z0-9_.\-]', '_')
+                            & $addRow ('docker logs ' + $cn) 'Docker' 'user' $lr2.Status $lr2.Reason $lr2.Lines ('docker_logs_' + $safe + '.txt') $lr2.Seconds
+                        }
+                    }
+                } else {
+                    & $addRow 'docker logs (Ollama container)' 'Docker' 'user' 'skipped' 'Opt-in (-IncludeDockerLogs): container logs can hold prompts and file names.' @() '' 0
+                }
+            }
+        }
+    }
+
+    $budget.Stop()
+    $rows = @($items.ToArray())
+    return [PSCustomObject]@{
+        Presence = $presence; Context = $ctx.ContextKind; Items = $rows; Highlights = @($highlights.ToArray())
+        TimeoutSec = $TimeoutSec; LogTail = $LogTail; IncludeDockerLogs = [bool]$IncludeDockerLogs
+        Detected = [bool]$presence.Any; Seconds = [Math]::Round($budget.Elapsed.TotalSeconds, 1)
+        OkCount = @($rows | Where-Object { $_.Status -eq 'ok' }).Count
+        NotOkCount = @($rows | Where-Object { $_.Status -notin @('ok', 'not-installed', 'skipped') }).Count
+    }
+}
+
+function Format-ToolkitLocalAiText {
+    # Plain-text lines for a report: status table, highlights and short key facts per item.
+    param([Parameter(Mandatory = $true)]$Result, [int]$MaxKeyLines = 25)
+    $out = New-Object System.Collections.Generic.List[string]
+    $p = $Result.Presence
+    $out.Add('Detected        : NVIDIA=' + $(if ($p.Nvidia) { 'yes' } else { 'no' }) + ' | WSL=' + $(if ($p.Wsl) { 'yes' } else { 'no' }) + ' | Docker=' + $(if ($p.Docker) { 'yes' } else { 'no' }) + ' | run as ' + $Result.Context + ' | per-command limit ' + $Result.TimeoutSec + ' s | ' + $Result.Seconds + ' s total')
+    $out.Add('Status table (Needs = whose rights the row wants; not-installed / skipped are normal):')
+    foreach ($i in @($Result.Items)) {
+        $out.Add('  - ' + $i.Name + ' | Needs=' + $i.Needs + ' | Status=' + $i.Status + $(if ($i.Reason) { ' | ' + $i.Reason } else { '' }) + $(if ($i.File) { ' | file ' + $i.File } else { '' }))
+    }
+    if (@($Result.Highlights).Count -gt 0) {
+        $out.Add('GPU / WSL fault lines (NVRM, Xid, dxg, out-of-memory):')
+        foreach ($h in @($Result.Highlights | Select-Object -First 40)) { $out.Add('  ! ' + $h) }
+    }
+    foreach ($i in @($Result.Items)) {
+        if ($i.Status -ne 'ok') { continue }
+        $keep = @()
+        switch -Regex ($i.Name) {
+            '^nvidia-smi' { $keep = @($i.Lines | Where-Object { $_ -match '(?i)^\s*(Driver Version|CUDA Version|Product Name|Attached GPUs|Compute Mode|Performance State|Retired Pages|Pending|Current)\s*[:\s]' } | Select-Object -First $MaxKeyLines) }
+            '^GraphicsDrivers' { $keep = @($i.Lines) }
+            '^wsl (--version|--status|-l)' { $keep = @($i.Lines | Select-Object -First 20) }
+            '^\.wslconfig' { $keep = @($i.Lines | Select-Object -First 40) }
+            '^docker ps' { $keep = @($i.Lines | Select-Object -First 30) }
+            '^docker info' { $keep = @($i.Lines | Where-Object { $_ -match '(?i)^\s*(Server Version|Operating System|OSType|Total Memory|CPUs|Runtimes|Default Runtime|Name):' } | Select-Object -First 12) }
+            default { }
+        }
+        if ($keep.Count -gt 0) {
+            $out.Add('--- ' + $i.Name + ' (key lines; full output in the file named above) ---')
+            foreach ($k in $keep) { $out.Add('  ' + $k) }
+        }
+    }
+    return @($out.ToArray())
+}
+# <<< COMPONENT components/shared/Toolkit-LocalAiStack.ps1
+
 # >>> COMPONENT components/EventViewer-Host.ps1
 # ============================================================================
 # Component : EventViewer-Host
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Run state, host environment, detailed system profile and the timed prompt.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -3783,7 +4343,7 @@ function Read-EvdTimedChoiceCore {
 # >>> COMPONENT components/EventViewer-Events.ps1
 # ============================================================================
 # Component : EventViewer-Events
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Event rating, noise filter, error translations and safe Get-WinEvent helpers.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -3794,7 +4354,7 @@ function Read-EvdTimedChoiceCore {
 $script:CommonErrorTranslations = @{
     '41'         = 'Kernel-Power 41: The system rebooted without cleanly shutting down first (power loss, crash, or holding the power button).'
     '6008'       = 'EventLog 6008: The previous system shutdown was unexpected.'
-    '1001'       = 'BugCheck / WER-SystemErrorReporting 1001: The computer rebooted from a bugcheck (blue screen); the stop code is in the message.'
+    '1001'       = 'BugCheck / WER-SystemErrorReporting 1001: The computer rebooted from a bugcheck (blue screen); the stop code is in the message (0x116, 0x117, 0x141 and 0x142 are GPU timeout / reset stop codes, see SECTION 18).'
     '1000'       = 'Application Error 1000: An application process crashed (faulting module and exception code are in the message).'
     '1002'       = 'Application Hang 1002: An application stopped responding and was closed.'
     '7'          = 'disk 7: The device has a bad block.'
@@ -3866,7 +4426,7 @@ function Get-EvdEventImportanceRating {
         return [PSCustomObject]@{ Score = 5; Tier = 'CRITICAL'; PriorityTag = '[CRITICAL-P0]'; Label = '5/5 [CRITICAL-P0]' }
     }
     if ($EventId -in @(11, 17, 19, 20, 47, 1000, 1001, 1002, 104, 1795, 1796, 4101, 4625, 4719, 4740, 7000, 7001, 7023, 7031, 7034, 1116, 1117, 24620) -or
-        ($prov -match '(?i)Kernel-PnP|Display|nvlddmkm|amdkmdag|igfx|Netwtw|DriverFrameworks|WHEA-Logger')) {
+        ($prov -match '(?i)Kernel-PnP|Display|nvlddmkm|DxgKrnl|amdkmdag|igfx|Netwtw|DriverFrameworks|WHEA-Logger')) {
         return [PSCustomObject]@{ Score = 4; Tier = 'HIGH'; PriorityTag = '[HIGH-P1]'; Label = '4/5 [HIGH-P1]' }
     }
     if ($EventId -in @(1074, 1808) -or ($Level -in @(2, 3))) {
@@ -4161,7 +4721,7 @@ function Save-EvdTriageCsv {
 # >>> COMPONENT components/EventViewer-Triage.ps1
 # ============================================================================
 # Component : EventViewer-Triage
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Six-stage event triage engine (Invoke-EvdEventTriagePipeline).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4587,7 +5147,7 @@ function Invoke-EvdEventTriagePipeline {
 # >>> COMPONENT components/EventViewer-Changes.ps1
 # ============================================================================
 # Component : EventViewer-Changes
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Update, driver and program change list and the changed-since-it-stopped correlation.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4782,7 +5342,7 @@ function Get-EvdChangeCorrelation {
 # >>> COMPONENT components/EventViewer-EvtxExport.ps1
 # ============================================================================
 # Component : EventViewer-EvtxExport
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Portable .evtx exports (wevtutil epl, al, localemetadata).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -4796,7 +5356,10 @@ function Export-EvdPortableEvtxLogs {
         [string]$EvtxDir,
         [Parameter(Mandatory = $false)]
         [AllowEmptyCollection()]
-        [System.Collections.Generic.List[string]]$Notes
+        [System.Collections.Generic.List[string]]$Notes,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$ExtraChannels = @()
     )
     Enter-EvdStep -Label 'Exporting portable .evtx event logs (wevtutil epl + al)'
     [void](New-Item -ItemType Directory -Path $EvtxDir -Force)
@@ -4811,6 +5374,11 @@ function Export-EvdPortableEvtxLogs {
         'Microsoft-Windows-Diagnostics-Performance/Operational',
         'Microsoft-Windows-DriverFrameworks-UserMode/Operational'
     )
+    # Optional channels (Hyper-V, DxgKrnl, WSL) for a PC with NVIDIA, WSL or Docker; a channel this PC
+    # does not have is skipped below like any other (wevtutil gl fails), and the manifest says so.
+    foreach ($extra in @($ExtraChannels)) {
+        if (-not [string]::IsNullOrWhiteSpace($extra) -and ($channels -notcontains $extra)) { $channels += $extra }
+    }
 
     $manifest = [System.Collections.Generic.List[object]]::new()
     $idx = 0
@@ -4870,10 +5438,156 @@ function Export-EvdPortableEvtxLogs {
 }
 # <<< COMPONENT components/EventViewer-EvtxExport.ps1
 
+# >>> COMPONENT components/EventViewer-LocalAi.ps1
+# ============================================================================
+# Component : EventViewer-LocalAi
+# Version   : 2.14.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
+# Purpose   : Optional local AI evidence (NVIDIA, WSL 2, Docker Desktop, Ollama):
+#             the options (switches and environment variables), the extra .evtx
+#             channels, the read-only snapshot step (shared Toolkit-LocalAiStack)
+#             and the SECTION 18 lines of the AI report.
+#             Embedded unchanged into both launchers by tools/sync-components.mjs.
+# ============================================================================
+# ============================================================================
+# MODULE 7B: LOCAL AI STACK (OPTIONAL, READ-ONLY, AUTO-SKIPPED WITHOUT NVIDIA / WSL / DOCKER)
+# ============================================================================
+$script:EvdLocalAi = $null
+
+function Get-EvdLocalAiOptions {
+    # Switches come from the launcher (/SkipLocalAi -> EVD_SKIP_LOCAL_AI, /IncludeDockerLogs ->
+    # EVD_DOCKER_LOGS). The numbers have no launcher switch; set them in the environment before the run:
+    #   TOOLKIT_LOCALAI_LOGTAIL (10-5000 lines, default 200), TOOLKIT_LOCALAI_TIMEOUT (3-300 s per command, default 20).
+    param(
+        [Parameter(Mandatory = $false)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Notes
+    )
+    $logTail = 200
+    $timeout = 20
+    $tailEnv = [string]$env:TOOLKIT_LOCALAI_LOGTAIL
+    $timeEnv = [string]$env:TOOLKIT_LOCALAI_TIMEOUT
+    $n = 0
+    if (-not [string]::IsNullOrWhiteSpace($tailEnv)) {
+        if ([int]::TryParse($tailEnv.Trim(), [ref]$n) -and $n -ge 10 -and $n -le 5000) { $logTail = $n }
+        elseif ($null -ne $Notes) { $Notes.Add('TOOLKIT_LOCALAI_LOGTAIL "' + $tailEnv + '" is not a number from 10 to 5000; the default 200 is used.') }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($timeEnv)) {
+        if ([int]::TryParse($timeEnv.Trim(), [ref]$n) -and $n -ge 3 -and $n -le 300) { $timeout = $n }
+        elseif ($null -ne $Notes) { $Notes.Add('TOOLKIT_LOCALAI_TIMEOUT "' + $timeEnv + '" is not a number from 3 to 300; the default 20 s is used.') }
+    }
+    return [pscustomobject]@{
+        Skip              = ($env:EVD_SKIP_LOCAL_AI -eq '1')
+        IncludeDockerLogs = ($env:EVD_DOCKER_LOGS -eq '1')
+        LogTail           = $logTail
+        TimeoutSec        = $timeout
+    }
+}
+
+function Get-EvdLocalAiEvtxChannels {
+    # Extra .evtx channels (Hyper-V, DxgKrnl, WSL) for PCs where NVIDIA, WSL or Docker was detected.
+    # Empty when skipped or when none of them is present. Each channel is still checked with wevtutil gl.
+    param([Parameter(Mandatory = $true)]$Options)
+    if ($Options.Skip) { return @() }
+    $p = $null
+    try { $p = Test-ToolkitLocalAiPresence } catch { return @() }
+    if ($null -eq $p -or -not $p.Any) { return @() }
+    return @(Get-ToolkitLocalAiEventChannels | ForEach-Object { [string]$_.Channel })
+}
+
+function Invoke-EvdLocalAiCollection {
+    # One numbered step. OutDir '' = no files (export mode 2): the report section still gets the status
+    # table, fault lines and key facts. Sets $script:EvdLocalAi; never throws.
+    param(
+        [Parameter(Mandatory = $true)]$Options,
+        [Parameter(Mandatory = $false)][string]$OutDir = '',
+        [Parameter(Mandatory = $false)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Notes
+    )
+    $script:EvdLocalAi = $null
+    if ($Options.Skip) { return $null }
+    Enter-EvdStep -Label 'Collecting local AI stack evidence (NVIDIA, WSL, Docker; read-only)'
+    try {
+        $res = Invoke-ToolkitLocalAiSnapshot -OutDir $OutDir -TimeoutSec $Options.TimeoutSec -LogTail $Options.LogTail -IncludeDockerLogs:$Options.IncludeDockerLogs
+        $script:EvdLocalAi = $res
+        if (-not $res.Detected) {
+            Write-Host '  - [SKIP] Local AI stack: no NVIDIA driver, WSL or Docker found on this PC' -ForegroundColor DarkGray
+        } else {
+            Write-Host ('  - [OK]   Local AI stack: ' + $res.OkCount + ' snapshot(s) collected in ' + $res.Seconds + ' s' + $(if ($OutDir) { ' (companion\local_ai)' } else { '' })) -ForegroundColor Green
+            foreach ($i in @($res.Items)) {
+                if ($i.Status -in @('ok', 'skipped')) { continue }
+                if ($i.Status -eq 'not-installed') { continue }
+                Write-Host ('  - [WARN] ' + $i.Name + ': ' + $i.Status + $(if ($i.Reason) { ' (' + $i.Reason + ')' } else { '' })) -ForegroundColor Yellow
+                if ($null -ne $Notes) { $Notes.Add('Local AI snapshot "' + $i.Name + '": ' + $i.Status + $(if ($i.Reason) { ' - ' + $i.Reason } else { '' })) }
+            }
+        }
+        Write-Host ''
+        return $res
+    } catch {
+        if ($null -ne $Notes) { $Notes.Add('Local AI snapshot failed: ' + $_.Exception.Message) }
+        Write-ToolkitError $_ 'Invoke-EvdLocalAiCollection'
+        Write-Host '  - [WARN] Local AI snapshot failed; see the log. The rest of the run is not affected.' -ForegroundColor Yellow
+        Write-Host ''
+        return $null
+    }
+}
+
+function Get-EvdGpuFaultLines {
+    # GPU stop codes in bugcheck events (1001) and counts of Display / nvlddmkm / DxgKrnl events in the
+    # rated events of the window. Works on any PC; empty list = nothing found.
+    param([Parameter(Mandatory = $false)][AllowEmptyCollection()][object[]]$Events = @())
+    $lines = New-Object System.Collections.Generic.List[string]
+    $codes = @{}
+    foreach ($ev in @($Events)) {
+        if ($null -eq $ev) { continue }
+        $eid = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'EventId' -DefaultValue '')
+        $prov = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'ProviderName' -DefaultValue '')
+        $msg = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'Message' -DefaultValue '')
+        $when = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'TimeCreated' -DefaultValue '')
+        if ($eid -eq '1001' -and $prov -match '(?i)WER-SystemErrorReporting|BugCheck') {
+            foreach ($g in @(Get-ToolkitGpuBugcheckInfo -Text $msg)) {
+                if (-not $codes.ContainsKey($g.Code)) { $codes[$g.Code] = [pscustomobject]@{ Info = $g; Count = 0; Last = '' } }
+                $codes[$g.Code].Count++
+                if ($when -and ($codes[$g.Code].Last -eq '' -or $when -gt $codes[$g.Code].Last)) { $codes[$g.Code].Last = $when }
+            }
+        }
+    }
+    foreach ($k in @($codes.Keys | Sort-Object)) {
+        $c = $codes[$k]
+        $lines.Add('GPU bugcheck ' + $k + ' ' + $c.Info.Name + ' x' + $c.Count + $(if ($c.Last) { ', last ' + $c.Last } else { '' }) + ': ' + $c.Info.Meaning)
+    }
+    $byProv = @{}
+    foreach ($ev in @($Events)) {
+        if ($null -eq $ev) { continue }
+        $prov = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'ProviderName' -DefaultValue '')
+        if ($prov -match '(?i)^(Display|nvlddmkm|Microsoft-Windows-DxgKrnl)$') {
+            $eid = [string](Get-ToolkitSafeProperty -InputObject $ev -PropertyName 'EventId' -DefaultValue '')
+            $key = $prov + ' ' + $eid
+            if ($byProv.ContainsKey($key)) { $byProv[$key]++ } else { $byProv[$key] = 1 }
+        }
+    }
+    foreach ($k in @($byProv.Keys | Sort-Object)) { $lines.Add('GPU driver events in the rated list: ' + $k + ' x' + $byProv[$k] + $(if ($k -match '^Display 4101') { ' (display driver stopped responding and recovered: TDR)' } else { '' })) }
+    return @($lines.ToArray())
+}
+
+function Get-EvdLocalAiReportLines {
+    # Body of SECTION 18 (the header line is written by the report).
+    param([Parameter(Mandatory = $false)][AllowEmptyCollection()][object[]]$Events = @())
+    $out = New-Object System.Collections.Generic.List[string]
+    $gpu = @(Get-EvdGpuFaultLines -Events $Events)
+    if ($gpu.Count -gt 0) { foreach ($g in $gpu) { $out.Add($g) } } else { $out.Add('GPU faults        : no GPU bugcheck (0x116, 0x117, 0x141, 0x142) and no Display / nvlddmkm / DxgKrnl event in the rated list.') }
+    if ($null -eq $script:EvdLocalAi) {
+        $out.Add('Local AI snapshot: not collected in this run (/SkipLocalAi, console-only export mode, or the step failed; see SECTION 16 notes).')
+    } elseif (-not $script:EvdLocalAi.Detected) {
+        $out.Add('Local AI snapshot: no NVIDIA driver, WSL or Docker was found on this PC, so nothing was collected. That is normal on a PC that does not run local AI.')
+    } else {
+        foreach ($l in @(Format-ToolkitLocalAiText -Result $script:EvdLocalAi)) { $out.Add($l) }
+    }
+    return @($out.ToArray())
+}
+# <<< COMPONENT components/EventViewer-LocalAi.ps1
+
 # >>> COMPONENT components/EventViewer-Companion.ps1
 # ============================================================================
 # Component : EventViewer-Companion
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Companion diagnostics: storage, reliability, PnP, WinRE, Secure Boot, dumps, drivers, programs.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5379,7 +6093,7 @@ function Export-EvdCompanionDiagnostics {
 # >>> COMPONENT components/EventViewer-Join.ps1
 # ============================================================================
 # Component : EventViewer-Join
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Device join, Entra ID, domain and MDM state (read-only commands).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -5724,7 +6438,7 @@ function Save-EvdJoinFiles {
 # >>> COMPONENT components/EventViewer-Recency.ps1
 # ============================================================================
 # Component : EventViewer-Recency
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Recency labels for the AI report (current versus historical evidence).
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -6014,13 +6728,13 @@ function Get-EvdAiAreaList {
 # >>> COMPONENT components/EventViewer-AiReport.ps1
 # ============================================================================
 # Component : EventViewer-AiReport
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
-# Purpose   : The 18-section AI diagnostic report and the end-of-run summary.
+# Purpose   : The 19-section AI diagnostic report and the end-of-run summary.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
 # ============================================================================
 # ============================================================================
-# MODULE 8: AI DIAGNOSTIC REPORT (18 SECTIONS)
+# MODULE 8: AI DIAGNOSTIC REPORT (19 SECTIONS)
 # ============================================================================
 function Write-EvdUnifiedAiDiagnosticReport {
     param(
@@ -6049,7 +6763,7 @@ function Write-EvdUnifiedAiDiagnosticReport {
         $JoinInfo = $null
     )
 
-    Enter-EvdStep -Label 'Writing the AI diagnostic report (18 sections)'
+    Enter-EvdStep -Label 'Writing the AI diagnostic report (19 sections)'
 
     [object[]]$evList = @()
     if ($null -ne $Triage -and $null -ne $Triage.Events) { $evList = @($Triage.Events) }
@@ -6642,7 +7356,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
    11 update and change timeline (HYBRID) | 12 SFC verdict + CBS / DISM log lines (YES) |
    13 driver store (NO) | 14 device drivers (NO) | 15 programs (HYBRID) |
    16 export manifest and collection notes | 17 device join, Entra ID, domain
-   and MDM (HYBRID).
+   and MDM (HYBRID) | 18 local AI stack: GPU bugchecks, NVIDIA, WSL 2, Docker (HYBRID).
 
 10. FILES YOU MAY ASK FOR (Mode 1 ZIP: EventViewer_Diagnostics_<STAMP>.zip)
    priority_event_triage.csv (every triaged event) | top_error_providers.csv |
@@ -6655,7 +7369,9 @@ brief and evidence-based. Write for a technician who will act on your answer.
    companion\dism_log_tail.txt | companion\driver_store.csv |
    companion\hardware_signed_drivers.csv | companion\installed_programs.csv |
    companion\device_join_status.txt | companion\mdm_enrollments.csv |
-   companion\device_join_events.csv
+   companion\device_join_events.csv | companion\local_ai\*.txt (nvidia_smi_q,
+   graphics_registry, wsl_version, wsl_status, wsl_list, wslconfig, wsl_dmesg,
+   docker_info, docker_ps_a, docker_logs_<container>; only the ones that apply)
 
 11. DEVICE JOIN, ENTRA ID, DOMAIN AND MDM (SECTION 17)
    - Join type comes from dsregcmd /status Device State (AzureAdJoined /
@@ -6687,6 +7403,25 @@ brief and evidence-based. Write for a technician who will act on your answer.
      unless the evidence is ONGOING, the user says they administer the device,
      and you state the risk (loss of domain sign-in, policies and apps). Never
      suggest SFC or DISM for join, sign-in or policy problems.
+
+12. LOCAL AI STACK: GPU, WSL 2, DOCKER, OLLAMA (SECTION 18)
+   - SECTION 18 is read-only evidence for PCs that run local AI (NVIDIA, WSL 2,
+     Docker Desktop, Ollama in a container). "not-installed" and "skipped" rows
+     are normal and never a finding. needs-admin / needs-user / timed-out /
+     not-running mean that item was NOT checked: say "not checked", not "healthy".
+   - A GPU bugcheck (0x116, 0x117, 0x141, 0x142) or Display 4101 (the display
+     driver stopped responding and recovered, TDR) points at the GPU driver, GPU
+     load or power, in that order. Ask for the NVIDIA driver version (SECTION 14
+     and nvidia-smi) and look for NVRM / Xid lines in the WSL kernel log first.
+   - Do not tell the user to edit TdrDelay, TdrLevel or HwSchMode as a fix; they
+     only hide a stuck GPU. Report whether an override is set and let the user
+     decide. Changing them is [CHANGES SYSTEM] (registry, restart needed).
+   - A hung or timed-out docker / nvidia-smi / wsl command is itself evidence of a
+     wedged driver or engine, but do not blame Docker or Ollama without a matching
+     event, log line or dmesg entry. Never suggest "docker system prune", deleting
+     containers or WSL distributions, or "wsl --unregister" (they delete data).
+   - Container logs are only present when the user ran with /IncludeDockerLogs;
+     they can contain prompts. Do not ask the user to paste them anywhere else.
 
 '@
     [void]$aiSb.Append(($aiInstructions -replace "`r?`n", [Environment]::NewLine))
@@ -7227,6 +7962,15 @@ brief and evidence-based. Write for a technician who will act on your answer.
     [void]$aiSb.Remove($sec17Start, $aiSb.Length - $sec17Start)
     [void]$aiSb.Append((Format-EvdMaskIdentifiers -Text $sec17Text))
     [void]$aiSb.AppendLine('')
+
+    # SECTION 18: LOCAL AI STACK (GPU bugchecks and TDR from the events; read-only snapshots of NVIDIA, WSL, Docker)
+    [void]$aiSb.AppendLine('[SECTION 18: LOCAL AI STACK - GPU, WSL 2, DOCKER, OLLAMA | TIME-FILTERABLE: HYBRID (live snapshot at ' + $collectedAtIso + ' + dated GPU events) | Read-only]')
+    try {
+        foreach ($laLine in @(Get-EvdLocalAiReportLines -Events $evList)) { [void]$aiSb.AppendLine($laLine) }
+    } catch {
+        [void]$aiSb.AppendLine('  (Could not be written: ' + $_.Exception.Message + ')')
+    }
+    [void]$aiSb.AppendLine('')
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('[BEFORE YOU ANSWER - CHECK EACH ONE]')
     [void]$aiSb.AppendLine('  [ ] Did I use only ONGOING / RECENT findings, and put old ones in the Ignore list?')
@@ -7320,7 +8064,7 @@ function Show-EvdRunSummary {
 # >>> COMPONENT components/EventViewer-Archive.ps1
 # ============================================================================
 # Component : EventViewer-Archive
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Archive packaging (Compress-Archive, .NET ZipFile, tar.exe) and the export space check.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
@@ -7460,7 +8204,7 @@ function Confirm-EvdExportSpace {
 # >>> COMPONENT components/EventViewer-Entry.ps1
 # ============================================================================
 # Component : EventViewer-Entry
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
 # Purpose   : Main entrypoint: Test-EvdDependencies, the host entry Invoke-EvdChecks
 #             (read-only collection, returns the result) and Invoke-EvdTool (the
@@ -7644,7 +8388,11 @@ try {
         $modeChoice = Confirm-EvdExportSpace -PreferredDir $env:SCRIPT_DIR -Notes $notes
     }
 
+    # Optional local AI stack evidence (read-only; /SkipLocalAi turns it off; not run in console-only mode 3)
+    $laOpts = Get-EvdLocalAiOptions -Notes $notes
+    $laOn = (-not $laOpts.Skip) -and ($modeChoice -ne '3')
     $totalSteps = $(if ($modeChoice -eq '1') { 11 } elseif ($modeChoice -eq '2') { 9 } else { 7 })
+    if ($laOn) { $totalSteps++ }
     Start-ToolkitActivity -Name 'Event Viewer Diagnostic' -TotalSteps $totalSteps
 
     $triage = Invoke-EvdEventTriagePipeline -Since $since -LookbackHours $lookbackHours -HostInfo $hostInfo -Notes $notes
@@ -7669,6 +8417,7 @@ try {
         Write-Host ('[EXPORT] Saved ' + $triagedEventCount + ' triaged event(s) to: ' + $outCsv) -ForegroundColor Green
 
         $compData = Export-EvdCompanionDiagnostics -CompDir '' -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $false -Notes $notes
+        if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir '' -Notes $notes) }
         $aiSidecarPath = Join-Path $outDir ('AI_Noteworthy_Events_Report_' + $env:COMPUTERNAME + '_' + $stamp + '.txt')
         $aiResult = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $systemProfile -CompanionData $compData -EvtxManifest @() -Since $since -LookbackHours $lookbackHours -Notes $notes -PrimaryOutputPath $aiSidecarPath -JoinInfo $joinInfo
 
@@ -7697,11 +8446,14 @@ try {
         }
 
         $evtxDir = Join-Path $stagingDir 'evtx'
-        [object[]]$evtxManifest = @(Export-EvdPortableEvtxLogs -EvtxDir $evtxDir -Notes $notes)
+        [string[]]$laChannels = @()
+        if ($laOn) { $laChannels = @(Get-EvdLocalAiEvtxChannels -Options $laOpts) }
+        [object[]]$evtxManifest = @(Export-EvdPortableEvtxLogs -EvtxDir $evtxDir -Notes $notes -ExtraChannels $laChannels)
 
         $compDir = Join-Path $stagingDir 'companion'
         $compData = Export-EvdCompanionDiagnostics -CompDir $compDir -Since $since -HostInfo $hostInfo -UpdateTimeline $triage.UpdateTimeline -ExportFiles $true -Notes $notes
         Save-EvdJoinFiles -JoinInfo $joinInfo -CompDir $compDir
+        if ($laOn) { [void](Invoke-EvdLocalAiCollection -Options $laOpts -OutDir (Join-Path $compDir 'local_ai') -Notes $notes) }
 
         $aiStagingPath = Join-Path $stagingDir 'AI_Noteworthy_Events_Report.txt'
         $zipParentDir = [System.IO.Path]::GetDirectoryName($zipPath)

@@ -1,12 +1,12 @@
 # ============================================================================
 # Component : EventViewer-AiReport
-# Version   : 2.13.2
+# Version   : 2.14.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7, Set-StrictMode 2.0 safe
-# Purpose   : The 18-section AI diagnostic report and the end-of-run summary.
+# Purpose   : The 19-section AI diagnostic report and the end-of-run summary.
 #             Embedded unchanged into both launchers by tools/sync-components.mjs.
 # ============================================================================
 # ============================================================================
-# MODULE 8: AI DIAGNOSTIC REPORT (18 SECTIONS)
+# MODULE 8: AI DIAGNOSTIC REPORT (19 SECTIONS)
 # ============================================================================
 function Write-EvdUnifiedAiDiagnosticReport {
     param(
@@ -35,7 +35,7 @@ function Write-EvdUnifiedAiDiagnosticReport {
         $JoinInfo = $null
     )
 
-    Enter-EvdStep -Label 'Writing the AI diagnostic report (18 sections)'
+    Enter-EvdStep -Label 'Writing the AI diagnostic report (19 sections)'
 
     [object[]]$evList = @()
     if ($null -ne $Triage -and $null -ne $Triage.Events) { $evList = @($Triage.Events) }
@@ -628,7 +628,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
    11 update and change timeline (HYBRID) | 12 SFC verdict + CBS / DISM log lines (YES) |
    13 driver store (NO) | 14 device drivers (NO) | 15 programs (HYBRID) |
    16 export manifest and collection notes | 17 device join, Entra ID, domain
-   and MDM (HYBRID).
+   and MDM (HYBRID) | 18 local AI stack: GPU bugchecks, NVIDIA, WSL 2, Docker (HYBRID).
 
 10. FILES YOU MAY ASK FOR (Mode 1 ZIP: EventViewer_Diagnostics_<STAMP>.zip)
    priority_event_triage.csv (every triaged event) | top_error_providers.csv |
@@ -641,7 +641,9 @@ brief and evidence-based. Write for a technician who will act on your answer.
    companion\dism_log_tail.txt | companion\driver_store.csv |
    companion\hardware_signed_drivers.csv | companion\installed_programs.csv |
    companion\device_join_status.txt | companion\mdm_enrollments.csv |
-   companion\device_join_events.csv
+   companion\device_join_events.csv | companion\local_ai\*.txt (nvidia_smi_q,
+   graphics_registry, wsl_version, wsl_status, wsl_list, wslconfig, wsl_dmesg,
+   docker_info, docker_ps_a, docker_logs_<container>; only the ones that apply)
 
 11. DEVICE JOIN, ENTRA ID, DOMAIN AND MDM (SECTION 17)
    - Join type comes from dsregcmd /status Device State (AzureAdJoined /
@@ -673,6 +675,25 @@ brief and evidence-based. Write for a technician who will act on your answer.
      unless the evidence is ONGOING, the user says they administer the device,
      and you state the risk (loss of domain sign-in, policies and apps). Never
      suggest SFC or DISM for join, sign-in or policy problems.
+
+12. LOCAL AI STACK: GPU, WSL 2, DOCKER, OLLAMA (SECTION 18)
+   - SECTION 18 is read-only evidence for PCs that run local AI (NVIDIA, WSL 2,
+     Docker Desktop, Ollama in a container). "not-installed" and "skipped" rows
+     are normal and never a finding. needs-admin / needs-user / timed-out /
+     not-running mean that item was NOT checked: say "not checked", not "healthy".
+   - A GPU bugcheck (0x116, 0x117, 0x141, 0x142) or Display 4101 (the display
+     driver stopped responding and recovered, TDR) points at the GPU driver, GPU
+     load or power, in that order. Ask for the NVIDIA driver version (SECTION 14
+     and nvidia-smi) and look for NVRM / Xid lines in the WSL kernel log first.
+   - Do not tell the user to edit TdrDelay, TdrLevel or HwSchMode as a fix; they
+     only hide a stuck GPU. Report whether an override is set and let the user
+     decide. Changing them is [CHANGES SYSTEM] (registry, restart needed).
+   - A hung or timed-out docker / nvidia-smi / wsl command is itself evidence of a
+     wedged driver or engine, but do not blame Docker or Ollama without a matching
+     event, log line or dmesg entry. Never suggest "docker system prune", deleting
+     containers or WSL distributions, or "wsl --unregister" (they delete data).
+   - Container logs are only present when the user ran with /IncludeDockerLogs;
+     they can contain prompts. Do not ask the user to paste them anywhere else.
 
 '@
     [void]$aiSb.Append(($aiInstructions -replace "`r?`n", [Environment]::NewLine))
@@ -1212,6 +1233,15 @@ brief and evidence-based. Write for a technician who will act on your answer.
     $sec17Text = $aiSb.ToString($sec17Start, $aiSb.Length - $sec17Start)
     [void]$aiSb.Remove($sec17Start, $aiSb.Length - $sec17Start)
     [void]$aiSb.Append((Format-EvdMaskIdentifiers -Text $sec17Text))
+    [void]$aiSb.AppendLine('')
+
+    # SECTION 18: LOCAL AI STACK (GPU bugchecks and TDR from the events; read-only snapshots of NVIDIA, WSL, Docker)
+    [void]$aiSb.AppendLine('[SECTION 18: LOCAL AI STACK - GPU, WSL 2, DOCKER, OLLAMA | TIME-FILTERABLE: HYBRID (live snapshot at ' + $collectedAtIso + ' + dated GPU events) | Read-only]')
+    try {
+        foreach ($laLine in @(Get-EvdLocalAiReportLines -Events $evList)) { [void]$aiSb.AppendLine($laLine) }
+    } catch {
+        [void]$aiSb.AppendLine('  (Could not be written: ' + $_.Exception.Message + ')')
+    }
     [void]$aiSb.AppendLine('')
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('[BEFORE YOU ANSWER - CHECK EACH ONE]')

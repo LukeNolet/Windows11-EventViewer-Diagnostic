@@ -5,7 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
-## [Unreleased]
+## [2.14.0] - 2026-12-02
+
+### Added
+- **Optional local AI stack evidence** (new shared component `Toolkit-LocalAiStack` 1.0.0, tool glue in
+  `components/EventViewer-LocalAi.ps1`), read-only, on by default in export modes 1 and 2, automatically
+  skipped on a PC without NVIDIA, WSL or Docker: `nvidia-smi -q`; the TDR and `HwSchMode` registry values;
+  `wsl --version`, `--status`, `-l -v`; `.wslconfig`; the WSL kernel log (only from a distribution that is
+  already running, WSL is never started); `docker info`; `docker ps -a`; and, with `/IncludeDockerLogs`,
+  the logs of Ollama containers. Every command has a time limit and ends as `ok`, `not-installed`,
+  `not-running`, `needs-admin`, `needs-user`, `timed-out`, `not-applicable`, `skipped` or `failed`, which the report
+  states. Files go to `companion\local_ai\` in the bundle (mode 1); mode 2 puts the key facts in the report.
+  Never used: `docker inspect`, Docker `config.json`, environment variables, `docker desktop diagnose --upload`;
+  URL passwords are masked.
+- New switches `/SkipLocalAi` and `/IncludeDockerLogs`; environment variables `TOOLKIT_LOCALAI_LOGTAIL`
+  (10-5000, default 200) and `TOOLKIT_LOCALAI_TIMEOUT` (3-300 s, default 20), because the shared launcher
+  only takes on/off switches.
+- Optional `.evtx` channels on a PC with NVIDIA, WSL or Docker: Hyper-V Compute, Worker, VID, VmSwitch and
+  Hypervisor, DxgKrnl, LxssManager. A channel the PC does not have is `Skipped-NotPresent` in the manifest.
+- AI report SECTION 18 (now 19 sections): GPU bugchecks 0x116, 0x117, 0x141 and 0x142 and Display / nvlddmkm /
+  DxgKrnl events from the rated list, then the snapshot status table, NVRM / Xid / out-of-memory lines and key
+  facts; instruction rule 12 (not-installed is normal, a failed or timed-out item is "not checked", never
+  advise editing TdrDelay / TdrLevel / HwSchMode, `docker system prune` or `wsl --unregister`).
+
+### Changed
+- DxgKrnl is rated HIGH like Display and nvlddmkm; the translation of BugCheck 1001 names the GPU stop codes.
+- Shared components: `Toolkit-BoundedCommand` 1.1.0 and `Toolkit-LocalAiStack` 1.0.0 added (shared 1.10.0).
 
 ### Fixed
 - PowerShell 7 installed from the Microsoft Store (MSIX, under `WindowsApps`) was reported as not
@@ -16,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   PowerShell 7 was found (`MSI`, `PATH`, `Store`). The install advice no longer adds
   `--installer-type wix` (it would add a second copy next to the Store one). Synced from
   Powershell-sub-components- 1.9.2.
+
 
 ## [2.13.2] - 2026-12-02
 
