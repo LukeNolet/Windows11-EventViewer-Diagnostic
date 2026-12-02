@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Toolkit-Log
-# Version   : 1.1.0
+# Version   : 1.1.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Very verbose run log kept in a folder next to the script, never shown
@@ -95,7 +95,7 @@ function Write-ToolkitEnvironmentSnapshot {
         $d = New-Object System.IO.DriveInfo($env:SystemDrive)
         $env:SystemDrive + ' free ' + [math]::Round($d.AvailableFreeSpace / 1GB, 1) + ' GB of ' + [math]::Round($d.TotalSize / 1GB, 1) + ' GB (' + $d.DriveFormat + ')'
     }
-    & $snap 'Log folder' { Split-Path -Parent $script:ToolkitLogPath }
+    & $snap 'Log folder' { [System.IO.Path]::GetDirectoryName($script:ToolkitLogPath) }
     & $snap 'Environment' {
         (Get-ChildItem Env: | Where-Object { $_.Name -like 'TOOLKIT_*' -or $_.Name -like 'TOOL_*' -or $_.Name -in @('SCRIPT_DIR', 'PS5_EXE', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432') } | Sort-Object Name | ForEach-Object { $_.Name + '=' + $_.Value }) -join ' | '
     }
