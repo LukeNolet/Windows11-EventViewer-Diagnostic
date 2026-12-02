@@ -21,7 +21,7 @@ the CPU stuck at its base clock after a feature update), so the date a symptom s
 compared with what changed just before it.
 
 The tool does not change Windows settings, the registry, services or the power plan. It
-only writes its own output files next to the script (or to `%TEMP%` when that folder is
+only writes its own output files next to the script or in its `logs` folder (or to `%TEMP%` when that folder is
 read-only).
 
 ## Which file do I run?
@@ -313,8 +313,8 @@ window then waits for ENTER or ESC. If PowerShell is closed or crashes during th
 the launcher still prints the captured output. Ctrl+C stops the run, prints
 `[CANCELLED]` and exits with code `1`. If the run was building the Mode 1 bundle, its
 incomplete `EventViewer_Diagnostics_<date_time>` folder and any half-written ZIP are
-deleted and the `[CANCELLED]` line says so; a CSV or AI report already saved next to the
-script is kept (and may be incomplete).
+deleted and the `[CANCELLED]` line says so; a CSV or AI report already saved is kept
+(and may be incomplete).
 
 ### How events are rated
 
@@ -484,7 +484,10 @@ relying on any count.
 ## Output
 
 Mode 1 writes `EventViewer_Diagnostics_<date_time>.zip` and a copy of the report next to
-it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
+it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`) into the `logs` folder next to the
+script, the same folder as the debug log and transcript (`logs\` is created when missing
+and is git-ignored). If `logs\` cannot be written they go to `%TEMP%` instead, and a
+`[WARN]` line says where. This needs only the signed-in user's rights. The ZIP holds:
 
 | File | Content |
 | --- | --- |
@@ -512,7 +515,8 @@ it (`AI_Noteworthy_Events_Report_<PC>_<date_time>.txt`). The ZIP holds:
 Mode 2 writes `EventViewer_Triage_<date_time>.csv` and the report, without `.evtx`
 copies. Mode 3 writes nothing (except the logs in `logs\`, unless `/NoLog`).
 
-Files go next to the script. If that folder is read-only, they go to `%TEMP%`, then
+The Mode 1 ZIP and its report copy go to `logs\` next to the script (see above). The Mode 2
+CSV and report go next to the script. If that folder is read-only, they go to `%TEMP%`, then
 `%PUBLIC%\Documents`, and a `[WARN]` line says where. CSV files are UTF-8 with a byte
 order mark, so Excel shows accented and non-Latin event text correctly.
 
