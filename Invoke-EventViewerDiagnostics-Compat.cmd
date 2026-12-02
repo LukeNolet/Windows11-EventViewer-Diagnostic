@@ -5764,7 +5764,7 @@ function Read-EvdSharedLogTail {
             if ($queue.Count -ge $TailLines) { [void]$queue.Dequeue() }
             $queue.Enqueue($line)
         }
-        [string[]]$outArr = @($queue.ToArray())
+        [string[]]$outArr = @(@($queue.ToArray()) | ForEach-Object { Protect-EvdIdentityText -Text ([string]$_) })
         if (-not [string]::IsNullOrWhiteSpace($DestPath)) {
             [System.IO.File]::WriteAllLines($DestPath, $outArr, [System.Text.Encoding]::UTF8)
         }
@@ -6257,6 +6257,30 @@ function Export-EvdCompanionDiagnostics {
 #                     HKLM\SOFTWARE\Microsoft\Enrollments and the errors in the AAD,
 #                     User Device Registration and DeviceManagement logs.
 # Nothing here changes the device: no /leave, /refreshprt, /sc_reset or gpupdate.
+function Protect-EvdIdentityText {
+    # Replaces the computer name and the name of the account running the tool in report text
+    # (the dsregcmd "Device Name" line, profile paths in dism.log, gpresult). Whole-name,
+    # case-insensitive. Names shorter than 3 characters are left alone (they would over-match).
+    # The computer name goes first because the account name can be part of it.
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Text
+    )
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $out = $Text
+    try {
+        foreach ($pair in @(@([string]$env:COMPUTERNAME, '<computer name masked>'), @([string]$env:USERNAME, '<account name masked>'))) {
+            $nm = [string]$pair[0]
+            if ($nm.Length -ge 3) {
+                $out = [regex]::Replace($out, ('(?<![A-Za-z0-9_])' + [regex]::Escape($nm) + '(?![A-Za-z0-9_])'), [string]$pair[1], [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            }
+        }
+    } catch { return $Text }
+    return $out
+}
+
 function Invoke-EvdReadOnlyCommand {
     # Runs a console tool with a time limit (nltest and gpresult can wait a long time for
     # a domain controller that cannot be reached). Output is decoded with the OEM code page.
@@ -6437,7 +6461,7 @@ function Get-EvdJoinDiagnostics {
     $commands = [System.Collections.Generic.List[object]]::new()
     $addCmd = {
         param([string]$Name, $Res)
-        $commands.Add([PSCustomObject]@{ Command = $Name; Ran = $Res.Ran; ExitCode = $Res.ExitCode; TimedOut = $Res.TimedOut; Error = $Res.Error; Output = @($Res.Output) })
+        $commands.Add([PSCustomObject]@{ Command = $Name; Ran = $Res.Ran; ExitCode = $Res.ExitCode; TimedOut = $Res.TimedOut; Error = $Res.Error; Output = @(@($Res.Output) | ForEach-Object { Protect-EvdIdentityText -Text ([string]$_) }) })
     }
 
     $partOfDomain = $false
@@ -6536,7 +6560,7 @@ function Get-EvdJoinDiagnostics {
         LogSummary      = @($logSummary.ToArray())
         Commands        = @($commands.ToArray())
         Verdict         = $verdict
-        RunAs           = ([string]$env:USERDOMAIN + '\' + [string]$env:USERNAME)
+        RunAs           = '<account name masked>'
     }
 }
 
@@ -7194,7 +7218,7 @@ function Write-EvdUnifiedAiDiagnosticReport {
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('WINDOWS EVENT VIEWER & SYSTEM DIAGNOSTICS - AI DIAGNOSTIC REPORT')
     [void]$aiSb.AppendLine('OVERALL SYSTEM HEALTH : ' + $overallBanner)
-    [void]$aiSb.AppendLine('COMPUTER / WINDOW     : ' + $env:COMPUTERNAME + ' | ' + $lbSum + ' | Collected At: ' + $collectedAtIso)
+    [void]$aiSb.AppendLine('COMPUTER / WINDOW     : <computer name masked> | ' + $lbSum + ' | Collected At: ' + $collectedAtIso)
     [void]$aiSb.AppendLine('TOOLKIT EDITION       : ' + $env:EVD_EDITION + ' v' + $env:EVD_VERSION + ' | OS: ' + $HostInfo.Caption + ' (Build ' + $HostInfo.FullBuild + ')')
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('')
@@ -7602,7 +7626,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
     [void]$aiSb.AppendLine('[SECTION 1: SYSTEM, HARDWARE, DISK SPACE, GPU, BITLOCKER & PENDING REBOOT | TIME-FILTERABLE: NO - Live Snapshot | ALWAYS KEEP]')
     [void]$aiSb.AppendLine('Toolkit Edition   : ' + $env:EVD_EDITION + ' (v' + $env:EVD_VERSION + ')')
     [void]$aiSb.AppendLine('Collected At      : ' + $collectedAtIso)
-    [void]$aiSb.AppendLine('Computer Name     : ' + $env:COMPUTERNAME)
+    [void]$aiSb.AppendLine('Computer Name     : <masked in this report; the real name is in the file names of this run>')
     [void]$aiSb.AppendLine('OS Caption        : ' + $HostInfo.Caption + ' | Release=' + $HostInfo.ReleaseDisplay + ' | InstallType=' + $HostInfo.InstallationType)
     [void]$aiSb.AppendLine('OS Build / Arch   : ' + $HostInfo.Version + ' (Build ' + $HostInfo.FullBuild + ', ' + $HostInfo.Architecture + ', ServerCore=' + $HostInfo.IsServerCore + ', Source=' + $HostInfo.ContextSource + ')')
     [void]$aiSb.AppendLine('PowerShell / Host : ' + $env:PS_ENGINE + ' (' + $HostInfo.PowerShellVersion + ', Edition=' + $HostInfo.PowerShellEdition + ') | Console=' + $HostInfo.HostTerminal)
