@@ -204,9 +204,11 @@ error count of each join log. `[QUICK FACTS]` repeats the verdict.
 `dsregcmd /status` User State and SSO State (`WorkplaceJoined`, `AzureAdPrt`) describe the
 account that runs the tool, and Microsoft documents that they need the user's own,
 non-elevated context. The tool runs elevated (often as a local administrator), so
-SECTION 17 names that account and the AI instructions say `AzureAdPrt=NO` there is not
+SECTION 17 says so and the AI instructions say `AzureAdPrt=NO` there is not
 proof of a sign-in problem. The report also contains the tenant name, tenant ID, device
-ID and MDM UPN, which identify the organisation and device.
+ID and MDM UPN, which identify the organisation and device. The computer name and the name of the
+account running the tool are masked in the report (`<computer name masked>`, `<account name masked>`) and in
+`device_join_status.txt`; the real computer name stays only in the local file names of the run (ZIP and AI report).
 
 ## Local AI stack (optional)
 

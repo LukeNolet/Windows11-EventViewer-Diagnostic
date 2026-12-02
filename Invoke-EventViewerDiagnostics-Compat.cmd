@@ -6536,7 +6536,7 @@ function Get-EvdJoinDiagnostics {
         LogSummary      = @($logSummary.ToArray())
         Commands        = @($commands.ToArray())
         Verdict         = $verdict
-        RunAs           = ([string]$env:USERDOMAIN + '\' + [string]$env:USERNAME)
+        RunAs           = '<account name masked>'
     }
 }
 
@@ -7194,7 +7194,7 @@ function Write-EvdUnifiedAiDiagnosticReport {
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('WINDOWS EVENT VIEWER & SYSTEM DIAGNOSTICS - AI DIAGNOSTIC REPORT')
     [void]$aiSb.AppendLine('OVERALL SYSTEM HEALTH : ' + $overallBanner)
-    [void]$aiSb.AppendLine('COMPUTER / WINDOW     : ' + $env:COMPUTERNAME + ' | ' + $lbSum + ' | Collected At: ' + $collectedAtIso)
+    [void]$aiSb.AppendLine('COMPUTER / WINDOW     : <computer name masked> | ' + $lbSum + ' | Collected At: ' + $collectedAtIso)
     [void]$aiSb.AppendLine('TOOLKIT EDITION       : ' + $env:EVD_EDITION + ' v' + $env:EVD_VERSION + ' | OS: ' + $HostInfo.Caption + ' (Build ' + $HostInfo.FullBuild + ')')
     [void]$aiSb.AppendLine('================================================================================')
     [void]$aiSb.AppendLine('')
@@ -7602,7 +7602,7 @@ brief and evidence-based. Write for a technician who will act on your answer.
     [void]$aiSb.AppendLine('[SECTION 1: SYSTEM, HARDWARE, DISK SPACE, GPU, BITLOCKER & PENDING REBOOT | TIME-FILTERABLE: NO - Live Snapshot | ALWAYS KEEP]')
     [void]$aiSb.AppendLine('Toolkit Edition   : ' + $env:EVD_EDITION + ' (v' + $env:EVD_VERSION + ')')
     [void]$aiSb.AppendLine('Collected At      : ' + $collectedAtIso)
-    [void]$aiSb.AppendLine('Computer Name     : ' + $env:COMPUTERNAME)
+    [void]$aiSb.AppendLine('Computer Name     : <masked in this report; the real name is in the file names of this run>')
     [void]$aiSb.AppendLine('OS Caption        : ' + $HostInfo.Caption + ' | Release=' + $HostInfo.ReleaseDisplay + ' | InstallType=' + $HostInfo.InstallationType)
     [void]$aiSb.AppendLine('OS Build / Arch   : ' + $HostInfo.Version + ' (Build ' + $HostInfo.FullBuild + ', ' + $HostInfo.Architecture + ', ServerCore=' + $HostInfo.IsServerCore + ', Source=' + $HostInfo.ContextSource + ')')
     [void]$aiSb.AppendLine('PowerShell / Host : ' + $env:PS_ENGINE + ' (' + $HostInfo.PowerShellVersion + ', Edition=' + $HostInfo.PowerShellEdition + ') | Console=' + $HostInfo.HostTerminal)

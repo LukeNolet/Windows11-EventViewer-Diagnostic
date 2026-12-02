@@ -296,7 +296,7 @@ function Get-EvdJoinDiagnostics {
         LogSummary      = @($logSummary.ToArray())
         Commands        = @($commands.ToArray())
         Verdict         = $verdict
-        RunAs           = ([string]$env:USERDOMAIN + '\' + [string]$env:USERNAME)
+        RunAs           = '<account name masked>'
     }
 }
 

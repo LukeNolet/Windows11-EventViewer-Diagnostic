@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- The AI report and `device_join_status.txt` mask the computer name and the account name that runs the tool
+  (`<computer name masked>`, `<account name masked>`). The real computer name stays in the local file names of the run.
+
 ### Fixed
 - The MDM enrollment count no longer includes Windows' built-in Local, Cloud and Deploy Authority entries (no UPN, no
   management server). They are reported as ignored, so an unmanaged PC shows 0 enrollments. Found in the VM report audit.
