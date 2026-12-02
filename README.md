@@ -654,6 +654,10 @@ Every pull request runs:
   launches them (Windows Terminal handoff through a stand-in `wt.exe`, a folder with
   spaces, a `name (1).cmd` file name). The transcript must show a finished run, no
   unhandled error, and every Write-Host line recorded for the end-of-run replay.
+- `tools/check-editions.mjs` also fails when the printable guide PDF is stale: after editing
+  `docs/guide/guide.html` (or bumping the version) run `node tools/build-guide.mjs` (needs
+  Playwright with Chromium) and commit the new PDF and `docs/guide/guide.source.sha256`, which
+  holds the hash of the `guide.html` and version the PDF was built from.
 - `npm test`, `npm run lint` and `npm run build` for the documentation viewer in `src/`.
 
 To browse the scripts and docs locally: `npm install` then `npm run dev`.

@@ -10,6 +10,7 @@
  *
  * Usage: node tools/check-editions.mjs   (exit 0 = in sync, 1 = drift)
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +44,16 @@ if (text.main && text.compat) {
   if (ed(text.main) !== 'Main-25H2Plus') fail(`${files.main}: EVD_EDITION must be Main-25H2Plus (found ${ed(text.main)})`);
   if (ed(text.compat) !== 'Compat-24H2AndOlder') fail(`${files.compat}: EVD_EDITION must be Compat-24H2AndOlder (found ${ed(text.compat)})`);
 }
+// The guide PDF must be rebuilt (node tools/build-guide.mjs) whenever guide.html or the version changes
+try {
+  const guideSrc = path.join(ROOT, 'docs', 'guide', 'guide.html');
+  const recorded = path.join(ROOT, 'docs', 'guide', 'guide.source.sha256');
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  const want = crypto.createHash('sha256').update(fs.readFileSync(guideSrc, 'utf8').replace(/\r\n/g, '\n') + '\nversion=' + version).digest('hex');
+  const have = fs.existsSync(recorded) ? fs.readFileSync(recorded, 'utf8').split(/\s+/)[0] : '';
+  if (have !== want) fail('docs/guide/guide.html or the version changed since the PDF was built: run "node tools/build-guide.mjs" and commit the PDF and docs/guide/guide.source.sha256');
+  else console.log('[ OK ] Guide PDF matches guide.html and the version (docs/guide/guide.source.sha256)');
+} catch (e) { fail('guide staleness check could not run: ' + e.message); }
 if (fs.existsSync(path.join(ROOT, 'scripts'))) fail('scripts/ folder exists again: both editions live in the repository root');
 
 console.log(failures ? `check-editions: ${failures} problem(s)` : 'check-editions: all checks passed');
