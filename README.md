@@ -170,7 +170,7 @@ different things from different providers.
 
 Every run (all three export modes) checks how the PC is joined, with read-only, local-only commands
 (no ping and no network calls: the domain controller locator, secure channel test and time
-source query are not run, and the report says "not checked"). Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
+source query are not run, and the report says "not checked" in SECTION 17 itself and in the AI instructions). Nothing is changed: no `dsregcmd /leave` or `/refreshprt`, no `nltest /sc_reset`,
 no `gpupdate`.
 
 | Command or source | When | What it shows |
@@ -368,7 +368,7 @@ Time-Service 129/134 warnings.
 | 3 | Top recurring error providers in System and Application |
 | 4 | Event signatures (provider + ID) with counts, rating, first and last time and a `Recency:` line; signatures that have stopped also get an `AfterLastSeen:` line (see [Current or historical](#current-or-historical-recency-labels)) |
 | 5 | Every triaged event, newest first |
-| 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency) |
+| 6 | Storage SMART counters (temperature, wear, uncorrected errors, latency); a counter the disk does not report (common on virtual disks) shows `not available`, never 0 |
 | 7 | Devices in error or degraded state |
 | 8 | Crash dump files (names, sizes, dates; not the dumps) |
 | 9 | Secure Boot 2023 certificate values and `reagentc /info` |

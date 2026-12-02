@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 ## [Unreleased]
 
 ### Fixed
+- SECTION 6 shows a disk counter that is not reported (empty, or a temperature of 0 C) as `not available` instead
+  of 0, so missing data is not read as good news. SECTION 17 now states itself that the domain controller
+  locator, secure channel and time source are not checked (local-only run). Found in the VM report audit.
 - A run that stops because it is not elevated (`/NonInteractive`, or a declined or timed-out UAC question) now
   writes `logs\Launcher_Debug.log` and prints one `[ABORTED]` line pointing to it, instead of writing no log and
   printing several lines. Synced from Powershell-sub-components- 1.11.1 (launcher block). Needs only the
