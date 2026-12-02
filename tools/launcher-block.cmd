@@ -221,8 +221,8 @@ if not defined TK_LOGDIR exit /b 1
 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Tool         : %TOOL_NAME% v%TOOL_VERSION%
 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Result       : ABORTED, exit code 1
 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Reason       : %TK_ABORT_WHY%
-if defined TOOL_ADMIN_REASON >>"%TK_LOGDIR%\Launcher_Debug.log" echo Needs admin   : %TOOL_ADMIN_REASON%
-if defined TOOL_ADMIN_REASON2 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Needs admin   : %TOOL_ADMIN_REASON2%
+if defined TOOL_ADMIN_REASON >>"%TK_LOGDIR%\Launcher_Debug.log" echo Needs admin : %TOOL_ADMIN_REASON%
+if defined TOOL_ADMIN_REASON2 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Needs admin : %TOOL_ADMIN_REASON2%
 >>"%TK_LOGDIR%\Launcher_Debug.log" echo Next step    : run this script from an elevated window, or accept the UAC question.
 exit /b 0
 
