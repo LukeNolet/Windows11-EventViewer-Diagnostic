@@ -6475,7 +6475,11 @@ function Get-EvdJoinDiagnostics {
     }
 
     Write-ToolkitActivityStatus -Text 'MDM enrollments (registry, read-only)'
-    [object[]]$mdm = @(Get-EvdMdmEnrollments)
+    # The Enrollments key also holds Windows' built-in "Local / Cloud / Deploy Authority" entries (no UPN, no
+    # management server). They are not enrollments, so they are not counted and do not make the PC look managed.
+    [object[]]$mdmAll = @(Get-EvdMdmEnrollments)
+    [object[]]$mdm = @($mdmAll | Where-Object { [string]$_.ProviderID -notmatch '(?i)(local|cloud|deploy)\W*authority' })
+    $mdmBuiltInCount = (Get-ToolkitItemCount $mdmAll) - (Get-ToolkitItemCount $mdm)
     if ($dsreg.AzureAdJoined -or $dsreg.WorkplaceJoined -or $dsreg.EnterpriseJoined -or (Get-ToolkitItemCount $mdm) -gt 0) {
         foreach ($ln in @('Microsoft-Windows-AAD/Operational', 'Microsoft-Windows-User Device Registration/Admin', 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin')) { $logNames.Add($ln) }
     }
@@ -6527,6 +6531,7 @@ function Get-EvdJoinDiagnostics {
         DcName          = $dcName
         SecureChannelOk = $scOk
         MdmEnrollments  = $mdm
+        MdmBuiltInCount = $mdmBuiltInCount
         Events          = @($events.ToArray())
         LogSummary      = @($logSummary.ToArray())
         Commands        = @($commands.ToArray())
@@ -8074,7 +8079,9 @@ brief and evidence-based. Write for a technician who will act on your answer.
         }
         [void]$aiSb.AppendLine('Not checked       : domain controller locator, computer secure channel and time source (local-only run: no ping, no network calls). Do not call them healthy or failed.')
         [object[]]$jMdm = @($JoinInfo.MdmEnrollments)
-        [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)')
+        $mdmBuiltIn = 0
+        try { $mdmBuiltIn = [int](Get-ToolkitSafeProperty -InputObject $JoinInfo -PropertyName 'MdmBuiltInCount' -DefaultValue 0) } catch {}
+        [void]$aiSb.AppendLine('MDM enrollments  : ' + (Get-ToolkitItemCount $jMdm) + ' (HKLM\SOFTWARE\Microsoft\Enrollments; none is normal for an unmanaged PC)' + $(if ($mdmBuiltIn -gt 0) { '; ' + $mdmBuiltIn + ' built-in Local/Cloud/Deploy Authority entr' + $(if ($mdmBuiltIn -eq 1) { 'y' } else { 'ies' }) + ' ignored: they are not enrollments' } else { '' }))
         foreach ($me in $jMdm) {
             [void]$aiSb.AppendLine('  - ProviderID=' + $me.ProviderID + ' | UPN=' + $me.UPN + ' | EnrollmentType=' + $me.EnrollmentType + ' | EnrollmentState=' + $me.EnrollmentState + ' | Id=' + $me.EnrollmentId)
         }

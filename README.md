@@ -178,7 +178,7 @@ no `gpupdate`.
 | `dsregcmd /status` | Always | Join type, tenant, device ID, `DeviceAuthStatus`, PRT and MDM URL |
 | `gpresult /r /scope:computer` | Domain joined | Applied computer Group Policy objects and when policy was last applied |
 | Group Policy Operational log | Domain joined | Critical and Error events in the lookback window |
-| `HKLM\SOFTWARE\Microsoft\Enrollments` | Always (registry read) | MDM enrollments with a provider (Intune shows as `MS DM Server`), UPN, type and state |
+| `HKLM\SOFTWARE\Microsoft\Enrollments` | Always (registry read) | MDM enrollments with a provider (Intune shows as `MS DM Server`), UPN, type and state; Windows' built-in Local, Cloud and Deploy Authority entries are not enrollments and are not counted (the report says how many were ignored) |
 | AAD Operational, User Device Registration Admin and DeviceManagement Enterprise Diagnostics Provider Admin logs | Entra joined, hybrid, registered or MDM-enrolled | Critical and Error events in the lookback window |
 
 `gpresult` stops after 120 seconds; a stopped command is listed in the collection notes.

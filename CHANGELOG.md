@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 ## [Unreleased]
 
 ### Fixed
+- The MDM enrollment count no longer includes Windows' built-in Local, Cloud and Deploy Authority entries (no UPN, no
+  management server). They are reported as ignored, so an unmanaged PC shows 0 enrollments. Found in the VM report audit.
 - SECTION 6 shows a disk counter that is not reported (empty, a temperature of 0 C, or a wear of 0 on a disk that reports no hours and no temperature) as `not available` instead
   of 0, so missing data is not read as good news. SECTION 17 now states itself that the domain controller
   locator, secure channel and time source are not checked (local-only run). Found in the VM report audit.

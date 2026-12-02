@@ -235,7 +235,11 @@ function Get-EvdJoinDiagnostics {
     }
 
     Write-ToolkitActivityStatus -Text 'MDM enrollments (registry, read-only)'
-    [object[]]$mdm = @(Get-EvdMdmEnrollments)
+    # The Enrollments key also holds Windows' built-in "Local / Cloud / Deploy Authority" entries (no UPN, no
+    # management server). They are not enrollments, so they are not counted and do not make the PC look managed.
+    [object[]]$mdmAll = @(Get-EvdMdmEnrollments)
+    [object[]]$mdm = @($mdmAll | Where-Object { [string]$_.ProviderID -notmatch '(?i)(local|cloud|deploy)\W*authority' })
+    $mdmBuiltInCount = (Get-ToolkitItemCount $mdmAll) - (Get-ToolkitItemCount $mdm)
     if ($dsreg.AzureAdJoined -or $dsreg.WorkplaceJoined -or $dsreg.EnterpriseJoined -or (Get-ToolkitItemCount $mdm) -gt 0) {
         foreach ($ln in @('Microsoft-Windows-AAD/Operational', 'Microsoft-Windows-User Device Registration/Admin', 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin')) { $logNames.Add($ln) }
     }
@@ -287,6 +291,7 @@ function Get-EvdJoinDiagnostics {
         DcName          = $dcName
         SecureChannelOk = $scOk
         MdmEnrollments  = $mdm
+        MdmBuiltInCount = $mdmBuiltInCount
         Events          = @($events.ToArray())
         LogSummary      = @($logSummary.ToArray())
         Commands        = @($commands.ToArray())
