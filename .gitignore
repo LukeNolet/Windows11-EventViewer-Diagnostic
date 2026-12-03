@@ -23,11 +23,39 @@ Desktop.ini
 /output/
 /dist/
 /node_modules/
+/.vite/
+/.shared-upstream/
 
-# Local AI instructions, handoffs, and tool artifacts (never sync to GitHub)
+# Dev server / local web preview artifacts (never sync to GitHub)
+/src/
+/public/
+/index.html
+/vite.config.ts
+/tsconfig.json
+/server.ts
+/bun.lock
+/bun.lockb
+/package-lock.json
+.env
+.env.local
+.env.*.local
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Gemini, Google AI Studio, and local AI tool artifacts (never sync to GitHub)
 /.aistudio/
-/.playwright-cli/
+/.gemini/
+/metadata.json
+/GEMINI.md
 /public/assets/aistudio/
+/.playwright-cli/
+/.claude/
+/CLAUDE.md
+*aistudio*
+*gemini*
 *handoff*
 *handover*
 *ai_instructions*
