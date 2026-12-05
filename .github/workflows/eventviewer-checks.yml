@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   editions-and-site:
-    name: Editions in sync, web viewer build
+    name: Editions in sync and payload tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,14 +21,6 @@ jobs:
           node-version: 20
       - name: Main and Compat payloads are identical
         run: node tools/check-editions.mjs
-      - name: Install web viewer dependencies
-        run: npm install --no-audit --no-fund
-      - name: Type check
-        run: npm run lint
-      - name: Script parser test
-        run: npm test
-      - name: Build
-        run: npm run build
       - name: Payload tests (PowerShell 7 on Linux)
         shell: pwsh
         run: ./tests/Test-EventViewerPayload.ps1

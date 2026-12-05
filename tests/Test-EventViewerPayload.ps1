@@ -170,7 +170,7 @@ try {
     Assert-True ((Get-ToolkitItemCount $r.Scorecard) -eq 12) 'report result carries the 12 scorecard lines for the console summary'
     Assert-True ($null -ne $r.Suspects) 'report result carries the suspects list'
     $comp.CbsResult = [PSCustomObject]@{ Lines = @(($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000008 [SR] Repairing 1 components'), ($now.AddDays(-40).ToString('yyyy-MM-dd HH:mm:ss') + ', Info CSI 00000009 [SR] Repaired file')); Note = 'OK' }
-    $rCbs = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $null = Write-EvdUnifiedAiDiagnosticReport -Triage $triage -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $reportCbs = [System.IO.File]::ReadAllText($outFile)
     Assert-True ($reportCbs -match 'Highlights Recency: Status=HISTORICAL[^\r\n]*Repaired lines=1 \| Cannot repair lines=0') 'old CBS repair lines are dated HISTORICAL in SECTION 12'
     $comp.CbsResult = [PSCustomObject]@{ Lines = @(); Note = 'none' }
@@ -353,7 +353,7 @@ try {
     # Secure Boot state is read from the machine running the test (a CI runner may have it disabled): pin it
     $sbOriginal = (Get-Item function:Get-EvdSecureBootState).ScriptBlock
     function Get-EvdSecureBootState { [PSCustomObject]@{ NeedsAttention = $false; Verdict = 'Updated'; Summary = 'test' } }
-    $rClean = Write-EvdUnifiedAiDiagnosticReport -Triage $tClean -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
+    $null = Write-EvdUnifiedAiDiagnosticReport -Triage $tClean -HostInfo $hostInfo -SystemProfile $profileObj -CompanionData $comp -Since $since -LookbackHours 336 -Notes $notes -PrimaryOutputPath $outFile
     $repClean = [System.IO.File]::ReadAllText($outFile)
     Set-Item -Path function:Get-EvdSecureBootState -Value $sbOriginal
     Assert-True ($repClean.Contains('TOOL VERDICT   : NOTHING URGENT') -and $repClean.Contains('AREAS TO CHECK : none') -and $repClean.Contains('no action needed')) 'a clean PC gets the NOTHING URGENT verdict and no areas to check'

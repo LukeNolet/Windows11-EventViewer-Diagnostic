@@ -50,8 +50,11 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+const ARGS = process.argv.slice(2);
+const QUIET = ARGS.includes('--quiet') || ARGS.includes('-q');
+const POS_ARGS = ARGS.filter((a) => a !== '--quiet' && a !== '-q');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(process.argv[2] || path.join(HERE, '..'));
+const ROOT = path.resolve(POS_ARGS[0] || path.join(HERE, '..'));
 const BLOCK_START = ':: >>> LAUNCHER v1';
 const BLOCK_END = ':: <<< LAUNCHER v1';
 const MARKER = '#===PS1_START===';
@@ -68,7 +71,7 @@ const FORBIDDEN = [
 let failures = 0;
 let checks = 0;
 const fail = (msg) => { failures++; console.error(`[FAIL] ${msg}`); };
-const ok = (msg) => { console.log(`[ OK ] ${msg}`); };
+const ok = (msg) => { if (!QUIET) console.log(`[ OK ] ${msg}`); };
 
 function readConfig() {
   const p = path.join(ROOT, 'toolkit.json');
@@ -99,7 +102,7 @@ function listTracked(ignore) {
     };
     walk('');
   }
-  return files.filter((f) => !ignore.some((pre) => f.startsWith(pre)));
+  return files.filter((f) => !ignore.some((pre) => f.startsWith(pre)) && fs.existsSync(path.join(ROOT, f)));
 }
 
 function checkAsciiCrlf(rel, buf) {
@@ -352,7 +355,7 @@ function main() {
 
   checkComposability(cfg, files);
 
-  console.log('');
+  if (!QUIET) console.log('');
   if (failures) {
     console.error(`verify-toolkit: ${failures} problem(s) found in ${checks} checks.`);
   } else {

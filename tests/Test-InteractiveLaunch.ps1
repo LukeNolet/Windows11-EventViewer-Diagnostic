@@ -66,7 +66,7 @@ foreach ($edition in @('Invoke-EventViewerDiagnostics.cmd', 'Invoke-EventViewerD
     $env:LOCALAPPDATA = $fakeLocal
     Remove-Item Env:\WT_SESSION -ErrorAction SilentlyContinue
     $outFile = Join-Path $work ($base + '.out.txt')
-    $p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList ('/d /c ""' + $target + '" /Level1 < nul > "' + $outFile + '" 2>&1"') -Wait -PassThru -NoNewWindow
+    $null = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList ('/d /c ""' + $target + '" /Level1 < nul > "' + $outFile + '" 2>&1"') -Wait -PassThru -NoNewWindow
     $deadline = (Get-Date).AddMinutes(10)
     while (-not ((Test-Path -LiteralPath $argLog) -and ((Get-Content -LiteralPath $argLog -Raw) -match 'EXIT ')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
     $outer = $(if (Test-Path -LiteralPath $outFile) { Get-Content -LiteralPath $outFile -Raw } else { '' })
